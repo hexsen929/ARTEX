@@ -239,3 +239,11 @@ func renderOverviewSections(data map[string]any, env dataEnvelope) string {
 	}
 	return b.String()
 }
+
+// POC metadata is derived reference data in the existing user-message envelope.
+func framePOCReferences(block string, env dataEnvelope) string {
+	if block == "" {
+		return ""
+	}
+	return "\n\n" + env.wrap("poc_library", block)
+}

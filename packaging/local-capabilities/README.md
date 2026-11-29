@@ -54,11 +54,12 @@ lifecycle. Node and the referenced MCP runtime are separate dependencies.
 
 ## Known dependencies and pending backend work
 
-The old `redteam_*` and `kb_*` APIs are not aliases for the BaaRai API. Their
-references are preserved as source material, with an explicit adapter note at
-the top of each imported skill. POC-library tools and the integrated operator
-backend require separate schema, secret-storage and lifecycle adaptations.
-Do not report them as available simply because a skill mentions them.
+The POC module now supplies native `kb_search`, `kb_get` (including the `key`
+alias), and `kb_add`, managed through BaaRai's tool bindings. Its independent
+`/system/kb` page and `/api/kb/*` routes use versioned migration 0020. See
+[poc-library.md](poc-library.md) for import and evidence-version semantics.
+Legacy `redteam_*` operations still require their separate operator backend;
+a skill reference does not register one.
 
 `godzilla`, `memshell`, `supershell`, and `mdut` are referenced by old skills but
 have no reusable service definition in this bundle. Their command, URL,

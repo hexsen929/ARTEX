@@ -606,6 +606,10 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
 	workerEnv := newDataEnvelope()
 	overview := renderWorkerGraphOverview(tsx.graphOverviewData(), workerEnv)
+	if def.POCReferences != "" && overview == "" {
+		overview = workerEnv.intro()
+	}
+	overview += framePOCReferences(def.POCReferences, workerEnv)
 	if brief := renderWorkerTaskBrief(tsx.taskBriefData(ctx), workerEnv); brief != "" {
 		if strings.TrimSpace(overview) == "" {
 			overview = workerEnv.intro() + brief

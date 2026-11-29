@@ -17,6 +17,7 @@ import (
 // UnlockSkill unlocks a named skill's MCPs — hosts call it to rebuild the unlock set
 // from history on a resumed session (design doc C2).
 type DeferredInfo struct {
+	POCReferences   string            // per-run reference data; delivered only with the permitted native KB read tools
 	FindingGuidance string            // derived from the final permitted tools, including DB overrides
 	SkillIndex      string            // names-only skill index for the system prompt ("" when no skills)
 	Deferred        []string          // all MCP tool names (schema withheld)
@@ -87,6 +88,9 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 	// Tool RAG (off by default): lexical projection of the bound list; only removes.
 	out = applyToolRAG(ctx, agentKey, out, def.Deferred, bm25Score)
 	out, def.FindingGuidance = findingWorkflowTools(agentKey, out)
+	if !pocReadToolsAvailable(out) {
+		def.POCReferences = ""
+	}
 	for i, t := range out {
 		out[i] = guardPanic(t)
 	}
@@ -118,4 +122,17 @@ func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.T
 		}
 	}()
 	return g.CoreTool.Call(ctx, in, tc)
+}
+
+func pocReadToolsAvailable(tools []actool.CoreTool) bool {
+	search, get := false, false
+	for _, tool := range tools {
+		if tool.Name() == "kb_search" {
+			search = true
+		}
+		if tool.Name() == "kb_get" {
+			get = true
+		}
+	}
+	return search && get
 }

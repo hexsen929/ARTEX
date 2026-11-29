@@ -4,6 +4,7 @@
 // are passed through and formatted at the call site.
 
 import { t } from "@/i18n";
+import type { POCConfig, POCEntry, POCQuery, POCResult, POCStatus } from "@/lib/poc-types";
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
@@ -283,6 +284,20 @@ function interceptPageQuery(page: number, size: number, filter: InterceptApprova
 }
 
 export const api = {
+  pocStatus: () => get<POCStatus>("/kb/status"),
+  pocSearch: (query: POCQuery = {}) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
+    return get<POCResult>(`/kb/search?${params}`);
+  },
+  pocGet: (code: string) => get<POCEntry>(`/kb/entry?code=${encodeURIComponent(code)}`),
+  pocSave: (entry: POCEntry) => post<{id: number; code: string; created: boolean}>("/kb/entry", entry),
+  pocDelete: (code: string) => del<{deleted: number}>(`/kb/entry?code=${encodeURIComponent(code)}`),
+  pocImport: (entries?: POCEntry[]) => post<{imported: number}>("/kb/import", entries === undefined ? {} : {entries}),
+  pocConfig: () => get<POCConfig>("/kb/config"),
+  pocSaveConfig: (config: Partial<Pick<POCConfig, "preflight" | "backfill">>) => put<POCConfig>("/kb/config", config),
+  pocCapture: (taskID: string) => post<{captured: number}>(`/tasks/${encodeURIComponent(taskID)}/kb-capture`),
+
   // Backend application version (injected via ldflags at release, default "dev").
   // build.commit fills in the source revision for local builds, so the top bar
   // can show `dev (abc1234)` instead of a version that identifies nothing.

@@ -1777,7 +1777,7 @@
   ],
   "notes": [
     "Source presence does not imply role visibility, installed external tools or runtime verification.",
-    "Legacy redteam and kb tools require separate backend migrations; do not fabricate them.",
+    "Native kb tools are provided by the POC library module and current role bindings; legacy redteam operations still require a separate backend.",
     "No runtime database or private configuration is included."
   ]
 }
