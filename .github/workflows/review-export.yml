@@ -23,7 +23,7 @@ jobs:
       - name: Verify patched tree is the same tree as the local candidate
         working-directory: candidate
         run: |
-          git apply --index ../0001-*.patch
+          for patch in ../[0-9][0-9][0-9][0-9]-*.patch; do git apply --index "$patch"; done
           git diff --cached --check
           test "$(git write-tree)" = "$(cat ../expected-tree)"
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -38,7 +38,9 @@ jobs:
           go test -count=1 ./server -run '^TestSavedFindingsWord'
       - name: Offline catalog tests
         working-directory: candidate
-        run: python3 -B -m unittest discover -s scripts -p 'test_catalog_audit.py' -v
+        run: |
+          python3 -B -m unittest discover -s scripts -p 'test_catalog_audit.py' -v
+          python3 -B -m unittest discover -s skills/artex-intent-cleanup/scripts -p 'test_preview_metadata.py' -v
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -55,7 +57,7 @@ jobs:
       - name: Verify candidate
         working-directory: candidate
         run: |
-          git apply --index ../0001-*.patch
+          for patch in ../[0-9][0-9][0-9][0-9]-*.patch; do git apply --index "$patch"; done
           test "$(git write-tree)" = "$(cat ../expected-tree)"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
