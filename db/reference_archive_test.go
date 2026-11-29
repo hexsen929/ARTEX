@@ -129,6 +129,9 @@ func TestReferenceArchiveRoundTripAndQueuedWriteFence(t *testing.T) {
 	if _, err = d.RestoreTaskArchive(archive.ID, snapshot, 0); err != nil {
 		t.Fatal(err)
 	}
+	if _, readErr := d.ReferenceDocumentForTask(t.Context(), doc.ID, task.ID); readErr == nil {
+		t.Fatal("restoring task read references before native restore completed")
+	}
 	if err = d.CompleteTaskArchiveRestore(archive.ID); err != nil {
 		t.Fatal(err)
 	}

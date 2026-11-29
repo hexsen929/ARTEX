@@ -163,6 +163,7 @@ func (s *Server) uploadReference(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.MultipartForm.RemoveAll()
 	var task int64
+	var err error
 	if v := r.FormValue("task_id"); v != "" && v != "0" {
 		task, err = strconv.ParseInt(v, 10, 64)
 		if err != nil || task <= 0 {

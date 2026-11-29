@@ -66,7 +66,9 @@ func TestReferenceAPIUploadVersionsAndScopedTools(t *testing.T) {
 		t.Fatal("API task scope", code, out)
 	}
 	ctx := agent.WithRunInfo(t.Context(), agent.RunInfo{TaskID: aid})
-	get := workflowTool(t, s.referenceTools(), "reference_get")
+	boundTools, _, cleanup := agent.AugmentTools(ctx, "worker", nil)
+	defer cleanup()
+	get := workflowTool(t, boundTools, "reference_get")
 	input, _ := json.Marshal(map[string]any{"id": docs[2].ID, "task_id": bid})
 	result, err := get.Call(ctx, input, nil)
 	if err != nil || !result.IsError {
@@ -76,6 +78,21 @@ func TestReferenceAPIUploadVersionsAndScopedTools(t *testing.T) {
 	result, err = get.Call(ctx, input, nil)
 	if err != nil || result.IsError {
 		t.Fatal("global unavailable", result.Flatten(), err)
+	}
+	binding, err := s.m.pg.GetTool("reference_get")
+	if err != nil || binding == nil {
+		t.Fatal("native reference binding missing", err)
+	}
+	if _, err = s.m.pg.Exec(`UPDATE tools SET enabled=false WHERE key='reference_get'`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = s.m.pg.Exec(`UPDATE tools SET enabled=$1 WHERE key='reference_get'`, binding.Enabled) })
+	filtered, _, closeFiltered := agent.AugmentTools(ctx, "worker", nil)
+	closeFiltered()
+	for _, tool := range filtered {
+		if tool.Name() == "reference_get" {
+			t.Fatal("disabled reference tool remained visible")
+		}
 	}
 	stale := *docs[1]
 	docs[1].Content = "changed reference text"
