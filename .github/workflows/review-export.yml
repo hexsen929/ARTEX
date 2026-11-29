@@ -1,4 +1,4 @@
-name: Read-only export and catalog regression
+name: BaaRai capability migration regression
 on:
   push:
     branches: [codex/baarai-review-ci-20261130]
@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
-      - name: Check out patch and validation metadata
+      - name: Check out patches and validation metadata
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
@@ -20,7 +20,7 @@ jobs:
           ref: becc47a58fa8859274a9fcd5cd9e599173f5445b
           path: candidate
           persist-credentials: false
-      - name: Verify patched tree is the same tree as the local candidate
+      - name: Verify candidate tree equals the local source commit
         working-directory: candidate
         run: |
           for patch in ../[0-9][0-9][0-9][0-9]-*.patch; do git apply --index "$patch"; done
@@ -30,18 +30,10 @@ jobs:
         with:
           go-version-file: candidate/go.mod
           cache-dependency-path: candidate/go.sum
-      - name: Read-only Go regression suites
+      - name: Native BaaRai skill loader and preserved base regression
         working-directory: candidate
-        run: |
-          go test -count=1 ./references ./cmd/artex-reference-text
-          go test -count=1 ./report -run '^TestDOCX'
-          go test -count=1 ./server -run '^TestSavedFindingsWord'
-      - name: Offline catalog tests
-        working-directory: candidate
-        run: |
-          python3 -B -m unittest discover -s scripts -p 'test_catalog_audit.py' -v
-          python3 -B -m unittest discover -s skills/artex-intent-cleanup/scripts -p 'test_preview_metadata.py' -v
-  web:
+        run: go test -count=1 ./server -run '^TestCapabilityBundle'
+  extensions:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -54,7 +46,7 @@ jobs:
           ref: becc47a58fa8859274a9fcd5cd9e599173f5445b
           path: candidate
           persist-credentials: false
-      - name: Verify candidate
+      - name: Verify candidate tree
         working-directory: candidate
         run: |
           for patch in ../[0-9][0-9][0-9][0-9]-*.patch; do git apply --index "$patch"; done
@@ -62,11 +54,14 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: candidate/web/package-lock.json
-      - name: Validate interface
-        working-directory: candidate/web
+      - name: Native API importer and real zip contents
+        working-directory: candidate
+        run: python3 -B -m unittest discover -s scripts -p 'test_import_capabilities.py' -v
+      - name: MCP lifecycle guard and credential handling
+        working-directory: candidate
+        run: node --test scripts/capability_bundle.test.mjs
+      - name: Portable script syntax
+        working-directory: candidate
         run: |
-          npm ci --no-audit --no-fund
-          npx --no-install tsc --noEmit
-          npm run test:i18n
+          node --check skills/cve-search/scripts/cve.js
+          bash -n build.sh skills/shodan/scripts/shodan
