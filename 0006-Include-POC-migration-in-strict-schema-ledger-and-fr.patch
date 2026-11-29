@@ -1,0 +1,36 @@
+From 9d6a47c43b5acddda0e4ff5789117bcc9df35d25 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 05:09:03 +0800
+Subject: [PATCH] Include POC migration in strict schema ledger and
+ fresh-database assertions
+
+
+diff --git a/db/migrate_test.go b/db/migrate_test.go
+index 55cd105885a9db55ea9e0402e9c700e14f4d3184..fabb5b5ac9f70b72950c9921653d50abb1d33272 100644
+--- a/db/migrate_test.go
++++ b/db/migrate_test.go
+@@ -123,7 +123,7 @@ func readApplied(t *testing.T, d *DB) []appliedMigration {
+ // embedded migration is recorded with the SHA-256 of its file.
+ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
+ 	t.Helper()
+-	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals"} {
++	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals", "kb_entries", "poc_library_config"} {
+ 		var exists bool
+ 		if err := d.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
+ 			t.Fatal(err)
+@@ -145,9 +145,10 @@ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
+ 		{16, "0016_chat_bridge_access.sql"},
+ 		{17, "0017_legacy_fact_capture_provenance.sql"},
+ 		{18, "0018_chat_bridge_share_text.sql"},
+-		{19, "0019_chat_bridge_approvals.sql"}}
++		{19, "0019_chat_bridge_approvals.sql"},
++		{20, "0020_poc_library.sql"}}
+ 	if len(applied) != len(want) {
+-		t.Fatalf("schema_migrations = %+v, want versions 1 to 19", applied)
++		t.Fatalf("schema_migrations = %+v, want versions 1 to %d", applied, len(want))
+ 	}
+ 	for i, w := range want {
+ 		content, err := fs.ReadFile(migrationsFS(), w.name)
+-- 
+2.54.0 (Apple Git-157)
+
