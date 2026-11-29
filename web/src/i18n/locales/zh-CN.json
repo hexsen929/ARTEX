@@ -632,6 +632,7 @@
   "Critical only": "仅严重",
   "Cross-task vulnerability overview": "跨任务漏洞汇总",
   "CSV table (.csv)": "CSV 表格（.csv）",
+  "Word report (.docx, up to 100 findings)": "Word 报告（.docx，最多 100 项发现）",
   "Ctrl+Enter to send, Enter for newline": "Ctrl+Enter 发送，Enter 换行",
   "Cumulative model fallback approval usage, metered separately (worker=judge), not mixed with per-model config stats": "模型兜底审批累计用量,单独计量(worker=judge),不与各模型配置的统计混在一起",
   "Current": "当前",

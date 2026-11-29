@@ -2519,7 +2519,7 @@ func (s *Server) getFinding(w http.ResponseWriter, r *http.Request) {
 //
 //	scope   = filtered (keep the page filters) | all (everything) | selected (checked ids)
 //	format  = md-single (one combined .md) | md-zip (one .md per vulnerability, zipped)
-//	          | csv | json
+//	          | csv | json | docx (saved records only, up to 100)
 //	ids     = comma-separated finding ids (required when scope=selected)
 //	Filter params severity/status/report_state/vulnclass/task_id/q/sort match the list endpoint (used when scope=filtered).
 func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
@@ -2542,6 +2542,10 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			ids = append(ids, id)
+			if format == "docx" && len(ids) > report.MaxDOCXFindings {
+				writeErr(w, http.StatusRequestEntityTooLarge, "select at most 100 findings for a Word export")
+				return
+			}
 		}
 		if len(ids) == 0 {
 			writeErr(w, 400, "no findings selected")
@@ -2556,9 +2560,17 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fs, err := s.m.pg.ListFindingsForExport(filter, ids)
+	limit := 0
+	if format == "docx" {
+		limit = report.MaxDOCXFindings + 1 // Detect overflow without loading the whole database.
+	}
+	fs, err := s.m.pg.ListFindingsForExportBounded(filter, ids, limit)
 	if err != nil {
 		writeErr(w, 500, err.Error())
+		return
+	}
+	if format == "docx" && len(fs) > report.MaxDOCXFindings {
+		writeErr(w, http.StatusRequestEntityTooLarge, "select or filter to at most 100 findings for a Word export")
 		return
 	}
 
@@ -2580,6 +2592,8 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch format {
+	case "docx":
+		writeSavedFindingsWord(w, fs, now)
 	case "md-single":
 		setDownload("text/markdown; charset=utf-8", "findings-"+stamp+".md")
 		_, _ = w.Write([]byte(report.FindingsMarkdown(fs, now)))

@@ -299,7 +299,7 @@ export default function FindingsPage() {
   // Export dialog state: scope (current filter / all / selected) × format (single md / per-finding md zip / csv / json).
   const [exportOpen, setExportOpen] = React.useState(false);
   const [exportScope, setExportScope] = React.useState<"filtered" | "all" | "selected">("filtered");
-  const [exportFormat, setExportFormat] = React.useState<"md-single" | "md-zip" | "csv" | "json">("md-single");
+  const [exportFormat, setExportFormat] = React.useState<"md-single" | "md-zip" | "csv" | "json" | "docx">("md-single");
   const [exporting, setExporting] = React.useState(false);
 
   const toggleSelected = React.useCallback((id: string, checked: boolean) => {
@@ -1538,6 +1538,9 @@ export default function FindingsPage() {
                 <label htmlFor="export-format-md-zip" className="flex items-center gap-2 text-sm">
                   <RadioGroupItem id="export-format-md-zip" value="md-zip" />{" "}
                   {t("Markdown per finding (one .md per vulnerability, packaged as .zip)")}
+                </label>
+                <label htmlFor="export-format-docx" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="export-format-docx" value="docx" /> {t("Word report (.docx, up to 100 findings)")}
                 </label>
                 <label htmlFor="export-format-csv" className="flex items-center gap-2 text-sm">
                   <RadioGroupItem id="export-format-csv" value="csv" /> {t("CSV table (.csv)")}

@@ -632,6 +632,7 @@
   "Critical only": "Chỉ mức nghiêm trọng",
   "Cross-task vulnerability overview": "Tổng quan lỗ hổng xuyên tác vụ",
   "CSV table (.csv)": "Bảng CSV (.csv)",
+  "Word report (.docx, up to 100 findings)": "Báo cáo Word (.docx, tối đa 100 phát hiện)",
   "Ctrl+Enter to send, Enter for newline": "Ctrl+Enter để gửi, Enter để xuống dòng",
   "Cumulative model fallback approval usage, metered separately (worker=judge), not mixed with per-model config stats": "Tổng mức dùng phê duyệt dự phòng mô hình tích lũy, được đo riêng (worker=judge), không gộp với thống kê của từng cấu hình mô hình",
   "Current": "Hiện tại",

@@ -632,6 +632,7 @@
   "Critical only": "Yalnızca kritik",
   "Cross-task vulnerability overview": "Görevler arası zafiyet genel bakışı",
   "CSV table (.csv)": "CSV tablosu (.csv)",
+  "Word report (.docx, up to 100 findings)": "Word raporu (.docx, en fazla 100 bulgu)",
   "Ctrl+Enter to send, Enter for newline": "Ctrl+Enter ile gönder, Enter ile yeni satır",
   "Cumulative model fallback approval usage, metered separately (worker=judge), not mixed with per-model config stats": "Model ile yedek onayın kümülatif kullanımı; ayrı ölçülür (worker=judge), model yapılandırması başına istatistiklerle karıştırılmaz",
   "Current": "Geçerli",
