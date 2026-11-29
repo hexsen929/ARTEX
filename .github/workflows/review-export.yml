@@ -1,4 +1,4 @@
-name: BaaRai capability migration regression
+name: BaaRai POC library integration regression
 on:
   push:
     branches: [codex/baarai-review-ci-20261130]
@@ -7,20 +7,31 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: artex
+          POSTGRES_PASSWORD: synthetic-test-password
+          POSTGRES_DB: artextest
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U artex"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ARTEX_PG_DSN: postgres://artex:synthetic-test-password@localhost:5432/artextest?sslmode=disable
     steps:
-      - name: Check out patches and validation metadata
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Check out exact base in isolation
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: BaaRai/ARTEX
           ref: becc47a58fa8859274a9fcd5cd9e599173f5445b
           path: candidate
           persist-credentials: false
-      - name: Verify candidate tree equals the local source commit
+      - name: Verify candidate tree equals local source
         working-directory: candidate
         run: |
           for patch in ../[0-9][0-9][0-9][0-9]-*.patch; do git apply --index "$patch"; done
@@ -30,12 +41,67 @@ jobs:
         with:
           go-version-file: candidate/go.mod
           cache-dependency-path: candidate/go.sum
-      - name: Native BaaRai skill loader and preserved base regression
+      - name: KB, database, agent and server regression
         working-directory: candidate
-        run: go test -count=1 ./server -run '^TestCapabilityBundle'
-  extensions:
+        run: |
+          set -o pipefail
+          go test -p 1 -count=1 -json ./kb ./db ./agent ./server | tee ../poc-go-results.jsonl
+      - name: Require actual POC integration passes without skips
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('poc-go-results.jsonl')
+          if not p.exists(): raise SystemExit('Go result stream missing')
+          results=[json.loads(line) for line in p.read_text().splitlines() if line.startswith('{')]
+          expected={'TestPOCLibraryPortCRUDReuseAndFilters','TestPOCLibraryPortEvidenceWithdrawalAndCapture','TestPOCLibraryPortJSONImportAtomicAndDetached','TestPOCLibraryPortLegacySQLiteReadOnlyAndIdempotent','TestPOCLibraryAPIAuthenticationCRUDAndImport','TestPOCLibraryNativeToolsAndPreflightRespectBindings','TestPOCLibraryAgentAddAndSourceTaskIsolation'}
+          passed={r.get('Test') for r in results if r.get('Action')=='pass'}
+          missing=expected-passed
+          if missing: raise SystemExit('Required POC tests did not pass: '+str(sorted(missing)))
+          print('All required DB/API/native tool tests passed with a real isolated PostgreSQL service.')
+          PY
+  postgres18:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: artex
+          POSTGRES_PASSWORD: synthetic-test-password
+          POSTGRES_DB: artextest
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U artex"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ARTEX_PG_DSN: postgres://artex:synthetic-test-password@localhost:5432/artextest?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: BaaRai/ARTEX
+          ref: becc47a58fa8859274a9fcd5cd9e599173f5445b
+          path: candidate
+          persist-credentials: false
+      - name: Verify candidate tree
+        working-directory: candidate
+        run: |
+          for patch in ../[0-9][0-9][0-9][0-9]-*.patch; do git apply --index "$patch"; done
+          test "$(git write-tree)" = "$(cat ../expected-tree)"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: candidate/go.mod
+          cache-dependency-path: candidate/go.sum
+      - name: POC storage and runtime integration on PostgreSQL 18
+        working-directory: candidate
+        run: go test -p 1 -count=1 -v ./db ./agent ./server -run '^(TestPOC|TestOperatorKnowledge)'
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -54,14 +120,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - name: Native API importer and real zip contents
-        working-directory: candidate
-        run: python3 -B -m unittest discover -s scripts -p 'test_import_capabilities.py' -v
-      - name: MCP lifecycle guard and credential handling
-        working-directory: candidate
-        run: node --test scripts/capability_bundle.test.mjs
-      - name: Portable script syntax
-        working-directory: candidate
+          cache: npm
+          cache-dependency-path: candidate/web/package-lock.json
+      - name: POC page type, locale, navigation and static-build validation
+        working-directory: candidate/web
         run: |
-          node --check skills/cve-search/scripts/cve.js
-          bash -n build.sh skills/shodan/scripts/shodan
+          npm ci --no-audit --no-fund
+          npx --no-install tsc --noEmit
+          npm run test:i18n
+          npm run test:navigation
+          npm run build:static
