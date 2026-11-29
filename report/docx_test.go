@@ -246,6 +246,110 @@ func TestDOCXPreservesVerificationVocabulary(t *testing.T) {
 	}
 }
 
+func TestDOCXRejectsLineAndBindingExpansionBeforeWriting(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*db.DBFinding)
+	}{
+		{"LF dense evidence", func(f *db.DBFinding) { f.Evidence = strings.Repeat("\n", docxMaxLines) }},
+		{"CR dense narrative", func(f *db.DBFinding) { f.Report = strings.Repeat("\r", docxMaxLines) }},
+		{"too many bindings", func(f *db.DBFinding) {
+			f.TrafficBindings = make([]db.FindingTrafficBinding, docxMaxBindings+1)
+		}},
+		{"oversized binding note", func(f *db.DBFinding) {
+			f.TrafficBindings = []db.FindingTrafficBinding{{Note: strings.Repeat("n", docxMaxText+1)}}
+		}},
+		{"oversized binding URL", func(f *db.DBFinding) {
+			f.TrafficBindings = []db.FindingTrafficBinding{{Snapshot: db.TrafficEvidenceSnapshot{URL: strings.Repeat("u", docxMaxText+1)}}}
+		}},
+		{"line dense binding metadata", func(f *db.DBFinding) {
+			f.TrafficBindings = []db.FindingTrafficBinding{{Note: strings.Repeat("\r\n", docxMaxLines)}}
+		}},
+		{"invalid binding text", func(f *db.DBFinding) {
+			f.TrafficBindings = []db.FindingTrafficBinding{{Note: "invalid\x00metadata"}}
+		}},
+		{"binding metadata shares text budget", func(f *db.DBFinding) {
+			f.Summary = strings.Repeat("s", docxMaxText/2)
+			f.TrafficBindings = []db.FindingTrafficBinding{{Note: strings.Repeat("n", docxMaxText/2)}}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := docxFixtureFinding()
+			tc.mutate(f)
+			var out bytes.Buffer
+			err := WriteDOCX(&out, Template{Name: "fixture"}, []DocxFinding{{Finding: f}}, time.Unix(0, 0))
+			if !errors.Is(err, errDOCXSize) {
+				t.Fatalf("expected preflight size rejection, got %v", err)
+			}
+			if out.Len() != 0 {
+				t.Fatal("preflight rejection wrote output")
+			}
+		})
+	}
+
+	t.Run("bindings across all records", func(t *testing.T) {
+		a, b := docxFixtureFinding(), docxFixtureFinding()
+		b.ID++
+		a.TrafficBindings = make([]db.FindingTrafficBinding, docxMaxBindings/2+1)
+		b.TrafficBindings = make([]db.FindingTrafficBinding, docxMaxBindings/2)
+		var out bytes.Buffer
+		if err := WriteDOCX(&out, Template{Name: "fixture"}, []DocxFinding{{Finding: a}, {Finding: b}}, time.Unix(0, 0)); !errors.Is(err, errDOCXSize) {
+			t.Fatalf("expected report-wide binding cap, got %v", err)
+		}
+		if out.Len() != 0 {
+			t.Fatal("binding rejection wrote output")
+		}
+	})
+}
+
+func TestDOCXStreamingXMLBudgetStopsBeforeExpansion(t *testing.T) {
+	d := &docxDocument{}
+	d.writeXML(strings.Repeat("x", docxMaxBodyXML-128))
+	if d.err != nil {
+		t.Fatal(d.err)
+	}
+	// Escaping would enlarge the input fivefold. The bounded writer stops
+	// during the escape, rather than allocating the full escaped paragraph.
+	d.paragraph("Normal", strings.Repeat("&", 100))
+	if !errors.Is(d.err, errDOCXSize) {
+		t.Fatalf("expected incremental XML rejection, got %v", d.err)
+	}
+	if d.body.Len() > docxMaxBodyXML {
+		t.Fatal("XML budget was exceeded before rejection")
+	}
+	before := d.body.Len()
+	d.paragraph("Normal", "must not be appended")
+	d.table([][2]string{{"ignored", "ignored"}})
+	d.markdown(strings.Repeat("line\n", 1000))
+	if d.body.Len() != before {
+		t.Fatal("rendering continued after its budget failed")
+	}
+	var out bytes.Buffer
+	if err := d.writeZIP(&out, "fixture"); !errors.Is(err, errDOCXSize) || out.Len() != 0 {
+		t.Fatalf("budget failure produced an archive: error=%v bytes=%d", err, out.Len())
+	}
+}
+
+func TestDOCXLineIterationPreservesBreaksAndStopsEarly(t *testing.T) {
+	var lines []string
+	forWordLines("one\r\ntwo\rthree\n", func(s string) bool {
+		lines = append(lines, s)
+		return true
+	})
+	if strings.Join(lines, "|") != "one|two|three|" {
+		t.Fatalf("incorrect line normalization: %#v", lines)
+	}
+	visits := 0
+	forWordLines(strings.Repeat("\n", docxMaxLines), func(string) bool {
+		visits++
+		return false
+	})
+	if visits != 1 {
+		t.Fatalf("iterator ignored its stop condition: %d visits", visits)
+	}
+}
+
 type failingDOCXWriter struct{ err error }
 
 func (w failingDOCXWriter) Write([]byte) (int, error) { return 0, w.err }

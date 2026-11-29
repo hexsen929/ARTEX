@@ -29,7 +29,12 @@ const (
 	docxMaxImages     = 20
 	docxMaxImageBytes = 32 << 20
 	docxMaxXML        = 16 << 20
+	docxMaxBodyXML    = docxMaxXML - 4096 // reserve the document root and section properties
+	docxMaxLines      = 20000
+	docxMaxBindings   = 1000
 )
+
+var errDOCXSize = errors.New("report exceeds its text, line, binding or XML limit")
 
 // Template contains display metadata only. Logo is base64 PNG/JPEG data, never
 // a filesystem path or URL. Locale changes fixed headings, not saved evidence.
@@ -130,30 +135,98 @@ type docxDocument struct {
 	body    strings.Builder
 	images  []ReportImage
 	formats []string
+	err     error
+}
+
+// Write implements the destination used by xml.EscapeText. The check happens
+// before every write, rather than after a large escaped string was allocated.
+func (d *docxDocument) Write(p []byte) (int, error) {
+	if d.err != nil {
+		return 0, d.err
+	}
+	if len(p) > docxMaxBodyXML-d.body.Len() {
+		d.err = errDOCXSize
+		return 0, d.err
+	}
+	return d.body.Write(p)
+}
+
+func (d *docxDocument) writeXML(parts ...string) {
+	if d.err != nil {
+		return
+	}
+	n := 0
+	for _, p := range parts {
+		if len(p) > docxMaxBodyXML-d.body.Len()-n {
+			d.err = errDOCXSize
+			return
+		}
+		n += len(p)
+	}
+	for _, p := range parts {
+		_, _ = d.body.WriteString(p)
+	}
+}
+
+// forWordLines avoids strings.Split's per-line slice allocation. CRLF is one
+// break, and a lone CR is a break too, matching Word paragraph normalization.
+func forWordLines(text string, visit func(string) bool) {
+	for {
+		i := strings.IndexAny(text, "\r\n")
+		if i < 0 {
+			visit(text)
+			return
+		}
+		if !visit(text[:i]) {
+			return
+		}
+		n := i + 1
+		if text[i] == '\r' && n < len(text) && text[n] == '\n' {
+			n++
+		}
+		text = text[n:]
+	}
 }
 
 func (d *docxDocument) paragraph(style, text string) {
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	for _, line := range strings.Split(text, "\n") {
-		d.body.WriteString(`<w:p><w:pPr><w:pStyle w:val="` + style + `"/></w:pPr><w:r><w:t xml:space="preserve">` + wordEscape(line) + `</w:t></w:r></w:p>`)
+	if d.err != nil {
+		return
 	}
+	forWordLines(text, func(line string) bool {
+		d.writeXML(`<w:p><w:pPr><w:pStyle w:val="`, style, `"/></w:pPr><w:r><w:t xml:space="preserve">`)
+		if d.err != nil {
+			return false
+		}
+		if err := xml.EscapeText(d, []byte(line)); err != nil {
+			d.err = err
+			return false
+		}
+		d.writeXML(`</w:t></w:r></w:p>`)
+		return d.err == nil
+	})
 }
 
 func (d *docxDocument) table(rows [][2]string) {
-	d.body.WriteString(`<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders><w:top w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="6600"/></w:tblGrid>`)
+	d.writeXML(`<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders><w:top w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="6600"/></w:tblGrid>`)
 	for _, row := range rows {
-		d.body.WriteString(`<w:tr>`)
-		for _, cell := range row {
-			d.body.WriteString(`<w:tc><w:tcPr><w:tcW w:w="4500" w:type="dxa"/></w:tcPr>`)
-			d.paragraph("Normal", cell)
-			d.body.WriteString(`</w:tc>`)
+		if d.err != nil {
+			return
 		}
-		d.body.WriteString(`</w:tr>`)
+		d.writeXML(`<w:tr>`)
+		for _, cell := range row {
+			d.writeXML(`<w:tc><w:tcPr><w:tcW w:w="4500" w:type="dxa"/></w:tcPr>`)
+			d.paragraph("Normal", cell)
+			d.writeXML(`</w:tc>`)
+		}
+		d.writeXML(`</w:tr>`)
 	}
-	d.body.WriteString(`</w:tbl>`)
+	d.writeXML(`</w:tbl>`)
 }
 
 func (d *docxDocument) picture(img ReportImage) error {
+	if d.err != nil {
+		return d.err
+	}
 	w, h, format, err := docxPictureInfo(img.Data)
 	if err != nil {
 		return err
@@ -167,29 +240,32 @@ func (d *docxDocument) picture(img ReportImage) error {
 		cx = cx * 6200000 / cy
 		cy = 6200000
 	}
-	d.body.WriteString(fmt.Sprintf(`<w:p><w:r><w:drawing><wp:inline><wp:extent cx="%d" cy="%d"/><wp:docPr id="%d" name="Saved image %d"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="%d" name="Saved image %d"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="img%d"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`, cx, cy, n, n, n, n, n, cx, cy))
+	d.writeXML(fmt.Sprintf(`<w:p><w:r><w:drawing><wp:inline><wp:extent cx="%d" cy="%d"/><wp:docPr id="%d" name="Saved image %d"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="%d" name="Saved image %d"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="img%d"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`, cx, cy, n, n, n, n, n, cx, cy))
 	if img.Caption != "" {
 		d.paragraph("Caption", img.Caption)
 	}
-	return nil
+	return d.err
 }
 
 // markdown displays the existing renderer's text without resolving Markdown
 // images, links, raw HTML, embedded objects or fields supplied by the record.
 func (d *docxDocument) markdown(s string) {
+	if d.err != nil {
+		return
+	}
 	codeFence := ""
-	for _, line := range strings.Split(s, "\n") {
+	forWordLines(s, func(line string) bool {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") {
 			count := len(trimmed) - len(strings.TrimLeft(trimmed, "`"))
 			if codeFence == "" {
-				codeFence = strings.Repeat("`", count)
+				codeFence = trimmed[:count]
 			} else if trimmed == codeFence {
 				codeFence = ""
 			} else {
 				d.paragraph("Code", line)
 			}
-			continue
+			return d.err == nil
 		}
 		if codeFence != "" {
 			d.paragraph("Code", line)
@@ -202,7 +278,26 @@ func (d *docxDocument) markdown(s string) {
 		} else {
 			d.paragraph("Normal", line)
 		}
+		return d.err == nil
+	})
+}
+
+type docxTextBudget struct {
+	bytes int
+	lines int
+}
+
+func (b *docxTextBudget) add(text string) error {
+	if len(text) > docxMaxText-b.bytes || !validWordText(text) {
+		return errDOCXSize
 	}
+	lines := 1 + strings.Count(text, "\n") + strings.Count(text, "\r") - strings.Count(text, "\r\n")
+	if lines > docxMaxLines-b.lines {
+		return errDOCXSize
+	}
+	b.bytes += len(text)
+	b.lines += lines
+	return nil
 }
 
 // WriteDOCX exports saved findings using the base report's Markdown semantics.
@@ -221,7 +316,8 @@ func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
 	}
 	rows := make([]*db.DBFinding, 0, len(findings))
 	seen := make(map[int64]bool, len(findings))
-	imageCount, imageBytes, inputBytes := 0, 0, 0
+	imageCount, imageBytes, bindingCount := 0, 0, 0
+	budget := docxTextBudget{}
 	for _, item := range findings {
 		if item.Finding == nil || item.Finding.ID <= 0 || seen[item.Finding.ID] {
 			return errors.New("report records must have distinct positive IDs")
@@ -230,9 +326,19 @@ func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
 		rows = append(rows, item.Finding)
 		f := item.Finding
 		for _, text := range []string{f.Name, f.VulnClass, f.Severity, f.Summary, f.Evidence, f.Report, f.Status, f.ReportState, f.VerificationStatus, f.VerificationNote, f.TaskDescription, f.Counterevidence, f.ConfidenceRationale} {
-			inputBytes += len(text)
-			if inputBytes > docxMaxText || !validWordText(text) {
-				return errors.New("saved report text is invalid or exceeds 2 MiB")
+			if err := budget.add(text); err != nil {
+				return err
+			}
+		}
+		if len(f.TrafficBindings) > docxMaxBindings-bindingCount {
+			return errDOCXSize
+		}
+		bindingCount += len(f.TrafficBindings)
+		for _, binding := range f.TrafficBindings {
+			for _, text := range []string{binding.Role, binding.Note, binding.Snapshot.Method, binding.Snapshot.URL} {
+				if err := budget.add(text); err != nil {
+					return err
+				}
 			}
 		}
 		for _, img := range item.Images {
@@ -241,13 +347,17 @@ func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
 			if imageCount > docxMaxImages || imageBytes > docxMaxImageBytes || len(img.Caption) > 2000 || !validWordText(img.Caption) {
 				return errors.New("report images exceed their count, size or caption limits")
 			}
+			if err := budget.add(img.Caption); err != nil {
+				return err
+			}
 		}
 	}
 	// Work from a fresh slice: the common renderer sorts its own copy and never
 	// rewrites the caller's saved records or verification states.
 	text := FindingsMarkdown(rows, generatedAt)
-	if len(text) > docxMaxText || !validWordText(text) {
-		return errors.New("saved report text is invalid or exceeds 2 MiB")
+	renderBudget := docxTextBudget{}
+	if err := renderBudget.add(text); err != nil {
+		return err
 	}
 	d := &docxDocument{}
 	if t.Logo != "" {
@@ -265,7 +375,7 @@ func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
 	d.table([][2]string{{"Prepared by", t.Company}, {"Client", t.Client}, {"Personnel", t.Personnel}, {"Generated", generatedAt.Format(time.RFC3339)}})
 	d.paragraph("Normal", "This document exports saved records. Exporting it performs no new tests and does not change their verification or evidence status. Saved text is not translated.")
 	d.paragraph("Heading1", "Contents")
-	d.body.WriteString(`<w:p><w:fldSimple w:instr='TOC \o "1-2" \h \z \u'><w:r><w:t>Update this table of contents in Word</w:t></w:r></w:fldSimple></w:p>`)
+	d.writeXML(`<w:p><w:fldSimple w:instr='TOC \o "1-2" \h \z \u'><w:r><w:t>Update this table of contents in Word</w:t></w:r></w:fldSimple></w:p>`)
 	d.markdown(text)
 	for _, item := range findings {
 		if len(item.Images) == 0 {
@@ -278,13 +388,16 @@ func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
 			}
 		}
 	}
-	if d.body.Len() > docxMaxXML {
-		return errors.New("rendered report XML exceeds 16 MiB")
+	if d.err != nil {
+		return d.err
 	}
 	return d.writeZIP(w, t.Footer)
 }
 
 func (d *docxDocument) writeZIP(w io.Writer, footer string) error {
+	if d.err != nil {
+		return d.err
+	}
 	const relNS = "http://schemas.openxmlformats.org/package/2006/relationships"
 	const officeRel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
 	document := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>` + d.body.String() + `<w:sectPr><w:footerReference w:type="default" r:id="footer"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567"/></w:sectPr></w:body></w:document>`
