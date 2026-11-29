@@ -1,0 +1,2409 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 04:11:09 +0800
+Subject: [PATCH] Add read-only document preview, findings Word export and
+ catalog audit
+
+---
+ cmd/artex-reference-text/main.go              | 109 ++++
+ cmd/artex-reference-text/main_test.go         | 173 +++++++
+ cmd/artex-reference-text/open_other.go        |  11 +
+ cmd/artex-reference-text/open_unix.go         |  16 +
+ cmd/artex-reference-text/open_unix_test.go    |  54 ++
+ db/findings.go                                |  10 +
+ references/extract.go                         | 476 ++++++++++++++++++
+ references/extract_test.go                    | 270 ++++++++++
+ report/docx.go                                | 326 ++++++++++++
+ report/docx_test.go                           | 261 ++++++++++
+ scripts/catalog_audit.py                      | 219 ++++++++
+ scripts/test_catalog_audit.py                 | 142 ++++++
+ server/findings_word_export.go                |  27 +
+ server/findings_word_export_test.go           |  51 ++
+ server/server.go                              |  18 +-
+ web/src/app/(main)/function/findings/page.tsx |   5 +-
+ web/src/i18n/locales/tr.json                  |   1 +
+ web/src/i18n/locales/vi.json                  |   1 +
+ web/src/i18n/locales/zh-CN.json               |   1 +
+ web/src/lib/api.ts                            |   2 +-
+ 20 files changed, 2169 insertions(+), 4 deletions(-)
+ create mode 100644 cmd/artex-reference-text/main.go
+ create mode 100644 cmd/artex-reference-text/main_test.go
+ create mode 100644 cmd/artex-reference-text/open_other.go
+ create mode 100644 cmd/artex-reference-text/open_unix.go
+ create mode 100644 cmd/artex-reference-text/open_unix_test.go
+ create mode 100644 references/extract.go
+ create mode 100644 references/extract_test.go
+ create mode 100644 report/docx.go
+ create mode 100644 report/docx_test.go
+ create mode 100644 scripts/catalog_audit.py
+ create mode 100644 scripts/test_catalog_audit.py
+ create mode 100644 server/findings_word_export.go
+ create mode 100644 server/findings_word_export_test.go
+
+diff --git a/cmd/artex-reference-text/main.go b/cmd/artex-reference-text/main.go
+new file mode 100644
+index 00000000..950c2b8f
+--- /dev/null
++++ b/cmd/artex-reference-text/main.go
+@@ -0,0 +1,109 @@
++// artex-reference-text previews one local reference document as plain text.
++// It has no database, model, network, or external-program integration.
++package main
++
++import (
++	"context"
++	"errors"
++	"flag"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"strings"
++	"time"
++
++	"github.com/Autumn-27/artex/references"
++)
++
++const extractionTimeout = 10 * time.Second
++
++func main() {
++	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
++}
++
++// run returns 2 for usage errors and 1 for an unreadable or invalid document or
++// failed output. The complete extraction is validated before any text is written.
++func run(args []string, stdout, stderr io.Writer) int {
++	flags := flag.NewFlagSet("artex-reference-text", flag.ContinueOnError)
++	flags.SetOutput(stderr)
++	flags.Usage = func() {
++		fmt.Fprintln(stderr, "Usage: artex-reference-text [--] FILE")
++		fmt.Fprintln(stderr, "Preview a regular local TXT, Markdown, CSV, JSON, YAML, or DOCX file.")
++		fmt.Fprintf(stderr, "Input limit: %d bytes; extracted text limit: %d bytes. PDF is unsupported.\n", references.MaxUpload, references.MaxText)
++		fmt.Fprintln(stderr, "Writes plain text to stdout. Does not edit the input or execute document content.")
++	}
++	if err := flags.Parse(args); err != nil {
++		if errors.Is(err, flag.ErrHelp) {
++			return 0
++		}
++		return 2
++	}
++	if flags.NArg() != 1 || flags.Arg(0) == "-" {
++		flags.Usage()
++		return 2
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), extractionTimeout)
++	defer cancel()
++	text, err := extractFile(ctx, flags.Arg(0))
++	if err != nil {
++		fmt.Fprintf(stderr, "artex-reference-text: %v\n", err)
++		return 1
++	}
++	if !strings.HasSuffix(text, "\n") {
++		text += "\n"
++	}
++	if _, err := io.WriteString(stdout, text); err != nil {
++		fmt.Fprintf(stderr, "artex-reference-text: write output: %v\n", err)
++		return 1
++	}
++	return 0
++}
++
++func extractFile(ctx context.Context, filename string) (string, error) {
++	if err := ctx.Err(); err != nil {
++		return "", err
++	}
++	before, err := os.Lstat(filename)
++	if err != nil {
++		return "", fmt.Errorf("inspect input: %w", err)
++	}
++	if !before.Mode().IsRegular() {
++		return "", fmt.Errorf("input must be a regular file, not a directory, device, pipe, socket, or symbolic link")
++	}
++	if before.Size() > int64(references.MaxUpload) {
++		return "", references.ErrQuota
++	}
++	f, err := openInput(filename)
++	if err != nil {
++		return "", fmt.Errorf("open input: %w", err)
++	}
++	defer f.Close()
++	opened, err := f.Stat()
++	if err != nil {
++		return "", fmt.Errorf("inspect opened input: %w", err)
++	}
++	if !opened.Mode().IsRegular() || !os.SameFile(before, opened) {
++		return "", fmt.Errorf("input changed while opening")
++	}
++	if opened.Size() > int64(references.MaxUpload) {
++		return "", references.ErrQuota
++	}
++	raw, err := io.ReadAll(io.LimitReader(f, int64(references.MaxUpload)+1))
++	if err != nil {
++		return "", fmt.Errorf("read input: %w", err)
++	}
++	if len(raw) > references.MaxUpload {
++		return "", references.ErrQuota
++	}
++	after, err := f.Stat()
++	if err != nil {
++		return "", fmt.Errorf("inspect read input: %w", err)
++	}
++	current, err := os.Lstat(filename)
++	if err != nil || !current.Mode().IsRegular() || !os.SameFile(opened, current) ||
++		after.Size() != opened.Size() || !after.ModTime().Equal(opened.ModTime()) {
++		return "", fmt.Errorf("input changed while reading")
++	}
++	return references.Extract(ctx, filepath.Base(filename), raw)
++}
+diff --git a/cmd/artex-reference-text/main_test.go b/cmd/artex-reference-text/main_test.go
+new file mode 100644
+index 00000000..f0048b13
+--- /dev/null
++++ b/cmd/artex-reference-text/main_test.go
+@@ -0,0 +1,173 @@
++package main
++
++import (
++	"archive/zip"
++	"bytes"
++	"context"
++	"errors"
++	"io"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/Autumn-27/artex/references"
++)
++
++func TestReferenceTextLiteralDocumentIsReadOnly(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "notes.yaml")
++	content := []byte("value: !include https://example.invalid/private\ncommand: $(touch should-not-exist)\n")
++	if err := os.WriteFile(path, content, 0o600); err != nil {
++		t.Fatal(err)
++	}
++	var stdout, stderr bytes.Buffer
++	if code := run([]string{path}, &stdout, &stderr); code != 0 {
++		t.Fatalf("code=%d stderr=%q", code, stderr.String())
++	}
++	if stdout.String() != string(content) || stderr.Len() != 0 {
++		t.Fatalf("literal text changed or diagnostics leaked: stdout=%q stderr=%q", stdout.String(), stderr.String())
++	}
++	after, err := os.ReadFile(path)
++	if err != nil || !bytes.Equal(after, content) {
++		t.Fatalf("input changed: err=%v", err)
++	}
++}
++
++func TestReferenceTextDOCXPreview(t *testing.T) {
++	var document bytes.Buffer
++	z := zip.NewWriter(&document)
++	parts := map[string]string{
++		"[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
++		"word/document.xml":   `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>人工审阅 fixture</w:t></w:r></w:p></w:body></w:document>`,
++	}
++	for name, content := range parts {
++		w, err := z.Create(name)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if _, err := io.WriteString(w, content); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err := z.Close(); err != nil {
++		t.Fatal(err)
++	}
++	path := filepath.Join(t.TempDir(), "reference.docx")
++	if err := os.WriteFile(path, document.Bytes(), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	var stdout, stderr bytes.Buffer
++	if code := run([]string{path}, &stdout, &stderr); code != 0 {
++		t.Fatalf("code=%d stderr=%q", code, stderr.String())
++	}
++	if strings.TrimSpace(stdout.String()) != "人工审阅 fixture" {
++		t.Fatalf("unexpected plain text: %q", stdout.String())
++	}
++}
++
++func TestReferenceTextInvalidInputsWriteNoPreview(t *testing.T) {
++	dir := t.TempDir()
++	cases := []struct {
++		name    string
++		content []byte
++	}{
++		{"unknown.bin", []byte("not an allowed type")},
++		{"document.pdf", []byte("%PDF-1.7 synthetic")},
++		{"broken.docx", []byte("not a zip")},
++		{"nul.txt", []byte("visible\x00hidden")},
++		{"utf8.txt", []byte{0xff, 0xfe}},
++		{"large.txt", bytes.Repeat([]byte("x"), references.MaxText+1)},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			path := filepath.Join(dir, tc.name)
++			if err := os.WriteFile(path, tc.content, 0o600); err != nil {
++				t.Fatal(err)
++			}
++			var stdout, stderr bytes.Buffer
++			if code := run([]string{path}, &stdout, &stderr); code != 1 {
++				t.Fatalf("code=%d, want processing failure", code)
++			}
++			if stdout.Len() != 0 || stderr.Len() == 0 {
++				t.Fatalf("failure must have no preview: stdout=%d stderr=%q", stdout.Len(), stderr.String())
++			}
++		})
++	}
++}
++
++func TestReferenceTextRejectsNonregularFiles(t *testing.T) {
++	dir := t.TempDir()
++	file := filepath.Join(dir, "source.txt")
++	if err := os.WriteFile(file, []byte("readable"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	for _, path := range []string{dir, filepath.Join(dir, "missing.txt")} {
++		var stdout, stderr bytes.Buffer
++		if code := run([]string{path}, &stdout, &stderr); code != 1 || stdout.Len() != 0 {
++			t.Fatalf("path=%q code=%d stdout=%q", path, code, stdout.String())
++		}
++	}
++	t.Run("symlink", func(t *testing.T) {
++		link := filepath.Join(dir, "link.txt")
++		if err := os.Symlink(file, link); err != nil {
++			t.Skipf("symlink unavailable: %v", err)
++		}
++		var stdout, stderr bytes.Buffer
++		if code := run([]string{link}, &stdout, &stderr); code != 1 || stdout.Len() != 0 {
++			t.Fatalf("code=%d stdout=%q", code, stdout.String())
++		}
++	})
++}
++
++func TestReferenceTextRejectsOversizeUploadBeforeReading(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "oversize.docx")
++	f, err := os.Create(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := f.Truncate(int64(references.MaxUpload) + 1); err != nil {
++		f.Close()
++		t.Fatal(err)
++	}
++	f.Close()
++	if _, err := extractFile(context.Background(), path); !errors.Is(err, references.ErrQuota) {
++		t.Fatalf("err=%v, want upload quota", err)
++	}
++}
++
++func TestReferenceTextCanceledPreviewProducesNoText(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "source.txt")
++	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	ctx, cancel := context.WithCancel(context.Background())
++	cancel()
++	text, err := extractFile(ctx, path)
++	if !errors.Is(err, context.Canceled) || text != "" {
++		t.Fatalf("canceled extraction: text=%q err=%v", text, err)
++	}
++}
++
++func TestReferenceTextUsageAndOutputFailure(t *testing.T) {
++	for _, args := range [][]string{nil, {"-"}, {"first.txt", "second.txt"}, {"-unknown"}} {
++		var stdout, stderr bytes.Buffer
++		if code := run(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 {
++			t.Fatalf("args=%v code=%d stdout=%q", args, code, stdout.String())
++		}
++	}
++	var stdout, stderr bytes.Buffer
++	if code := run([]string{"-h"}, &stdout, &stderr); code != 0 || stdout.Len() != 0 {
++		t.Fatalf("help code=%d stdout=%q", code, stdout.String())
++	}
++	path := filepath.Join(t.TempDir(), "source.txt")
++	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	if code := run([]string{path}, failingWriter{}, &stderr); code != 1 {
++		t.Fatalf("output failure code=%d", code)
++	}
++}
++
++type failingWriter struct{}
++
++func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+diff --git a/cmd/artex-reference-text/open_other.go b/cmd/artex-reference-text/open_other.go
+new file mode 100644
+index 00000000..d0ab1c1f
+--- /dev/null
++++ b/cmd/artex-reference-text/open_other.go
+@@ -0,0 +1,11 @@
++//go:build !unix
++
++package main
++
++import "os"
++
++// The caller performs a regular-file Lstat before opening and checks descriptor
++// and path identity afterwards. No path is ever opened for writing.
++func openInput(filename string) (*os.File, error) {
++	return os.Open(filename)
++}
+diff --git a/cmd/artex-reference-text/open_unix.go b/cmd/artex-reference-text/open_unix.go
+new file mode 100644
+index 00000000..9d5cf84f
+--- /dev/null
++++ b/cmd/artex-reference-text/open_unix.go
+@@ -0,0 +1,16 @@
++//go:build unix
++
++package main
++
++import (
++	"os"
++
++	"golang.org/x/sys/unix"
++)
++
++// O_NOFOLLOW rejects a last-component symlink even if it replaced the file
++// after Lstat. O_NONBLOCK prevents a substituted FIFO from blocking the opener;
++// the caller rejects any opened descriptor which is not a regular file.
++func openInput(filename string) (*os.File, error) {
++	return os.OpenFile(filename, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
++}
+diff --git a/cmd/artex-reference-text/open_unix_test.go b/cmd/artex-reference-text/open_unix_test.go
+new file mode 100644
+index 00000000..baea1328
+--- /dev/null
++++ b/cmd/artex-reference-text/open_unix_test.go
+@@ -0,0 +1,54 @@
++//go:build unix
++
++package main
++
++import (
++	"bytes"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"golang.org/x/sys/unix"
++)
++
++func TestReferenceTextRejectsFIFOAndDevice(t *testing.T) {
++	pipe := filepath.Join(t.TempDir(), "input.txt")
++	if err := unix.Mkfifo(pipe, 0o600); err != nil {
++		t.Fatal(err)
++	}
++	for _, path := range []string{pipe, "/dev/null"} {
++		var stdout, stderr bytes.Buffer
++		if code := run([]string{path}, &stdout, &stderr); code != 1 || stdout.Len() != 0 {
++			t.Fatalf("path=%q code=%d stdout=%q", path, code, stdout.String())
++		}
++	}
++}
++
++func TestReferenceTextSafeOpenerRejectsSymlinkAndDoesNotWaitForFIFO(t *testing.T) {
++	dir := t.TempDir()
++	file := filepath.Join(dir, "file.txt")
++	if err := os.WriteFile(file, []byte("fixture"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	link := filepath.Join(dir, "link.txt")
++	if err := os.Symlink(file, link); err != nil {
++		t.Fatal(err)
++	}
++	if f, err := openInput(link); err == nil {
++		f.Close()
++		t.Fatal("safe opener followed a symlink")
++	}
++	pipe := filepath.Join(dir, "pipe.txt")
++	if err := unix.Mkfifo(pipe, 0o600); err != nil {
++		t.Fatal(err)
++	}
++	f, err := openInput(pipe)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer f.Close()
++	info, err := f.Stat()
++	if err != nil || info.Mode().IsRegular() {
++		t.Fatalf("substituted FIFO must be rejected by descriptor check: info=%v err=%v", info, err)
++	}
++}
+diff --git a/db/findings.go b/db/findings.go
+index 9b26ca01..39282671 100644
+--- a/db/findings.go
++++ b/db/findings.go
+@@ -579,6 +579,12 @@ RETURNING id, created_at`, s.expID, audit.NodeID, utf8Clean(audit.Worker), utf8C
+ // filter/everything). The result is ordered by severity descending, then time
+ // descending, matching the grouping order of the "export summary report".
+ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, error) {
++	return d.ListFindingsForExportBounded(f, ids, 0)
++}
++
++// ListFindingsForExportBounded uses the same scope and ordering as the original
++// export; a positive limit lets constrained renderers cheaply detect overflow.
++func (d *DB) ListFindingsForExportBounded(f FindingFilter, ids []int64, limit int) ([]*DBFinding, error) {
+ 	const order = `ORDER BY CASE f.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, f.created_at DESC`
+ 	cols := findingSelectCols + `, COALESCE(f.report, '')`
+ 
+@@ -608,6 +614,10 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding,
+ 		args = wargs
+ 	}
+ 
++	if limit > 0 {
++		args = append(args, limit)
++		q += fmt.Sprintf(" LIMIT $%d", len(args))
++	}
+ 	rows, err := d.Query(q, args...)
+ 	if err != nil {
+ 		return nil, err
+diff --git a/references/extract.go b/references/extract.go
+new file mode 100644
+index 00000000..ef326cd9
+--- /dev/null
++++ b/references/extract.go
+@@ -0,0 +1,476 @@
++// Package references extracts bounded, untrusted reference text for human
++// readers. It does not execute documents, resolve relationships, access the
++// network, write uploads to disk, or inject content into agents.
++package references
++
++import (
++	"archive/zip"
++	"bytes"
++	"context"
++	"encoding/binary"
++	"encoding/xml"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"path"
++	"strings"
++	"unicode"
++	"unicode/utf8"
++)
++
++const (
++	MaxUpload = 8 << 20
++	MaxText   = 256 << 10
++
++	maxFilenameBytes    = 240
++	maxArchiveEntries   = 512
++	maxArchiveBytes     = 16 << 20
++	maxDocumentXMLBytes = 4 << 20
++	maxContentTypeBytes = 64 << 10
++	maxXMLDepth         = 128
++	maxXMLTokens        = 200000
++	wordNamespace       = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
++	strictWordNamespace = "http://purl.oclc.org/ooxml/wordprocessingml/main"
++	contentTypeNS       = "http://schemas.openxmlformats.org/package/2006/content-types"
++	wordMainType        = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
++)
++
++var (
++	ErrInput         = errors.New("invalid reference document")
++	ErrQuota         = errors.New("reference document limit exceeded")
++	ErrUnsupported   = errors.New("unsupported reference document format")
++	ErrActiveContent = errors.New("active document content is not supported")
++)
++
++// ValidText checks the UTF-8 byte limit and rejects NUL, including for text
++// formats which are preserved literally rather than parsed or evaluated.
++func ValidText(text string, maximum int) bool {
++	return maximum >= 0 && len(text) <= maximum && utf8.ValidString(text) && !strings.ContainsRune(text, 0)
++}
++
++// Extract returns plain text from TXT, Markdown, CSV, JSON, YAML or DOCX.
++// JSON, CSV and YAML remain literal text; no tags, includes, links or templates
++// are evaluated. filename must be one filename, never an upload path. PDF is
++// deliberately unsupported so extraction never starts an external program.
++// Error classification uses errors.Is with the exported sentinel errors.
++func Extract(ctx context.Context, filename string, raw []byte) (string, error) {
++	if ctx == nil || !validFilename(filename) {
++		return "", ErrInput
++	}
++	if err := ctx.Err(); err != nil {
++		return "", err
++	}
++	if len(raw) > MaxUpload {
++		return "", ErrQuota
++	}
++	var text string
++	switch strings.ToLower(path.Ext(filename)) {
++	case ".md", ".markdown", ".txt", ".csv", ".json", ".yaml", ".yml":
++		if len(raw) > MaxText {
++			return "", ErrQuota
++		}
++		text = string(raw)
++	case ".docx":
++		var err error
++		text, err = extractDOCX(ctx, raw)
++		if err != nil {
++			return "", err
++		}
++	case ".pdf":
++		return "", fmt.Errorf("%w: PDF; convert to text or DOCX first", ErrUnsupported)
++	default:
++		return "", ErrUnsupported
++	}
++	if !ValidText(text, MaxText) || strings.TrimSpace(text) == "" {
++		return "", ErrInput
++	}
++	if err := ctx.Err(); err != nil {
++		return "", err
++	}
++	return text, nil
++}
++
++func validFilename(name string) bool {
++	if name == "" || len(name) > maxFilenameBytes || !utf8.ValidString(name) ||
++		strings.TrimSpace(name) != name || name == "." || name == ".." ||
++		strings.ContainsAny(name, "/\\:") {
++		return false
++	}
++	for _, r := range name {
++		if unicode.IsControl(r) {
++			return false
++		}
++	}
++	return true
++}
++
++func archiveName(name string) (string, bool) {
++	if name == "" || len(name) > 1024 || !utf8.ValidString(name) ||
++		strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\\:\x00") {
++		return "", false
++	}
++	for _, r := range name {
++		if unicode.IsControl(r) {
++			return "", false
++		}
++	}
++	trimmed := strings.TrimSuffix(name, "/")
++	if trimmed == "." || trimmed == ".." || path.Clean(trimmed) != trimmed || strings.HasPrefix(trimmed, "../") {
++		return "", false
++	}
++	return strings.ToLower(trimmed), true
++}
++
++func activePart(name string) bool {
++	return path.Base(name) == "vbaproject.bin" ||
++		path.Base(name) == "vbadata.xml" ||
++		strings.Contains(name, "/activex/") ||
++		strings.Contains(name, "/embeddings/") ||
++		strings.HasPrefix(name, "customui/") ||
++		strings.HasSuffix(name, ".docm") || strings.HasSuffix(name, ".dotm")
++}
++
++func extractDOCX(ctx context.Context, raw []byte) (string, error) {
++	if err := boundedArchiveDirectory(raw); err != nil {
++		return "", err
++	}
++	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
++	if err != nil {
++		return "", ErrInput
++	}
++	if len(z.File) > maxArchiveEntries {
++		return "", ErrQuota
++	}
++	var document, contentTypes *zip.File
++	seen := make(map[string]bool, len(z.File))
++	var total uint64
++	for _, f := range z.File {
++		if err := ctx.Err(); err != nil {
++			return "", err
++		}
++		name, ok := archiveName(f.Name)
++		if !ok || seen[name] || f.Flags&1 != 0 || f.Mode()&os.ModeSymlink != 0 ||
++			(!f.FileInfo().IsDir() && !f.Mode().IsRegular()) {
++			return "", ErrInput
++		}
++		seen[name] = true
++		if activePart(name) {
++			return "", ErrActiveContent
++		}
++		if f.UncompressedSize64 > maxArchiveBytes-total {
++			return "", ErrQuota
++		}
++		total += f.UncompressedSize64
++		switch f.Name {
++		case "word/document.xml":
++			document = f
++		case "[Content_Types].xml":
++			contentTypes = f
++		}
++	}
++	if document == nil || contentTypes == nil {
++		return "", ErrInput
++	}
++	metadata, err := readArchivePart(ctx, contentTypes, maxContentTypeBytes)
++	if err != nil {
++		return "", err
++	}
++	if err = validateContentTypes(ctx, metadata); err != nil {
++		return "", err
++	}
++	xmlBody, err := readArchivePart(ctx, document, maxDocumentXMLBytes)
++	if err != nil {
++		return "", err
++	}
++	return extractWordXML(ctx, xmlBody)
++}
++
++// Cap the central directory before archive/zip allocates its File slice. ZIP64
++// and multi-disk packages are unnecessary under our small upload/entry limits
++// and are deliberately unsupported. No compressed member is opened here.
++func boundedArchiveDirectory(raw []byte) error {
++	const endSize = 22
++	if len(raw) < endSize {
++		return ErrInput
++	}
++	for i := len(raw) - endSize; i >= 0 && i >= len(raw)-endSize-65535; i-- {
++		if !bytes.Equal(raw[i:i+4], []byte{'P', 'K', 5, 6}) {
++			continue
++		}
++		e := raw[i:]
++		if i+endSize+int(binary.LittleEndian.Uint16(e[20:22])) != len(raw) {
++			continue
++		}
++		if binary.LittleEndian.Uint16(e[4:6]) != 0 || binary.LittleEndian.Uint16(e[6:8]) != 0 {
++			return ErrInput
++		}
++		count := binary.LittleEndian.Uint16(e[10:12])
++		if count > maxArchiveEntries {
++			return ErrQuota
++		}
++		if binary.LittleEndian.Uint16(e[8:10]) != count {
++			return ErrInput
++		}
++		size := uint64(binary.LittleEndian.Uint32(e[12:16]))
++		offset := uint64(binary.LittleEndian.Uint32(e[16:20]))
++		if offset+size > uint64(i) {
++			return ErrInput
++		}
++		dir := raw[int(offset):int(offset+size)]
++		actual := 0
++		for len(dir) > 0 {
++			if len(dir) < 46 || !bytes.Equal(dir[:4], []byte{'P', 'K', 1, 2}) {
++				return ErrInput
++			}
++			n := 46 + int(binary.LittleEndian.Uint16(dir[28:30])) +
++				int(binary.LittleEndian.Uint16(dir[30:32])) + int(binary.LittleEndian.Uint16(dir[32:34]))
++			if n > len(dir) {
++				return ErrInput
++			}
++			actual++
++			if actual > maxArchiveEntries {
++				return ErrQuota
++			}
++			dir = dir[n:]
++		}
++		if actual != int(count) {
++			return ErrInput
++		}
++		return nil
++	}
++	return ErrInput
++}
++
++// Only the two explicitly selected parts are decompressed. Relationships,
++// images, links and attachments are never opened, extracted or followed.
++func readArchivePart(ctx context.Context, f *zip.File, maximum int) ([]byte, error) {
++	if f.UncompressedSize64 > uint64(maximum) {
++		return nil, ErrQuota
++	}
++	reader, err := f.Open()
++	if err != nil {
++		return nil, ErrInput
++	}
++	defer reader.Close()
++	raw, err := io.ReadAll(io.LimitReader(&contextReader{ctx: ctx, r: reader}, int64(maximum)+1))
++	if err != nil {
++		if ctx.Err() != nil {
++			return nil, ctx.Err()
++		}
++		return nil, ErrInput
++	}
++	if len(raw) > maximum {
++		return nil, ErrQuota
++	}
++	if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
++		return nil, ErrInput
++	}
++	return raw, nil
++}
++
++type contextReader struct {
++	ctx context.Context
++	r   io.Reader
++}
++
++func (r *contextReader) Read(p []byte) (int, error) {
++	if err := r.ctx.Err(); err != nil {
++		return 0, err
++	}
++	return r.r.Read(p)
++}
++
++func checkedToken(ctx context.Context, d *xml.Decoder, count *int) (xml.Token, error) {
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
++	*count = *count + 1
++	if *count > maxXMLTokens {
++		return nil, ErrQuota
++	}
++	token, err := d.Token()
++	if err != nil {
++		if err == io.EOF {
++			return nil, io.EOF
++		}
++		return nil, ErrInput
++	}
++	switch t := token.(type) {
++	case xml.Directive:
++		return nil, ErrActiveContent
++	case xml.ProcInst:
++		if t.Target != "xml" {
++			return nil, ErrActiveContent
++		}
++	}
++	return token, nil
++}
++
++func validateContentTypes(ctx context.Context, raw []byte) error {
++	d := xml.NewDecoder(bytes.NewReader(raw))
++	depth, count := 0, 0
++	rootSeen, rootDone, mainSeen := false, false, false
++	for {
++		token, err := checkedToken(ctx, d, &count)
++		if err == io.EOF {
++			break
++		}
++		if err != nil {
++			return err
++		}
++		switch t := token.(type) {
++		case xml.StartElement:
++			depth++
++			if depth > 16 {
++				return ErrQuota
++			}
++			if depth == 1 {
++				if rootSeen || rootDone || t.Name.Space != contentTypeNS || t.Name.Local != "Types" {
++					return ErrInput
++				}
++				rootSeen = true
++			}
++			var part, contentType string
++			partSeen, contentTypeSeen := false, false
++			for _, a := range t.Attr {
++				switch a.Name.Local {
++				case "PartName":
++					if partSeen {
++						return ErrInput
++					}
++					partSeen = true
++					part = a.Value
++				case "ContentType":
++					if contentTypeSeen {
++						return ErrInput
++					}
++					contentTypeSeen = true
++					contentType = a.Value
++				}
++			}
++			lower := strings.ToLower(contentType)
++			for _, marker := range []string{"macroenabled", "vbaproject", "activex", "oleobject"} {
++				if strings.Contains(lower, marker) {
++					return ErrActiveContent
++				}
++			}
++			if part == "/word/document.xml" {
++				if mainSeen || depth != 2 || t.Name.Space != contentTypeNS || t.Name.Local != "Override" || contentType != wordMainType {
++					return ErrInput
++				}
++				mainSeen = true
++			}
++		case xml.EndElement:
++			depth--
++			if depth == 0 {
++				rootDone = true
++			}
++		case xml.CharData:
++			if depth == 0 && strings.TrimSpace(string(t)) != "" {
++				return ErrInput
++			}
++		}
++	}
++	if !rootSeen || !rootDone || !mainSeen || depth != 0 {
++		return ErrInput
++	}
++	return nil
++}
++
++func extractWordXML(ctx context.Context, raw []byte) (string, error) {
++	d := xml.NewDecoder(bytes.NewReader(raw))
++	depth, count, bodyDepth, textDepth := 0, 0, 0, 0
++	rootSeen, rootDone, bodySeen := false, false, false
++	var b strings.Builder
++	write := func(text string) error {
++		if len(text) > MaxText-b.Len() {
++			return ErrQuota
++		}
++		b.WriteString(text)
++		return nil
++	}
++	for {
++		token, err := checkedToken(ctx, d, &count)
++		if err == io.EOF {
++			break
++		}
++		if err != nil {
++			return "", err
++		}
++		switch t := token.(type) {
++		case xml.StartElement:
++			depth++
++			if depth > maxXMLDepth {
++				return "", ErrQuota
++			}
++			word := t.Name.Space == wordNamespace || t.Name.Space == strictWordNamespace
++			if depth == 1 {
++				if rootSeen || rootDone || !word || t.Name.Local != "document" {
++					return "", ErrInput
++				}
++				rootSeen = true
++			}
++			if word {
++				switch t.Name.Local {
++				case "altChunk", "object", "control", "fldSimple", "fldChar", "instrText":
++					return "", ErrActiveContent
++				case "body":
++					if bodySeen || depth != 2 {
++						return "", ErrInput
++					}
++					bodySeen, bodyDepth = true, depth
++				case "t":
++					if bodyDepth > 0 {
++						if textDepth != 0 {
++							return "", ErrInput
++						}
++						textDepth = depth
++					}
++				case "tab":
++					if bodyDepth > 0 {
++						if err := write("\t"); err != nil {
++							return "", err
++						}
++					}
++				case "br", "cr":
++					if bodyDepth > 0 {
++						if err := write("\n"); err != nil {
++							return "", err
++						}
++					}
++				}
++			}
++		case xml.EndElement:
++			word := t.Name.Space == wordNamespace || t.Name.Space == strictWordNamespace
++			if word && t.Name.Local == "t" && textDepth == depth {
++				textDepth = 0
++			}
++			if word && t.Name.Local == "p" && bodyDepth > 0 {
++				if err := write("\n"); err != nil {
++					return "", err
++				}
++			}
++			if word && t.Name.Local == "body" && bodyDepth == depth {
++				bodyDepth = 0
++			}
++			depth--
++			if depth == 0 {
++				rootDone = true
++			}
++		case xml.CharData:
++			if depth == 0 && strings.TrimSpace(string(t)) != "" {
++				return "", ErrInput
++			}
++			if textDepth > 0 {
++				if err := write(string(t)); err != nil {
++					return "", err
++				}
++			}
++		}
++	}
++	if !rootSeen || !rootDone || !bodySeen || depth != 0 {
++		return "", ErrInput
++	}
++	return b.String(), nil
++}
+diff --git a/references/extract_test.go b/references/extract_test.go
+new file mode 100644
+index 00000000..6fe291c6
+--- /dev/null
++++ b/references/extract_test.go
+@@ -0,0 +1,270 @@
++package references
++
++import (
++	"archive/zip"
++	"bytes"
++	"context"
++	"encoding/binary"
++	"errors"
++	"os"
++	"strings"
++	"testing"
++)
++
++const testContentTypes = `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`
++
++type testPart struct {
++	name string
++	body string
++	mode os.FileMode
++}
++
++func zipFixture(t *testing.T, parts ...testPart) []byte {
++	t.Helper()
++	var b bytes.Buffer
++	w := zip.NewWriter(&b)
++	for _, part := range parts {
++		h := &zip.FileHeader{Name: part.name, Method: zip.Deflate}
++		if part.mode != 0 {
++			h.SetMode(part.mode)
++		}
++		f, err := w.CreateHeader(h)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if _, err := f.Write([]byte(part.body)); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err := w.Close(); err != nil {
++		t.Fatal(err)
++	}
++	return b.Bytes()
++}
++
++func docxFixture(t *testing.T, body string, extras ...testPart) []byte {
++	t.Helper()
++	parts := []testPart{
++		{name: "[Content_Types].xml", body: testContentTypes},
++		{name: "word/document.xml", body: `<w:document xmlns:w="` + wordNamespace + `"><w:body>` + body + `</w:body></w:document>`},
++	}
++	return zipFixture(t, append(parts, extras...)...)
++}
++
++func TestLiteralTextFormats(t *testing.T) {
++	cases := []struct{ filename, text string }{
++		{"memo.txt", "Read this reference.\n第二行\n"},
++		{"memo.md", "# Notes\n[link](https://example.invalid/)"},
++		{"memo.markdown", "<script>doNotExecute()</script>"},
++		{"data.csv", "name,value\nentry,=1+1\n"},
++		{"data.json", `{"example":"unchanged"}`},
++		{"data.yaml", "!!python/object/apply:os.system [echo not executed]"},
++		{"data.yml", "include: https://example.invalid/must-not-fetch"},
++		{"说明.TXT", "UPPERCASE extension"},
++	}
++	for _, tc := range cases {
++		t.Run(tc.filename, func(t *testing.T) {
++			got, err := Extract(context.Background(), tc.filename, []byte(tc.text))
++			if err != nil || got != tc.text {
++				t.Fatalf("Extract()=%q, %v; want unchanged literal text", got, err)
++			}
++		})
++	}
++}
++
++func TestFilenameAndTextValidation(t *testing.T) {
++	for _, name := range []string{"", "../note.txt", "/tmp/note.txt", `C:\note.txt`, `folder\note.txt`, "x\x00.txt", "x\n.txt", " x.txt", "x.txt ", strings.Repeat("x", 241) + ".txt", string([]byte{0xff}) + ".txt"} {
++		t.Run(name, func(t *testing.T) {
++			if _, err := Extract(context.Background(), name, []byte("text")); !errors.Is(err, ErrInput) {
++				t.Fatalf("filename %q accepted: %v", name, err)
++			}
++		})
++	}
++	for _, raw := range [][]byte{nil, []byte("\t \n"), {0xff, 0xfe}, []byte("text\x00hidden")} {
++		if _, err := Extract(context.Background(), "memo.txt", raw); !errors.Is(err, ErrInput) {
++			t.Fatalf("invalid text accepted: %v", err)
++		}
++	}
++	if !ValidText("正文", len("正文")) || ValidText("正文", len("正文")-1) || ValidText("a", -1) {
++		t.Fatal("text validation must use UTF-8 byte limits")
++	}
++}
++
++func TestUnsupportedFormatsNeverUseExternalPrograms(t *testing.T) {
++	// A PDF is rejected even when PATH has a parser available on the machine.
++	// The package has no process or filesystem extraction path.
++	for _, name := range []string{"sample.pdf", "sample.doc", "sample.docm", "sample.html", "sample.bin"} {
++		if _, err := Extract(context.Background(), name, []byte("fixture")); !errors.Is(err, ErrUnsupported) {
++			t.Fatalf("%s: %v", name, err)
++		}
++	}
++}
++
++func TestInputAndExtractedTextLimits(t *testing.T) {
++	if _, err := Extract(context.Background(), "memo.txt", bytes.Repeat([]byte{'a'}, MaxText+1)); !errors.Is(err, ErrQuota) {
++		t.Fatalf("plain text overflow: %v", err)
++	}
++	if _, err := Extract(context.Background(), "memo.docx", make([]byte, MaxUpload+1)); !errors.Is(err, ErrQuota) {
++		t.Fatalf("upload overflow: %v", err)
++	}
++	raw := docxFixture(t, `<w:p><w:r><w:t>`+strings.Repeat("x", MaxText+1)+`</w:t></w:r></w:p>`)
++	if len(raw) >= MaxUpload {
++		t.Fatal("fixture should demonstrate compressed expansion")
++	}
++	if _, err := Extract(context.Background(), "memo.docx", raw); !errors.Is(err, ErrQuota) {
++		t.Fatalf("extracted text overflow: %v", err)
++	}
++	raw = docxFixture(t, strings.Repeat(" ", maxDocumentXMLBytes+1))
++	if _, err := Extract(context.Background(), "memo.docx", raw); !errors.Is(err, ErrQuota) {
++		t.Fatalf("document decompression overflow: %v", err)
++	}
++}
++
++func TestDOCXTextAndIgnoredExternalRelationships(t *testing.T) {
++	// Relationships contain deliberately malformed XML. Extraction must not
++	// parse them or resolve either the HTTP or file URI.
++	raw := docxFixture(t,
++		`<w:p><w:r><w:t>Hello &amp; 世界</w:t><w:tab/><w:t>next</w:t><w:br/><w:t>line</w:t></w:r></w:p><w:p><w:hyperlink xmlns:r="urn:rel" r:id="external"><w:r><w:t>visible label</w:t></w:r></w:hyperlink></w:p>`,
++		testPart{name: "word/_rels/document.xml.rels", body: `<Relations><External Target="https://example.invalid/"> file:///private/never-read`},
++	)
++	got, err := Extract(context.Background(), "memo.docx", raw)
++	if err != nil || got != "Hello & 世界\tnext\nline\nvisible label\n" {
++		t.Fatalf("Extract()=%q, %v", got, err)
++	}
++}
++
++func TestDOCXStrictWordNamespace(t *testing.T) {
++	raw := zipFixture(t,
++		testPart{name: "[Content_Types].xml", body: testContentTypes},
++		testPart{name: "word/document.xml", body: `<w:document xmlns:w="` + strictWordNamespace + `"><w:body><w:p><w:r><w:t>strict</w:t></w:r></w:p></w:body></w:document>`},
++	)
++	got, err := Extract(context.Background(), "memo.docx", raw)
++	if err != nil || got != "strict\n" {
++		t.Fatalf("strict DOCX: %q %v", got, err)
++	}
++}
++
++func TestDOCXArchiveRejections(t *testing.T) {
++	goodBody := `<w:p><w:r><w:t>fixture</w:t></w:r></w:p>`
++	cases := []struct {
++		name  string
++		extra testPart
++		want  error
++	}{
++		{"traversal", testPart{name: "../outside", body: "fixture"}, ErrInput},
++		{"absolute", testPart{name: "/outside", body: "fixture"}, ErrInput},
++		{"backslash", testPart{name: `word\outside`, body: "fixture"}, ErrInput},
++		{"duplicate-document", testPart{name: "word/document.xml", body: "fixture"}, ErrInput},
++		{"case-collision", testPart{name: "WORD/document.xml", body: "fixture"}, ErrInput},
++		{"symlink", testPart{name: "word/link", body: "../../outside", mode: os.ModeSymlink | 0777}, ErrInput},
++		{"macro", testPart{name: "word/vbaProject.bin", body: "fixture"}, ErrActiveContent},
++		{"active-x", testPart{name: "word/activeX/control.xml", body: "fixture"}, ErrActiveContent},
++		{"embedded-object", testPart{name: "word/embeddings/oleObject.bin", body: "fixture"}, ErrActiveContent},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			_, err := Extract(context.Background(), "memo.docx", docxFixture(t, goodBody, tc.extra))
++			if !errors.Is(err, tc.want) {
++				t.Fatalf("error=%v want %v", err, tc.want)
++			}
++		})
++	}
++	for _, raw := range [][]byte{[]byte("not a zip"), zipFixture(t, testPart{name: "word/document.xml", body: goodBody})} {
++		if _, err := Extract(context.Background(), "memo.docx", raw); !errors.Is(err, ErrInput) {
++			t.Fatalf("malformed package accepted: %v", err)
++		}
++	}
++}
++
++func TestDOCXActiveXMLAndMacroContentTypes(t *testing.T) {
++	for _, tag := range []string{"altChunk", "object", "control", "fldSimple", "fldChar", "instrText"} {
++		t.Run(tag, func(t *testing.T) {
++			raw := docxFixture(t, `<w:p><w:`+tag+`/><w:r><w:t>visible</w:t></w:r></w:p>`)
++			if _, err := Extract(context.Background(), "memo.docx", raw); !errors.Is(err, ErrActiveContent) {
++				t.Fatalf("active tag %s accepted: %v", tag, err)
++			}
++		})
++	}
++	macroTypes := strings.Replace(testContentTypes, wordMainType, "application/vnd.ms-word.document.macroEnabled.main+xml", 1)
++	raw := zipFixture(t,
++		testPart{name: "[Content_Types].xml", body: macroTypes},
++		testPart{name: "word/document.xml", body: "unused"},
++	)
++	if _, err := Extract(context.Background(), "memo.docx", raw); !errors.Is(err, ErrActiveContent) {
++		t.Fatalf("macro-enabled content type accepted: %v", err)
++	}
++	for _, prefix := range []string{`<!DOCTYPE w:document [<!ENTITY x SYSTEM "file:///must-not-read">]>`, `<?process external?>`} {
++		raw := zipFixture(t,
++			testPart{name: "[Content_Types].xml", body: testContentTypes},
++			testPart{name: "word/document.xml", body: prefix + `<w:document xmlns:w="` + wordNamespace + `"><w:body><w:p><w:r><w:t>safe</w:t></w:r></w:p></w:body></w:document>`},
++		)
++		if _, err := Extract(context.Background(), "memo.docx", raw); !errors.Is(err, ErrActiveContent) {
++			t.Fatalf("directive/processing instruction accepted: %v", err)
++		}
++	}
++}
++
++func TestDOCXArchiveAndXMLResourceLimits(t *testing.T) {
++	parts := make([]testPart, maxArchiveEntries+1)
++	for i := range parts {
++		parts[i] = testPart{name: strings.Repeat("x", i+1), body: ""}
++	}
++	if _, err := Extract(context.Background(), "memo.docx", zipFixture(t, parts...)); !errors.Is(err, ErrQuota) {
++		t.Fatalf("too many archive entries: %v", err)
++	}
++	deep := strings.Repeat("<w:r>", maxXMLDepth) + "<w:t>text</w:t>" + strings.Repeat("</w:r>", maxXMLDepth)
++	if _, err := Extract(context.Background(), "memo.docx", docxFixture(t, deep)); !errors.Is(err, ErrQuota) {
++		t.Fatalf("XML depth overflow: %v", err)
++	}
++	// Alter only a central-directory size field. Reject the declared package
++	// expansion before opening or allocating a decompressor for that entry.
++	raw := docxFixture(t, `<w:p><w:r><w:t>safe</w:t></w:r></w:p>`)
++	i := bytes.Index(raw, []byte{'P', 'K', 1, 2})
++	if i < 0 {
++		t.Fatal("central directory not found")
++	}
++	binary.LittleEndian.PutUint32(raw[i+24:i+28], maxArchiveBytes+1)
++	if _, err := Extract(context.Background(), "memo.docx", raw); !errors.Is(err, ErrQuota) {
++		t.Fatalf("declared expansion overflow: %v", err)
++	}
++	// A forged low EOCD count must not evade the actual central-header cap or
++	// induce archive/zip to allocate an unexpectedly large File slice.
++	raw = docxFixture(t, `<w:p><w:r><w:t>safe</w:t></w:r></w:p>`)
++	i = bytes.LastIndex(raw, []byte{'P', 'K', 5, 6})
++	if i < 0 {
++		t.Fatal("EOCD not found")
++	}
++	binary.LittleEndian.PutUint16(raw[i+8:i+10], 0)
++	binary.LittleEndian.PutUint16(raw[i+10:i+12], 0)
++	if _, err := Extract(context.Background(), "memo.docx", raw); !errors.Is(err, ErrInput) {
++		t.Fatalf("forged directory count accepted: %v", err)
++	}
++}
++
++func TestDOCXMalformedXML(t *testing.T) {
++	for _, body := range []string{
++		`<w:p><w:t>unclosed`,
++		`<w:p><w:t>&unknown;</w:t></w:p>`,
++		`<w:p><w:t>` + string([]byte{0xff}) + `</w:t></w:p>`,
++		`<w:p><w:t>left<w:t>nested</w:t></w:t></w:p>`,
++	} {
++		if _, err := Extract(context.Background(), "memo.docx", docxFixture(t, body)); !errors.Is(err, ErrInput) {
++			t.Fatalf("malformed XML accepted: %v", err)
++		}
++	}
++}
++
++func TestCancellation(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	cancel()
++	if _, err := Extract(ctx, "memo.txt", []byte("safe")); !errors.Is(err, context.Canceled) {
++		t.Fatalf("canceled request: %v", err)
++	}
++	if _, err := Extract(nil, "memo.txt", []byte("safe")); !errors.Is(err, ErrInput) {
++		t.Fatalf("nil context: %v", err)
++	}
++	reader := &contextReader{ctx: ctx, r: strings.NewReader("not read")}
++	if _, err := reader.Read(make([]byte, 16)); !errors.Is(err, context.Canceled) {
++		t.Fatalf("read ignored cancellation: %v", err)
++	}
++}
+diff --git a/report/docx.go b/report/docx.go
+new file mode 100644
+index 00000000..ef1e71a8
+--- /dev/null
++++ b/report/docx.go
+@@ -0,0 +1,326 @@
++package report
++
++// A read-only OOXML renderer for saved audit records. It does not access files,
++// fetch URLs, run a model or dispatch work. The existing Markdown renderer owns
++// the meaning of verification, proof strength and evidence versions.
++
++import (
++	"archive/zip"
++	"bytes"
++	"encoding/base64"
++	"encoding/xml"
++	"errors"
++	"fmt"
++	"image"
++	_ "image/jpeg"
++	_ "image/png"
++	"io"
++	"sort"
++	"strings"
++	"time"
++	"unicode/utf8"
++
++	"github.com/Autumn-27/artex/db"
++)
++
++const (
++	MaxDOCXFindings   = 100
++	docxMaxText       = 2 << 20
++	docxMaxImages     = 20
++	docxMaxImageBytes = 32 << 20
++	docxMaxXML        = 16 << 20
++)
++
++// Template contains display metadata only. Logo is base64 PNG/JPEG data, never
++// a filesystem path or URL. Locale changes fixed headings, not saved evidence.
++type Template struct {
++	ID        int64  `json:"id"`
++	Version   int64  `json:"version"`
++	Name      string `json:"name"`
++	Title     string `json:"title"`
++	Company   string `json:"company"`
++	Client    string `json:"client"`
++	Project   string `json:"project"`
++	Personnel string `json:"personnel"`
++	Locale    string `json:"locale"`
++	Footer    string `json:"footer"`
++	Logo      string `json:"logo"`
++}
++
++type ReportImage struct {
++	Data    []byte
++	Caption string
++}
++
++// DocxFinding contains a caller-authorized saved record. The renderer does not
++// infer ownership, change verification, or turn an unverified record into proof.
++type DocxFinding struct {
++	Finding *db.DBFinding
++	Images  []ReportImage
++}
++
++func validWordText(s string) bool {
++	if !utf8.ValidString(s) {
++		return false
++	}
++	for _, r := range s {
++		if r != '\t' && r != '\n' && r != '\r' && (r < 0x20 || r == 0xfffe || r == 0xffff) {
++			return false
++		}
++	}
++	return true
++}
++
++func (t Template) Validate() error {
++	fields := []struct {
++		text string
++		max  int
++	}{{t.Name, 120}, {t.Title, 240}, {t.Company, 240}, {t.Client, 240}, {t.Project, 240}, {t.Personnel, 2000}, {t.Footer, 500}}
++	if strings.TrimSpace(t.Name) == "" {
++		return errors.New("report template name is required")
++	}
++	for _, f := range fields {
++		if len(f.text) > f.max || !validWordText(f.text) {
++			return errors.New("report template text is invalid or too long")
++		}
++	}
++	switch t.Locale {
++	case "", "en", "en-US", "zh-CN", "zh-TW", "tr", "vi":
++	default:
++		return errors.New("unsupported report locale")
++	}
++	if t.Logo != "" {
++		if len(t.Logo) > 360000 {
++			return errors.New("report logo exceeds 256 KiB")
++		}
++		raw, err := base64.StdEncoding.DecodeString(t.Logo)
++		if err != nil || len(raw) > 256<<10 {
++			return errors.New("invalid report logo encoding")
++		}
++		if _, _, _, err = docxPictureInfo(raw); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++func docxPictureInfo(raw []byte) (int, int, string, error) {
++	if len(raw) == 0 || len(raw) > 3<<20 {
++		return 0, 0, "", errors.New("report image is empty or exceeds 3 MiB")
++	}
++	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
++	if err != nil || (format != "png" && format != "jpeg") || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 8000 || cfg.Height > 8000 || int64(cfg.Width)*int64(cfg.Height) > 16000000 {
++		return 0, 0, "", errors.New("report image must be a PNG or JPEG of at most 8000 pixels per side and 16 megapixels")
++	}
++	// Decode the bounded image too: a valid header with truncated pixels is not
++	// enough to insert an unreadable image into a deliverable.
++	if _, _, err = image.Decode(bytes.NewReader(raw)); err != nil {
++		return 0, 0, "", errors.New("report image is truncated or invalid")
++	}
++	return cfg.Width, cfg.Height, format, nil
++}
++
++func wordEscape(s string) string {
++	var b bytes.Buffer
++	_ = xml.EscapeText(&b, []byte(s))
++	return b.String()
++}
++
++type docxDocument struct {
++	body    strings.Builder
++	images  []ReportImage
++	formats []string
++}
++
++func (d *docxDocument) paragraph(style, text string) {
++	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
++	for _, line := range strings.Split(text, "\n") {
++		d.body.WriteString(`<w:p><w:pPr><w:pStyle w:val="` + style + `"/></w:pPr><w:r><w:t xml:space="preserve">` + wordEscape(line) + `</w:t></w:r></w:p>`)
++	}
++}
++
++func (d *docxDocument) table(rows [][2]string) {
++	d.body.WriteString(`<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders><w:top w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="6600"/></w:tblGrid>`)
++	for _, row := range rows {
++		d.body.WriteString(`<w:tr>`)
++		for _, cell := range row {
++			d.body.WriteString(`<w:tc><w:tcPr><w:tcW w:w="4500" w:type="dxa"/></w:tcPr>`)
++			d.paragraph("Normal", cell)
++			d.body.WriteString(`</w:tc>`)
++		}
++		d.body.WriteString(`</w:tr>`)
++	}
++	d.body.WriteString(`</w:tbl>`)
++}
++
++func (d *docxDocument) picture(img ReportImage) error {
++	w, h, format, err := docxPictureInfo(img.Data)
++	if err != nil {
++		return err
++	}
++	n := len(d.images) + 1
++	d.images = append(d.images, img)
++	d.formats = append(d.formats, format)
++	cx := int64(5200000)
++	cy := cx * int64(h) / int64(w)
++	if cy > 6200000 {
++		cx = cx * 6200000 / cy
++		cy = 6200000
++	}
++	d.body.WriteString(fmt.Sprintf(`<w:p><w:r><w:drawing><wp:inline><wp:extent cx="%d" cy="%d"/><wp:docPr id="%d" name="Saved image %d"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="%d" name="Saved image %d"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="img%d"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`, cx, cy, n, n, n, n, n, cx, cy))
++	if img.Caption != "" {
++		d.paragraph("Caption", img.Caption)
++	}
++	return nil
++}
++
++// markdown displays the existing renderer's text without resolving Markdown
++// images, links, raw HTML, embedded objects or fields supplied by the record.
++func (d *docxDocument) markdown(s string) {
++	codeFence := ""
++	for _, line := range strings.Split(s, "\n") {
++		trimmed := strings.TrimSpace(line)
++		if strings.HasPrefix(trimmed, "```") {
++			count := len(trimmed) - len(strings.TrimLeft(trimmed, "`"))
++			if codeFence == "" {
++				codeFence = strings.Repeat("`", count)
++			} else if trimmed == codeFence {
++				codeFence = ""
++			} else {
++				d.paragraph("Code", line)
++			}
++			continue
++		}
++		if codeFence != "" {
++			d.paragraph("Code", line)
++		} else if strings.HasPrefix(line, "### ") {
++			d.paragraph("Heading2", strings.TrimPrefix(line, "### "))
++		} else if strings.HasPrefix(line, "## ") {
++			d.paragraph("Heading1", strings.TrimPrefix(line, "## "))
++		} else if strings.HasPrefix(line, "# ") {
++			d.paragraph("Heading1", strings.TrimPrefix(line, "# "))
++		} else {
++			d.paragraph("Normal", line)
++		}
++	}
++}
++
++// WriteDOCX exports saved findings using the base report's Markdown semantics.
++// Input selection and permission checks belong to the authenticated caller. It
++// never changes records, contacts targets or retrieves Markdown-linked files.
++// Validation finishes before output is written, except for io.Writer failures.
++func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time.Time) error {
++	if w == nil {
++		return errors.New("report writer is required")
++	}
++	if err := t.Validate(); err != nil {
++		return err
++	}
++	if len(findings) > MaxDOCXFindings {
++		return errors.New("a report may contain at most 100 saved records")
++	}
++	rows := make([]*db.DBFinding, 0, len(findings))
++	seen := make(map[int64]bool, len(findings))
++	imageCount, imageBytes, inputBytes := 0, 0, 0
++	for _, item := range findings {
++		if item.Finding == nil || item.Finding.ID <= 0 || seen[item.Finding.ID] {
++			return errors.New("report records must have distinct positive IDs")
++		}
++		seen[item.Finding.ID] = true
++		rows = append(rows, item.Finding)
++		f := item.Finding
++		for _, text := range []string{f.Name, f.VulnClass, f.Severity, f.Summary, f.Evidence, f.Report, f.Status, f.ReportState, f.VerificationStatus, f.VerificationNote, f.TaskDescription, f.Counterevidence, f.ConfidenceRationale} {
++			inputBytes += len(text)
++			if inputBytes > docxMaxText || !validWordText(text) {
++				return errors.New("saved report text is invalid or exceeds 2 MiB")
++			}
++		}
++		for _, img := range item.Images {
++			imageCount++
++			imageBytes += len(img.Data)
++			if imageCount > docxMaxImages || imageBytes > docxMaxImageBytes || len(img.Caption) > 2000 || !validWordText(img.Caption) {
++				return errors.New("report images exceed their count, size or caption limits")
++			}
++		}
++	}
++	// Work from a fresh slice: the common renderer sorts its own copy and never
++	// rewrites the caller's saved records or verification states.
++	text := FindingsMarkdown(rows, generatedAt)
++	if len(text) > docxMaxText || !validWordText(text) {
++		return errors.New("saved report text is invalid or exceeds 2 MiB")
++	}
++	d := &docxDocument{}
++	if t.Logo != "" {
++		raw, _ := base64.StdEncoding.DecodeString(t.Logo)
++		if err := d.picture(ReportImage{Data: raw}); err != nil {
++			return err
++		}
++	}
++	title := nz(t.Title, "Saved security audit report")
++	if t.Locale == "zh-CN" {
++		title = nz(t.Title, "已保存安全审计报告")
++	}
++	d.paragraph("Title", title)
++	d.paragraph("Subtitle", t.Project)
++	d.table([][2]string{{"Prepared by", t.Company}, {"Client", t.Client}, {"Personnel", t.Personnel}, {"Generated", generatedAt.Format(time.RFC3339)}})
++	d.paragraph("Normal", "This document exports saved records. Exporting it performs no new tests and does not change their verification or evidence status. Saved text is not translated.")
++	d.paragraph("Heading1", "Contents")
++	d.body.WriteString(`<w:p><w:fldSimple w:instr='TOC \o "1-2" \h \z \u'><w:r><w:t>Update this table of contents in Word</w:t></w:r></w:fldSimple></w:p>`)
++	d.markdown(text)
++	for _, item := range findings {
++		if len(item.Images) == 0 {
++			continue
++		}
++		d.paragraph("Heading2", fmt.Sprintf("Saved images — record #%d", item.Finding.ID))
++		for _, img := range item.Images {
++			if err := d.picture(img); err != nil {
++				return err
++			}
++		}
++	}
++	if d.body.Len() > docxMaxXML {
++		return errors.New("rendered report XML exceeds 16 MiB")
++	}
++	return d.writeZIP(w, t.Footer)
++}
++
++func (d *docxDocument) writeZIP(w io.Writer, footer string) error {
++	const relNS = "http://schemas.openxmlformats.org/package/2006/relationships"
++	const officeRel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
++	document := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>` + d.body.String() + `<w:sectPr><w:footerReference w:type="default" r:id="footer"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567"/></w:sectPr></w:body></w:document>`
++	rels := `<Relationships xmlns="` + relNS + `"><Relationship Id="styles" Type="` + officeRel + `styles" Target="styles.xml"/><Relationship Id="settings" Type="` + officeRel + `settings" Target="settings.xml"/><Relationship Id="footer" Type="` + officeRel + `footer" Target="footer1.xml"/>`
++	files := map[string][]byte{
++		"word/document.xml": []byte(document),
++		"word/styles.xml":   []byte(docxStyles),
++		"word/settings.xml": []byte(`<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:updateFields w:val="true"/></w:settings>`),
++		"_rels/.rels":       []byte(`<Relationships xmlns="` + relNS + `"><Relationship Id="document" Type="` + officeRel + `officeDocument" Target="word/document.xml"/></Relationships>`),
++	}
++	for i, img := range d.images {
++		name := fmt.Sprintf("image%d.%s", i+1, d.formats[i])
++		files["word/media/"+name] = img.Data
++		rels += fmt.Sprintf(`<Relationship Id="img%d" Type="%simage" Target="media/%s"/>`, i+1, officeRel, name)
++	}
++	files["word/_rels/document.xml.rels"] = []byte(rels + `</Relationships>`)
++	files["word/footer1.xml"] = []byte(`<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>` + wordEscape(footer) + ` · </w:t></w:r><w:fldSimple w:instr="PAGE"/><w:r><w:t> / </w:t></w:r><w:fldSimple w:instr="NUMPAGES"/></w:p></w:ftr>`)
++	files["[Content_Types].xml"] = []byte(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>`)
++	names := make([]string, 0, len(files))
++	for name := range files {
++		names = append(names, name)
++	}
++	sort.Strings(names)
++	z := zip.NewWriter(w)
++	for _, name := range names {
++		f, err := z.Create(name)
++		if err != nil {
++			_ = z.Close()
++			return err
++		}
++		if _, err = f.Write(files[name]); err != nil {
++			_ = z.Close()
++			return err
++		}
++	}
++	return z.Close()
++}
++
++const docxStyles = `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Noto Sans CJK SC"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="280" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:rPr><w:b/><w:sz w:val="40"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:rPr><w:sz w:val="28"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:keepNext/><w:outlineLvl w:val="0"/><w:spacing w:before="300" w:after="180"/></w:pPr><w:rPr><w:b/><w:sz w:val="30"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:pPr><w:keepNext/><w:outlineLvl w:val="1"/><w:spacing w:before="180" w:after="100"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:pPr><w:shd w:fill="F3F5F7"/><w:wordWrap/></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:eastAsia="Noto Sans Mono CJK SC"/><w:sz w:val="18"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="Caption"/><w:rPr><w:color w:val="666666"/><w:sz w:val="18"/></w:rPr></w:style></w:styles>`
+diff --git a/report/docx_test.go b/report/docx_test.go
+new file mode 100644
+index 00000000..db6d4cd1
+--- /dev/null
++++ b/report/docx_test.go
+@@ -0,0 +1,261 @@
++package report
++
++import (
++	"archive/zip"
++	"bytes"
++	"encoding/base64"
++	"encoding/xml"
++	"errors"
++	"image"
++	"image/color"
++	"image/png"
++	"io"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/Autumn-27/artex/db"
++)
++
++func docxFixtureFinding() *db.DBFinding {
++	return &db.DBFinding{
++		ID:                    123,
++		Name:                  "Saved audit <fixture>",
++		Severity:              "high",
++		VerificationStatus:    db.VerificationUnverified,
++		VerificationNote:      "Synthetic record: review required",
++		PoELevel:              0,
++		EvidenceVersion:       4,
++		ReportEvidenceVersion: 3,
++		Summary:               "Saved defensive assessment; no new requests",
++		Evidence:              "synthetic saved evidence",
++		Report:                "## Saved assessment\nHuman review required. ![remote](https://fixture.invalid/image.png)",
++		Counterevidence:       "No independent confirmation",
++		ConfidenceRationale:   "This is an unverified fixture",
++		Status:                db.FindingPending,
++		ReportState:           db.FindingReportNone,
++		CreatedAt:             time.Unix(100, 0).UTC(),
++	}
++}
++
++func docxFixtureImage(t *testing.T) []byte {
++	t.Helper()
++	canvas := image.NewRGBA(image.Rect(0, 0, 64, 18))
++	for y := 0; y < 18; y++ {
++		for x := 0; x < 64; x++ {
++			canvas.Set(x, y, color.RGBA{36, 67, 91, 255})
++		}
++	}
++	var b bytes.Buffer
++	if err := png.Encode(&b, canvas); err != nil {
++		t.Fatal(err)
++	}
++	return b.Bytes()
++}
++
++func readDOCXParts(t *testing.T, raw []byte) map[string][]byte {
++	t.Helper()
++	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
++	if err != nil {
++		t.Fatal(err)
++	}
++	parts := make(map[string][]byte, len(z.File))
++	for _, part := range z.File {
++		if strings.HasPrefix(part.Name, "/") || strings.Contains(part.Name, "..") || strings.Contains(part.Name, "vba") || strings.HasSuffix(part.Name, ".bin") {
++			t.Fatalf("unsafe package part %q", part.Name)
++		}
++		r, err := part.Open()
++		if err != nil {
++			t.Fatal(err)
++		}
++		body, err := io.ReadAll(r)
++		_ = r.Close()
++		if err != nil {
++			t.Fatal(err)
++		}
++		parts[part.Name] = body
++		if strings.HasSuffix(part.Name, ".xml") || strings.HasSuffix(part.Name, ".rels") {
++			d := xml.NewDecoder(bytes.NewReader(body))
++			for {
++				_, err := d.Token()
++				if errors.Is(err, io.EOF) {
++					break
++				}
++				if err != nil {
++					t.Fatalf("invalid XML in %s: %v", part.Name, err)
++				}
++			}
++		}
++		if bytes.Contains(body, []byte(`TargetMode="External"`)) {
++			t.Fatalf("external resource in %s", part.Name)
++		}
++	}
++	return parts
++}
++
++func TestDOCXPreservesBaseQualityAndSavedText(t *testing.T) {
++	f := docxFixtureFinding()
++	before := *f
++	var out bytes.Buffer
++	template := Template{Name: "fixture", Title: "Audit export", Company: "Fixture & Co", Locale: "en", Footer: "Internal <fixture>"}
++	if err := WriteDOCX(&out, template, []DocxFinding{{Finding: f}}, time.Unix(0, 0).UTC()); err != nil {
++		t.Fatal(err)
++	}
++	parts := readDOCXParts(t, out.Bytes())
++	body := string(parts["word/document.xml"])
++	for _, want := range []string{
++		"Saved audit &lt;fixture&gt;", "Fixture &amp; Co", "Unverified", "PoE level",
++		"no bound traffic evidence", "Synthetic record: review required",
++		"The evidence has changed; the detailed report needs updating.",
++		"No independent confirmation", "This is an unverified fixture",
++		"https://fixture.invalid/image.png", "TOC", "no new tests",
++	} {
++		if !strings.Contains(body, want) {
++			t.Errorf("missing base report content %q", want)
++		}
++	}
++	if strings.Contains(body, "&lt;w:fldSimple") {
++		t.Fatal("unexpected record-supplied field")
++	}
++	if f.Name != before.Name || f.VerificationStatus != before.VerificationStatus || f.EvidenceVersion != before.EvidenceVersion || f.ReportEvidenceVersion != before.ReportEvidenceVersion {
++		t.Fatal("export changed the source finding")
++	}
++	if !strings.Contains(string(parts["word/footer1.xml"]), "Internal &lt;fixture&gt;") {
++		t.Fatal("footer was not XML escaped")
++	}
++	if len(parts) != 7 {
++		t.Fatalf("plain report unexpectedly embeds resources: %d parts", len(parts))
++	}
++}
++
++func TestDOCXEmbedsOnlySuppliedValidatedImages(t *testing.T) {
++	picture := docxFixtureImage(t)
++	var out bytes.Buffer
++	template := Template{Name: "fixture", Locale: "zh-CN", Logo: base64.StdEncoding.EncodeToString(picture)}
++	if err := WriteDOCX(&out, template, []DocxFinding{{Finding: docxFixtureFinding(), Images: []ReportImage{{Data: picture, Caption: "Saved & reviewed"}}}}, time.Unix(0, 0)); err != nil {
++		t.Fatal(err)
++	}
++	parts := readDOCXParts(t, out.Bytes())
++	for _, name := range []string{"word/media/image1.png", "word/media/image2.png"} {
++		if !bytes.Equal(parts[name], picture) {
++			t.Errorf("missing supplied image %s", name)
++		}
++	}
++	if !strings.Contains(string(parts["word/document.xml"]), "Saved &amp; reviewed") {
++		t.Fatal("image caption missing or unescaped")
++	}
++	if !strings.Contains(string(parts["word/_rels/document.xml.rels"]), `Target="media/image2.png"`) {
++		t.Fatal("missing internal image relationship")
++	}
++}
++
++func TestDOCXRejectsInvalidInputsBeforeWriting(t *testing.T) {
++	valid := Template{Name: "fixture"}
++	cases := []struct {
++		name     string
++		template Template
++		items    []DocxFinding
++	}{
++		{"missing name", Template{}, nil},
++		{"invalid template control", Template{Name: "fixture", Company: "bad\x01"}, nil},
++		{"unsupported locale", Template{Name: "fixture", Locale: "unsupported"}, nil},
++		{"remote logo", Template{Name: "fixture", Logo: "https://fixture.invalid/logo.png"}, nil},
++		{"non image logo", Template{Name: "fixture", Logo: base64.StdEncoding.EncodeToString([]byte("<svg/>"))}, nil},
++		{"nil record", valid, []DocxFinding{{}}},
++		{"invalid ID", valid, []DocxFinding{{Finding: &db.DBFinding{}}}},
++		{"duplicate IDs", valid, []DocxFinding{{Finding: docxFixtureFinding()}, {Finding: docxFixtureFinding()}}},
++		{"invalid saved text", valid, []DocxFinding{{Finding: &db.DBFinding{ID: 1, Summary: "bad\x00"}}}},
++		{"oversize text", valid, []DocxFinding{{Finding: &db.DBFinding{ID: 1, Summary: strings.Repeat("a", docxMaxText+1)}}}},
++		{"bad image", valid, []DocxFinding{{Finding: docxFixtureFinding(), Images: []ReportImage{{Data: []byte("not an image")}}}}},
++		{"invalid caption", valid, []DocxFinding{{Finding: docxFixtureFinding(), Images: []ReportImage{{Data: docxFixtureImage(t), Caption: "bad\x00"}}}}},
++		{"too many images", valid, []DocxFinding{{Finding: docxFixtureFinding(), Images: make([]ReportImage, docxMaxImages+1)}}},
++		{"too many records", valid, make([]DocxFinding, MaxDOCXFindings+1)},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			var out bytes.Buffer
++			if err := WriteDOCX(&out, tc.template, tc.items, time.Unix(0, 0)); err == nil {
++				t.Fatal("invalid input was accepted")
++			}
++			if out.Len() != 0 {
++				t.Fatal("validation failure wrote a partial report")
++			}
++		})
++	}
++}
++
++func TestDOCXDeterministicAndDoesNotReorderCaller(t *testing.T) {
++	first, second := docxFixtureFinding(), docxFixtureFinding()
++	second.ID, second.Severity = 456, "critical"
++	items := []DocxFinding{{Finding: first}, {Finding: second}}
++	var a, b bytes.Buffer
++	for _, dst := range []*bytes.Buffer{&a, &b} {
++		if err := WriteDOCX(dst, Template{Name: "fixture"}, items, time.Unix(0, 0).UTC()); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if !bytes.Equal(a.Bytes(), b.Bytes()) {
++		t.Fatal("same saved records did not produce a stable archive")
++	}
++	if items[0].Finding != first || items[1].Finding != second {
++		t.Fatal("export reordered caller input")
++	}
++}
++
++func TestDOCXUntrustedNarrativeCannotCreateFieldsOrRelationships(t *testing.T) {
++	f := docxFixtureFinding()
++	f.Report = `</w:t><w:fldSimple w:instr="INCLUDETEXT https://fixture.invalid/private"/><w:t>` + "\n" +
++		`![external](file:///fixture/private.png)` + "\n" +
++		`<script>synthetic text</script>`
++	var out bytes.Buffer
++	if err := WriteDOCX(&out, Template{Name: "fixture"}, []DocxFinding{{Finding: f}}, time.Unix(0, 0)); err != nil {
++		t.Fatal(err)
++	}
++	parts := readDOCXParts(t, out.Bytes())
++	body := string(parts["word/document.xml"])
++	if strings.Contains(body, `<w:fldSimple w:instr="INCLUDETEXT`) || strings.Contains(body, `<script>`) {
++		t.Fatal("record text became an OOXML field or unescaped markup")
++	}
++	for _, want := range []string{"INCLUDETEXT", "file:///fixture/private.png", "&lt;script&gt;synthetic text&lt;/script&gt;"} {
++		if !strings.Contains(body, want) {
++			t.Errorf("inert saved text was lost: %s", want)
++		}
++	}
++	if len(parts) != 7 {
++		t.Fatalf("saved links caused resources to be embedded: %d parts", len(parts))
++	}
++}
++
++func TestDOCXPreservesVerificationVocabulary(t *testing.T) {
++	for _, state := range []string{db.VerificationVerified, db.VerificationUnverified, db.VerificationBlocked, db.VerificationNotAssessed, db.VerificationFalsePositive} {
++		t.Run(state, func(t *testing.T) {
++			f := docxFixtureFinding()
++			f.VerificationStatus = state
++			var out bytes.Buffer
++			if err := WriteDOCX(&out, Template{Name: "fixture"}, []DocxFinding{{Finding: f}}, time.Unix(0, 0)); err != nil {
++				t.Fatal(err)
++			}
++			body := string(readDOCXParts(t, out.Bytes())["word/document.xml"])
++			if !strings.Contains(body, "Verification**: "+verificationLabel(state)) {
++				t.Fatalf("base verification state %s lost from DOCX", state)
++			}
++			if f.VerificationStatus != state {
++				t.Fatal("export mutated verification")
++			}
++		})
++	}
++}
++
++type failingDOCXWriter struct{ err error }
++
++func (w failingDOCXWriter) Write([]byte) (int, error) { return 0, w.err }
++
++func TestDOCXReturnsWriterFailures(t *testing.T) {
++	want := errors.New("synthetic writer failure")
++	if err := WriteDOCX(failingDOCXWriter{want}, Template{Name: "fixture"}, nil, time.Unix(0, 0)); !errors.Is(err, want) {
++		t.Fatalf("got %v, want writer error", err)
++	}
++	if err := WriteDOCX(nil, Template{Name: "fixture"}, nil, time.Unix(0, 0)); err == nil {
++		t.Fatal("nil writer was accepted")
++	}
++}
+diff --git a/scripts/catalog_audit.py b/scripts/catalog_audit.py
+new file mode 100644
+index 00000000..eb8709e2
+--- /dev/null
++++ b/scripts/catalog_audit.py
+@@ -0,0 +1,219 @@
++#!/usr/bin/env python3
++"""Compare local Skill and names-only MCP catalogs without reading skill bodies.
++
++This is an offline metadata report. It never imports, installs, binds or runs a
++capability. MCP input must be a JSON list of names, or {"servers": [{"name": ...}]}.
++Extra MCP fields are rejected so an actual service configuration is not accepted.
++"""
++
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import re
++import stat
++import sys
++from contextlib import contextmanager
++from typing import Iterable
++
++MAX_DIRECTORY_ENTRIES = 4096
++MAX_MCP_BYTES = 65536
++MAX_MCP_NAMES = 512
++MAX_INPUT_PATH = 4096
++NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}\Z")
++FIXTURES = frozenset({"zz-probe"})
++
++
++class AuditError(ValueError):
++    """A fixed, non-sensitive diagnostic safe to return in CLI output."""
++
++
++def _checked_path(path: str) -> str:
++    value = os.fspath(path)
++    if not isinstance(value, str) or not value or "\x00" in value or len(value) > MAX_INPUT_PATH:
++        raise AuditError("invalid_input_path")
++    return os.path.abspath(value)
++
++
++@contextmanager
++def _directory_fd(path: str):
++    """Open every path component without following symlinks (POSIX only)."""
++    if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
++        raise AuditError("no_follow_unavailable")
++    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
++    fd = None
++    try:
++        # abspath is lexical; unlike realpath/resolve it does not follow links.
++        components = _checked_path(path).split(os.sep)
++        fd = os.open(os.sep, flags)
++        for component in components:
++            if not component:
++                continue
++            child = os.open(component, flags, dir_fd=fd)
++            os.close(fd)
++            fd = child
++        yield fd
++    except OSError:
++        raise AuditError("directory_unavailable_or_symlink") from None
++    finally:
++        if fd is not None:
++            os.close(fd)
++
++
++def _names(values: Iterable[str]) -> dict[str, str]:
++    out: dict[str, str] = {}
++    for value in values:
++        if not isinstance(value, str) or NAME.fullmatch(value) is None:
++            raise AuditError("invalid_catalog_name")
++        normalized = value.casefold()
++        if normalized in out:
++            raise AuditError("ambiguous_catalog_name")
++        out[normalized] = value
++    return out
++
++
++def skill_names(path: str) -> tuple[dict[str, str], int]:
++    """Only enumerate skills/*/SKILL.md metadata; never open the Markdown."""
++    found = []
++    ignored = 0
++    with _directory_fd(path) as root_fd:
++        with os.scandir(root_fd) as entries:
++            for count, entry in enumerate(entries, 1):
++                if count > MAX_DIRECTORY_ENTRIES:
++                    raise AuditError("directory_entry_limit")
++                if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
++                    ignored += 1
++                    continue
++                if NAME.fullmatch(entry.name) is None:
++                    ignored += 1
++                    continue
++                child_fd = None
++                try:
++                    child_fd = os.open(
++                        entry.name,
++                        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
++                        dir_fd=root_fd,
++                    )
++                    info = os.stat("SKILL.md", dir_fd=child_fd, follow_symlinks=False)
++                    if stat.S_ISREG(info.st_mode):
++                        found.append(entry.name)
++                    else:
++                        ignored += 1
++                except FileNotFoundError:
++                    ignored += 1
++                except OSError:
++                    # Fail closed on races/access failures, without a path leak.
++                    raise AuditError("skill_metadata_unavailable") from None
++                finally:
++                    if child_fd is not None:
++                        os.close(child_fd)
++    return _names(found), ignored
++
++
++def mcp_names(path: str | None) -> dict[str, str]:
++    """Read a bounded names-only JSON file; reject commands, URLs and env."""
++    if path is None:
++        return {}
++    parent, basename = os.path.split(_checked_path(path))
++    try:
++        with _directory_fd(parent) as parent_fd:
++            fd = os.open(
++                basename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd
++            )
++            with os.fdopen(fd, "rb") as stream:
++                info = os.fstat(stream.fileno())
++                if not stat.S_ISREG(info.st_mode):
++                    raise AuditError("mcp_file_not_regular")
++                if info.st_size > MAX_MCP_BYTES:
++                    raise AuditError("mcp_file_limit")
++                raw = stream.read(MAX_MCP_BYTES + 1)
++                if len(raw) > MAX_MCP_BYTES:
++                    raise AuditError("mcp_file_limit")
++        data = json.loads(raw)
++    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
++        raise AuditError("mcp_file_unavailable_or_invalid") from None
++    if isinstance(data, dict):
++        if set(data) != {"servers"}:
++            raise AuditError("mcp_names_only_required")
++        data = data["servers"]
++    if not isinstance(data, list):
++        raise AuditError("mcp_names_only_required")
++    if len(data) > MAX_MCP_NAMES:
++        raise AuditError("mcp_name_limit")
++    values = []
++    for item in data:
++        if isinstance(item, str):
++            values.append(item)
++        elif isinstance(item, dict) and set(item) == {"name"}:
++            values.append(item["name"])
++        else:
++            raise AuditError("mcp_names_only_required")
++    return _names(values)
++
++
++def compare(base: dict[str, str], user: dict[str, str], *, skills: bool) -> dict:
++    rows = []
++    for key in sorted(base.keys() | user.keys()):
++        if skills and key in FIXTURES:
++            decision = "skip_fixture"
++        elif key in base:
++            decision = "keep_base"
++        else:
++            decision = "user_metadata_only"
++        row = {"name": base.get(key, user.get(key)), "decision": decision}
++        if key in base and key in user:
++            row["conflict"] = True
++            row["user_name"] = user[key]
++        rows.append(row)
++    return {
++        "base_count": len(base),
++        "user_count": len(user),
++        "name_conflicts": len(base.keys() & user.keys()),
++        "fixture_count": sum(row["decision"] == "skip_fixture" for row in rows),
++        "entries": rows,
++    }
++
++
++def audit(base_skills: str, user_skills: str, base_mcp=None, user_mcp=None) -> dict:
++    base, base_ignored = skill_names(base_skills)
++    user, user_ignored = skill_names(user_skills)
++    return {
++        "version": 1,
++        "mode": "offline_metadata_only",
++        "conflict_policy": "BaaRai_base_wins_case_insensitively",
++        "skills": compare(base, user, skills=True),
++        "mcp": compare(mcp_names(base_mcp), mcp_names(user_mcp), skills=False),
++        "ignored_skill_entries": {"base": base_ignored, "user": user_ignored},
++        "limits": {
++            "directory_entries": MAX_DIRECTORY_ENTRIES,
++            "mcp_bytes": MAX_MCP_BYTES,
++            "mcp_names": MAX_MCP_NAMES,
++        },
++    }
++
++
++class _Parser(argparse.ArgumentParser):
++    def error(self, message):
++        # argparse's original message can echo a private argument or path.
++        raise AuditError("invalid_arguments")
++
++
++def main(argv=None) -> int:
++    parser = _Parser(description=__doc__)
++    parser.add_argument("--base-skills", required=True)
++    parser.add_argument("--user-skills", required=True)
++    parser.add_argument("--base-mcp", help="Optional names-only JSON catalog")
++    parser.add_argument("--user-mcp", help="Optional names-only JSON catalog")
++    try:
++        args = parser.parse_args(argv)
++        result = audit(args.base_skills, args.user_skills, args.base_mcp, args.user_mcp)
++    except AuditError as exc:
++        print(json.dumps({"error": str(exc)}), file=sys.stderr)
++        return 2
++    print(json.dumps(result, ensure_ascii=False, indent=2))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/scripts/test_catalog_audit.py b/scripts/test_catalog_audit.py
+new file mode 100644
+index 00000000..004ce6db
+--- /dev/null
++++ b/scripts/test_catalog_audit.py
+@@ -0,0 +1,142 @@
++"""Synthetic filesystem and names-only fixtures; no database or capabilities."""
++
++import contextlib
++import io
++import json
++import os
++import tempfile
++import unittest
++from pathlib import Path
++from unittest import mock
++
++import catalog_audit as audit
++
++
++class CatalogAuditTests(unittest.TestCase):
++    def setUp(self):
++        if not hasattr(os, "O_NOFOLLOW"):
++            self.skipTest("No-follow directory API required")
++        self.temp = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temp.cleanup)
++        # macOS /var can itself be a symlink; resolve only this test-owned root.
++        self.root = Path(self.temp.name).resolve()
++        self.base = self.root / "base"
++        self.user = self.root / "user"
++        self.base.mkdir()
++        self.user.mkdir()
++
++    def skill(self, parent, name):
++        directory = parent / name
++        directory.mkdir()
++        (directory / "SKILL.md").write_text("private body must never be read")
++
++    def catalog(self, name, data):
++        path = self.root / name
++        path.write_text(json.dumps(data))
++        return str(path)
++
++    def test_base_wins_conflicts_and_fixture_is_excluded(self):
++        self.skill(self.base, "api-recon")
++        self.skill(self.user, "api-recon")
++        self.skill(self.user, "cloud-review")
++        self.skill(self.user, "zz-probe")
++        result = audit.audit(str(self.base), str(self.user))
++        entries = {item["name"]: item for item in result["skills"]["entries"]}
++        self.assertEqual(entries["api-recon"]["decision"], "keep_base")
++        self.assertTrue(entries["api-recon"]["conflict"])
++        self.assertEqual(entries["cloud-review"]["decision"], "user_metadata_only")
++        self.assertEqual(entries["zz-probe"]["decision"], "skip_fixture")
++        self.assertEqual(result["skills"]["name_conflicts"], 1)
++        rendered = json.dumps(result)
++        self.assertNotIn(str(self.root), rendered)
++        self.assertNotIn("private body", rendered)
++
++    def test_skill_content_is_not_opened(self):
++        self.skill(self.base, "kept")
++        with mock.patch("os.open", wraps=os.open) as opened:
++            names, _ = audit.skill_names(str(self.base))
++        self.assertTrue(all(call.args[1] & os.O_DIRECTORY for call in opened.call_args_list))
++        self.assertEqual(names, {"kept": "kept"})
++
++    def test_symlink_skill_and_entrypoint_are_not_followed(self):
++        self.skill(self.base, "real")
++        (self.user / "linked").symlink_to(self.base / "real", target_is_directory=True)
++        fake = self.user / "fake"
++        fake.mkdir()
++        (fake / "SKILL.md").symlink_to(self.base / "real" / "SKILL.md")
++        names, ignored = audit.skill_names(str(self.user))
++        self.assertEqual(names, {})
++        self.assertEqual(ignored, 2)
++
++    def test_symlink_in_root_or_ancestor_is_rejected(self):
++        link = self.root / "linked-root"
++        link.symlink_to(self.base, target_is_directory=True)
++        with self.assertRaises(audit.AuditError):
++            audit.skill_names(str(link))
++        nested = self.base / "nested"
++        nested.mkdir()
++        with self.assertRaises(audit.AuditError):
++            audit.skill_names(str(link / "nested"))
++
++    def test_directory_enumeration_has_hard_limit(self):
++        self.skill(self.user, "one")
++        self.skill(self.user, "two")
++        with mock.patch.object(audit, "MAX_DIRECTORY_ENTRIES", 1):
++            with self.assertRaisesRegex(audit.AuditError, "directory_entry_limit"):
++                audit.skill_names(str(self.user))
++
++    def test_mcp_case_insensitive_conflict_keeps_base(self):
++        base = self.catalog("base.json", {"servers": [{"name": "ScopeSentry"}]})
++        user = self.catalog("user.json", ["scopesentry", "jshook"])
++        result = audit.audit(str(self.base), str(self.user), base, user)["mcp"]
++        rows = {item["name"]: item for item in result["entries"]}
++        self.assertEqual(rows["ScopeSentry"]["decision"], "keep_base")
++        self.assertEqual(rows["ScopeSentry"]["user_name"], "scopesentry")
++        self.assertEqual(rows["jshook"]["decision"], "user_metadata_only")
++
++    def test_service_configuration_is_rejected_without_echoing_value(self):
++        secret = "synthetic-do-not-echo-value"
++        path = self.catalog("private.json", {"servers": [{"name": "demo", "env": {"K": secret}}]})
++        stderr = io.StringIO()
++        with contextlib.redirect_stderr(stderr):
++            code = audit.main(["--base-skills", str(self.base), "--user-skills", str(self.user), "--user-mcp", path])
++        self.assertEqual(code, 2)
++        self.assertEqual(json.loads(stderr.getvalue()), {"error": "mcp_names_only_required"})
++        self.assertNotIn(secret, stderr.getvalue())
++        self.assertNotIn(str(self.root), stderr.getvalue())
++
++    def test_mcp_duplicate_names_are_ambiguous(self):
++        path = self.catalog("duplicate.json", ["Browser", "browser"])
++        with self.assertRaisesRegex(audit.AuditError, "ambiguous_catalog_name"):
++            audit.mcp_names(path)
++
++    def test_mcp_bytes_names_and_symlinks_are_bounded(self):
++        path = self.catalog("names.json", ["one", "two"])
++        with mock.patch.object(audit, "MAX_MCP_NAMES", 1):
++            with self.assertRaisesRegex(audit.AuditError, "mcp_name_limit"):
++                audit.mcp_names(path)
++        with mock.patch.object(audit, "MAX_MCP_BYTES", 4):
++            with self.assertRaisesRegex(audit.AuditError, "mcp_file_limit"):
++                audit.mcp_names(path)
++        link = self.root / "linked.json"
++        link.symlink_to(path)
++        with self.assertRaises(audit.AuditError):
++            audit.mcp_names(str(link))
++
++    def test_cli_missing_path_and_invalid_arguments_do_not_leak(self):
++        stderr = io.StringIO()
++        with contextlib.redirect_stderr(stderr):
++            self.assertEqual(audit.main(["--base-skills", str(self.root / "missing"), "--user-skills", str(self.user)]), 2)
++            self.assertEqual(audit.main(["--private-value", str(self.root)]), 2)
++        self.assertNotIn(str(self.root), stderr.getvalue())
++
++    def test_nul_in_path_is_a_sanitized_error(self):
++        stderr = io.StringIO()
++        with contextlib.redirect_stderr(stderr):
++            code = audit.main(["--base-skills", "private\x00path", "--user-skills", str(self.user)])
++        self.assertEqual(code, 2)
++        self.assertEqual(json.loads(stderr.getvalue()), {"error": "invalid_input_path"})
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/server/findings_word_export.go b/server/findings_word_export.go
+new file mode 100644
+index 00000000..4709f382
+--- /dev/null
++++ b/server/findings_word_export.go
+@@ -0,0 +1,27 @@
++package server
++
++import (
++	"bytes"
++	"net/http"
++	"time"
++
++	"github.com/Autumn-27/artex/db"
++	"github.com/Autumn-27/artex/report"
++)
++
++// Called after the normal export scope and evidence-version checks.
++func writeSavedFindingsWord(w http.ResponseWriter, records []*db.DBFinding, now time.Time) {
++	rows := make([]report.DocxFinding, len(records))
++	for i, f := range records {
++		rows[i] = report.DocxFinding{Finding: f}
++	}
++	var file bytes.Buffer
++	if err := report.WriteDOCX(&file, report.Template{Name: "Audit report"}, rows, now); err != nil {
++		writeErr(w, http.StatusUnprocessableEntity, "these saved records could not be exported to Word: "+err.Error())
++		return
++	}
++	w.Header().Set("Cache-Control", "no-store")
++	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
++	w.Header().Set("Content-Disposition", `attachment; filename="findings-`+now.Format("20060102-150405")+`.docx"`)
++	_, _ = w.Write(file.Bytes())
++}
+diff --git a/server/findings_word_export_test.go b/server/findings_word_export_test.go
+new file mode 100644
+index 00000000..0c6ad2e7
+--- /dev/null
++++ b/server/findings_word_export_test.go
+@@ -0,0 +1,51 @@
++package server
++
++import (
++	"archive/zip"
++	"bytes"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/Autumn-27/artex/db"
++)
++
++func TestSavedFindingsWordDownload(t *testing.T) {
++	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
++	w := httptest.NewRecorder()
++	writeSavedFindingsWord(w, []*db.DBFinding{{ID: 1, Name: "Audit fixture"}}, now)
++	if w.Code != http.StatusOK || w.Header().Get("Content-Disposition") != `attachment; filename="findings-20260102-030405.docx"` ||
++		w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Type"), "wordprocessingml") {
++		t.Fatalf("incorrect Word download: status=%d headers=%v", w.Code, w.Header())
++	}
++	z, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
++	if err != nil {
++		t.Fatal(err)
++	}
++	part, err := z.Open("word/document.xml")
++	if err != nil {
++		t.Fatal(err)
++	}
++	_ = part.Close()
++}
++
++func TestSavedFindingsWordInvalidRecordIsNotAnAttachment(t *testing.T) {
++	w := httptest.NewRecorder()
++	writeSavedFindingsWord(w, []*db.DBFinding{nil}, time.Unix(0, 0))
++	if w.Code != http.StatusUnprocessableEntity || w.Header().Get("Content-Disposition") != "" ||
++		bytes.HasPrefix(w.Body.Bytes(), []byte("PK")) {
++		t.Fatalf("expected an error, not a partial download: %d", w.Code)
++	}
++}
++
++func TestSavedFindingsWordSelectionLimitBeforeDB(t *testing.T) {
++	w := httptest.NewRecorder()
++	req := httptest.NewRequest(http.MethodGet, "/api/exploration/findings/export?scope=selected&format=docx&ids="+strings.Repeat("1,", 100)+"2", nil)
++	// No DB or evidence store is present: validation has to finish before either is accessed.
++	new(Server).findingsExport(w, req)
++	if w.Code != http.StatusRequestEntityTooLarge || w.Header().Get("Content-Disposition") != "" {
++		t.Fatalf("expected bounded rejection, got %d (%v)", w.Code, w.Header())
++	}
++}
+diff --git a/server/server.go b/server/server.go
+index e4b72103..21926bd8 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -2519,7 +2519,7 @@ func (s *Server) getFinding(w http.ResponseWriter, r *http.Request) {
+ //
+ //	scope   = filtered (keep the page filters) | all (everything) | selected (checked ids)
+ //	format  = md-single (one combined .md) | md-zip (one .md per vulnerability, zipped)
+-//	          | csv | json
++//	          | csv | json | docx (saved records only, up to 100)
+ //	ids     = comma-separated finding ids (required when scope=selected)
+ //	Filter params severity/status/report_state/vulnclass/task_id/q/sort match the list endpoint (used when scope=filtered).
+ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
+@@ -2542,6 +2542,10 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
+ 				return
+ 			}
+ 			ids = append(ids, id)
++			if format == "docx" && len(ids) > report.MaxDOCXFindings {
++				writeErr(w, http.StatusRequestEntityTooLarge, "select at most 100 findings for a Word export")
++				return
++			}
+ 		}
+ 		if len(ids) == 0 {
+ 			writeErr(w, 400, "no findings selected")
+@@ -2556,11 +2560,19 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 
+-	fs, err := s.m.pg.ListFindingsForExport(filter, ids)
++	limit := 0
++	if format == "docx" {
++		limit = report.MaxDOCXFindings + 1 // Detect overflow without loading the whole database.
++	}
++	fs, err := s.m.pg.ListFindingsForExportBounded(filter, ids, limit)
+ 	if err != nil {
+ 		writeErr(w, 500, err.Error())
+ 		return
+ 	}
++	if format == "docx" && len(fs) > report.MaxDOCXFindings {
++		writeErr(w, http.StatusRequestEntityTooLarge, "select or filter to at most 100 findings for a Word export")
++		return
++	}
+ 
+ 	stage, err := os.MkdirTemp("", "artex-finding-export-")
+ 	if err != nil {
+@@ -2580,6 +2592,8 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 
+ 	switch format {
++	case "docx":
++		writeSavedFindingsWord(w, fs, now)
+ 	case "md-single":
+ 		setDownload("text/markdown; charset=utf-8", "findings-"+stamp+".md")
+ 		_, _ = w.Write([]byte(report.FindingsMarkdown(fs, now)))
+diff --git a/web/src/app/(main)/function/findings/page.tsx b/web/src/app/(main)/function/findings/page.tsx
+index 70d68e77..1a56c05b 100644
+--- a/web/src/app/(main)/function/findings/page.tsx
++++ b/web/src/app/(main)/function/findings/page.tsx
+@@ -299,7 +299,7 @@ export default function FindingsPage() {
+   // Export dialog state: scope (current filter / all / selected) × format (single md / per-finding md zip / csv / json).
+   const [exportOpen, setExportOpen] = React.useState(false);
+   const [exportScope, setExportScope] = React.useState<"filtered" | "all" | "selected">("filtered");
+-  const [exportFormat, setExportFormat] = React.useState<"md-single" | "md-zip" | "csv" | "json">("md-single");
++  const [exportFormat, setExportFormat] = React.useState<"md-single" | "md-zip" | "csv" | "json" | "docx">("md-single");
+   const [exporting, setExporting] = React.useState(false);
+ 
+   const toggleSelected = React.useCallback((id: string, checked: boolean) => {
+@@ -1539,6 +1539,9 @@ export default function FindingsPage() {
+                   <RadioGroupItem id="export-format-md-zip" value="md-zip" />{" "}
+                   {t("Markdown per finding (one .md per vulnerability, packaged as .zip)")}
+                 </label>
++                <label htmlFor="export-format-docx" className="flex items-center gap-2 text-sm">
++                  <RadioGroupItem id="export-format-docx" value="docx" /> {t("Word report (.docx, up to 100 findings)")}
++                </label>
+                 <label htmlFor="export-format-csv" className="flex items-center gap-2 text-sm">
+                   <RadioGroupItem id="export-format-csv" value="csv" /> {t("CSV table (.csv)")}
+                 </label>
+diff --git a/web/src/i18n/locales/tr.json b/web/src/i18n/locales/tr.json
+index 45e44611..cb1e0dd4 100644
+--- a/web/src/i18n/locales/tr.json
++++ b/web/src/i18n/locales/tr.json
+@@ -632,6 +632,7 @@
+   "Critical only": "Yalnızca kritik",
+   "Cross-task vulnerability overview": "Görevler arası zafiyet genel bakışı",
+   "CSV table (.csv)": "CSV tablosu (.csv)",
++  "Word report (.docx, up to 100 findings)": "Word raporu (.docx, en fazla 100 bulgu)",
+   "Ctrl+Enter to send, Enter for newline": "Ctrl+Enter ile gönder, Enter ile yeni satır",
+   "Cumulative model fallback approval usage, metered separately (worker=judge), not mixed with per-model config stats": "Model ile yedek onayın kümülatif kullanımı; ayrı ölçülür (worker=judge), model yapılandırması başına istatistiklerle karıştırılmaz",
+   "Current": "Geçerli",
+diff --git a/web/src/i18n/locales/vi.json b/web/src/i18n/locales/vi.json
+index b29d7aad..081a51d4 100644
+--- a/web/src/i18n/locales/vi.json
++++ b/web/src/i18n/locales/vi.json
+@@ -632,6 +632,7 @@
+   "Critical only": "Chỉ mức nghiêm trọng",
+   "Cross-task vulnerability overview": "Tổng quan lỗ hổng xuyên tác vụ",
+   "CSV table (.csv)": "Bảng CSV (.csv)",
++  "Word report (.docx, up to 100 findings)": "Báo cáo Word (.docx, tối đa 100 phát hiện)",
+   "Ctrl+Enter to send, Enter for newline": "Ctrl+Enter để gửi, Enter để xuống dòng",
+   "Cumulative model fallback approval usage, metered separately (worker=judge), not mixed with per-model config stats": "Tổng mức dùng phê duyệt dự phòng mô hình tích lũy, được đo riêng (worker=judge), không gộp với thống kê của từng cấu hình mô hình",
+   "Current": "Hiện tại",
+diff --git a/web/src/i18n/locales/zh-CN.json b/web/src/i18n/locales/zh-CN.json
+index b91d890b..4404501b 100644
+--- a/web/src/i18n/locales/zh-CN.json
++++ b/web/src/i18n/locales/zh-CN.json
+@@ -632,6 +632,7 @@
+   "Critical only": "仅严重",
+   "Cross-task vulnerability overview": "跨任务漏洞汇总",
+   "CSV table (.csv)": "CSV 表格（.csv）",
++  "Word report (.docx, up to 100 findings)": "Word 报告（.docx，最多 100 项发现）",
+   "Ctrl+Enter to send, Enter for newline": "Ctrl+Enter 发送，Enter 换行",
+   "Cumulative model fallback approval usage, metered separately (worker=judge), not mixed with per-model config stats": "模型兜底审批累计用量,单独计量(worker=judge),不与各模型配置的统计混在一起",
+   "Current": "当前",
+diff --git a/web/src/lib/api.ts b/web/src/lib/api.ts
+index 527da63f..e1dfa27f 100644
+--- a/web/src/lib/api.ts
++++ b/web/src/lib/api.ts
+@@ -658,7 +658,7 @@ export const api = {
+   // exportFindings triggers the findings page export and downloads the file. scope=selected
+   // sends ids (a finding_id list); scope=filtered sends the current filters (the FindingQuery filter fields); scope=all ignores filters.
+   exportFindings: async (opts: {
+-    format: "md-single" | "md-zip" | "csv" | "json";
++    format: "md-single" | "md-zip" | "csv" | "json" | "docx";
+     scope: "filtered" | "all" | "selected";
+     filters?: Omit<FindingQuery, "page" | "pageSize">;
+     ids?: string[];

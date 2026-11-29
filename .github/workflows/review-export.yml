@@ -1,0 +1,70 @@
+name: Read-only export and catalog regression
+on:
+  push:
+    branches: [codex/baarai-review-ci-20261130]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Check out patch and validation metadata
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check out exact base in isolation
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: BaaRai/ARTEX
+          ref: becc47a58fa8859274a9fcd5cd9e599173f5445b
+          path: candidate
+          persist-credentials: false
+      - name: Verify patched tree is the same tree as the local candidate
+        working-directory: candidate
+        run: |
+          git apply --index ../0001-*.patch
+          git diff --cached --check
+          test "$(git write-tree)" = "$(cat ../expected-tree)"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: candidate/go.mod
+          cache-dependency-path: candidate/go.sum
+      - name: Read-only Go regression suites
+        working-directory: candidate
+        run: |
+          go test -count=1 ./references ./cmd/artex-reference-text
+          go test -count=1 ./report -run '^TestDOCX'
+          go test -count=1 ./server -run '^TestSavedFindingsWord'
+      - name: Offline catalog tests
+        working-directory: candidate
+        run: python3 -B -m unittest discover -s scripts -p 'test_catalog_audit.py' -v
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: BaaRai/ARTEX
+          ref: becc47a58fa8859274a9fcd5cd9e599173f5445b
+          path: candidate
+          persist-credentials: false
+      - name: Verify candidate
+        working-directory: candidate
+        run: |
+          git apply --index ../0001-*.patch
+          test "$(git write-tree)" = "$(cat ../expected-tree)"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: candidate/web/package-lock.json
+      - name: Validate interface
+        working-directory: candidate/web
+        run: |
+          npm ci --no-audit --no-fund
+          npx --no-install tsc --noEmit
+          npm run test:i18n
