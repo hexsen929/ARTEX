@@ -1,4 +1,4 @@
-name: BaaRai POC library integration regression
+name: BaaRai reference library integration regression
 on:
   push:
     branches: [codex/baarai-review-ci-20261130]
@@ -41,11 +41,15 @@ jobs:
         with:
           go-version-file: candidate/go.mod
           cache-dependency-path: candidate/go.sum
-      - name: KB, database, agent and server regression
+      - name: Install PDF test dependency
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
+      - name: KB, references, database, agent and server regression
         working-directory: candidate
+        env:
+          ARTEX_REQUIRE_POPPLER: '1'
         run: |
           set -o pipefail
-          go test -p 1 -count=1 -json ./kb ./db ./agent ./server | tee ../poc-go-results.jsonl
+          go test -p 1 -count=1 -json ./references ./docrefs ./kb ./db ./agent ./server | tee ../poc-go-results.jsonl
       - name: Require actual POC integration passes without skips
         if: always()
         run: |
@@ -56,6 +60,7 @@ jobs:
           if not p.exists(): raise SystemExit('Go result stream missing')
           results=[json.loads(line) for line in p.read_text().splitlines() if line.startswith('{')]
           expected={'TestPOCLibraryPortCRUDReuseAndFilters','TestPOCLibraryPortEvidenceWithdrawalAndCapture','TestPOCLibraryPortJSONImportAtomicAndDetached','TestPOCLibraryPortLegacySQLiteReadOnlyAndIdempotent','TestPOCLibraryAPIAuthenticationCRUDAndImport','TestPOCLibraryNativeToolsAndPreflightRespectBindings','TestPOCLibraryAgentAddAndSourceTaskIsolation'}
+          expected.update({'TestReferenceScopeVersionsAndRetrieval','TestReferenceConfigUsesNativeSecretStorageAndDestinationAffinity','TestReferenceArchiveRoundTripAndQueuedWriteFence','TestReferenceAPIUploadVersionsAndScopedTools','TestReferenceEmbeddingUsesNativeEndpointGuard','TestReferenceNativePDFExtraction'})
           passed={r.get('Test') for r in results if r.get('Action')=='pass'}
           missing=expected-passed
           if missing: raise SystemExit('Required POC tests did not pass: '+str(sorted(missing)))
@@ -98,7 +103,7 @@ jobs:
           cache-dependency-path: candidate/go.sum
       - name: POC storage and runtime integration on PostgreSQL 18
         working-directory: candidate
-        run: go test -p 1 -count=1 -v ./db ./agent ./server -run '^(TestPOC|TestOperatorKnowledge)'
+        run: go test -p 1 -count=1 -v ./docrefs ./db ./agent ./server -run '^(TestReference|TestPOC|TestOperatorKnowledge)'
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -130,3 +135,69 @@ jobs:
           npm run test:i18n
           npm run test:navigation
           npm run build:static
+
+  vectors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: artex
+          POSTGRES_PASSWORD: synthetic-test-password
+          POSTGRES_DB: artextest
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U artex"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ARTEX_PG_DSN: postgres://artex:synthetic-test-password@localhost:5432/artextest?sslmode=disable
+      ARTEX_REQUIRE_PGVECTOR: '1'
+      ARTEX_REQUIRE_POPPLER: '1'
+      PGPASSWORD: synthetic-test-password
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: BaaRai/ARTEX
+          ref: becc47a58fa8859274a9fcd5cd9e599173f5445b
+          path: candidate
+          persist-credentials: false
+      - name: Verify candidate tree
+        working-directory: candidate
+        run: |
+          for patch in ../[0-9][0-9][0-9][0-9]-*.patch; do git apply --index "$patch"; done
+          test "$(git write-tree)" = "$(cat ../expected-tree)"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: candidate/go.mod
+          cache-dependency-path: candidate/go.sum
+      - name: Prepare isolated vector databases and PDF dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          for test_db in artextest_db artextest_server; do
+            psql -h localhost -U artex -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $test_db"
+            psql -h localhost -U artex -d "$test_db" -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION vector'
+          done
+      - name: Real pgvector indexing, scoped retrieval and stale-index protection
+        working-directory: candidate
+        run: |
+          set -o pipefail
+          go test -p 1 -count=1 -json ./db ./server -run '^TestReference' | tee ../reference-vector-results.jsonl
+      - name: Require semantic and PDF tests without skips
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('reference-vector-results.jsonl')
+          if not p.exists(): raise SystemExit('Vector result stream missing')
+          rows=[json.loads(line) for line in p.read_text().splitlines() if line.startswith('{')]
+          expected={'TestReferenceVectorPublicationRejectsStaleDocumentsAndSettings','TestReferenceSemanticIndexAndFallback','TestReferenceNativePDFExtraction','TestReferenceArchiveRoundTripAndQueuedWriteFence'}
+          passed={row.get('Test') for row in rows if row.get('Action')=='pass'}
+          if expected-passed: raise SystemExit('Required semantic tests did not pass: '+str(sorted(expected-passed)))
+          print('Real vector-store and PDF tests passed without skips.')
+          PY
