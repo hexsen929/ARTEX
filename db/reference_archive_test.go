@@ -79,6 +79,13 @@ func TestReferenceArchiveRoundTripAndQueuedWriteFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	gap, err := d.SaveReferenceDocument(t.Context(), docrefs.Document{Title: "reference sequence gap fixture", Content: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.Exec(`DELETE FROM reference_docs WHERE id=$1`, gap.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = d.Exec(`UPDATE tasks SET status='paused',paused=true WHERE id=$1`, task.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +145,14 @@ func TestReferenceArchiveRoundTripAndQueuedWriteFence(t *testing.T) {
 	restored, err := d.ReferenceDocumentForTask(t.Context(), doc.ID, task.ID)
 	if err != nil || restored.Content != doc.Content || restored.Indexed {
 		t.Fatal(restored, err)
+	}
+	next, err := d.SaveReferenceDocument(t.Context(), docrefs.Document{Title: "reference sequence after restore", Content: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Exec(`DELETE FROM reference_docs WHERE id=$1`, next.ID)
+	if next.ID <= gap.ID {
+		t.Fatalf("archive restore rewound document identities: next=%d, prior=%d", next.ID, gap.ID)
 	}
 	chunks, err := d.ReferenceChunks(t.Context(), doc.ID)
 	if err != nil || len(chunks) != doc.Chunks {

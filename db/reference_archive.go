@@ -83,6 +83,9 @@ func restoreReferenceArchive(tx *sql.Tx, snapshot *TaskArchiveSnapshot) error {
 			}
 		}
 	}
-	_, err = tx.Exec(`SELECT setval(pg_get_serial_sequence('reference_docs','id'),GREATEST(COALESCE((SELECT max(id) FROM reference_docs),0),1),true)`)
+	if len(rows) == 0 {
+		return nil
+	}
+	_, err = tx.Exec(`SELECT setval(pg_get_serial_sequence('reference_docs','id'),GREATEST(COALESCE((SELECT max(id) FROM reference_docs),0),nextval(pg_get_serial_sequence('reference_docs','id')),1),true)`)
 	return err
 }
