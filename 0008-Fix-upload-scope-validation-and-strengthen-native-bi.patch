@@ -1,0 +1,95 @@
+From b2474e75c685ac51394bb336429d3dbe5a883cdb Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 05:39:06 +0800
+Subject: [PATCH] Fix upload scope validation and strengthen native binding and
+ archive compatibility tests
+
+
+diff --git a/db/reference_archive_test.go b/db/reference_archive_test.go
+index 5a045684edfc08fc83047dac286150396f113eba..1c2afb9fd1920e455edb765b601ac86ad010fad0 100644
+--- a/db/reference_archive_test.go
++++ b/db/reference_archive_test.go
+@@ -129,6 +129,9 @@ func TestReferenceArchiveRoundTripAndQueuedWriteFence(t *testing.T) {
+ 	if _, err = d.RestoreTaskArchive(archive.ID, snapshot, 0); err != nil {
+ 		t.Fatal(err)
+ 	}
++	if _, readErr := d.ReferenceDocumentForTask(t.Context(), doc.ID, task.ID); readErr == nil {
++		t.Fatal("restoring task read references before native restore completed")
++	}
+ 	if err = d.CompleteTaskArchiveRestore(archive.ID); err != nil {
+ 		t.Fatal(err)
+ 	}
+diff --git a/db/side_questions_test.go b/db/side_questions_test.go
+index 9470489c3f43517347e013a1d630920d6c264e02..6f4598e4cd2474e91cdfadad9ec5c0480ab75e87 100644
+--- a/db/side_questions_test.go
++++ b/db/side_questions_test.go
+@@ -318,7 +318,7 @@ func TestSideClearLateWritersAndDeletedParent(t *testing.T) {
+ }
+ 
+ func TestSideTaskArchiveVersions(t *testing.T) {
+-	for _, version := range []int{1, 2, 3} {
++	for _, version := range []int{1, 2, 3, 4} {
+ 		t.Run(fmt.Sprint(version), func(t *testing.T) {
+ 			d, err := Open(testDSN(t))
+ 			if err != nil {
+@@ -383,7 +383,7 @@ func TestSideTaskArchiveVersions(t *testing.T) {
+ 			if err != nil {
+ 				t.Fatal(err)
+ 			}
+-			if archive.FormatVersion != 3 || archive.DataCounts["side_question_sessions"] != 2 || archive.DataCounts["side_question_requests"] != 2 {
++			if archive.FormatVersion != TaskArchiveFormatVersion || archive.DataCounts["side_question_sessions"] != 2 || archive.DataCounts["side_question_requests"] != 2 {
+ 				t.Fatalf("missing side archive: %+v", archive.DataCounts)
+ 			}
+ 			if err = d.CompleteTaskArchive(job.ID, archive, "/tmp/side-fixture.tar.zst", "fixture", 1, 1); err != nil {
+diff --git a/server/reference_library.go b/server/reference_library.go
+index 4fc82137f7e16992ffb41ef2b617e2692c55ad25..85643f726b7b1e06144e33a0adc33922525ab477 100644
+--- a/server/reference_library.go
++++ b/server/reference_library.go
+@@ -163,6 +163,7 @@ func (s *Server) uploadReference(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 	defer r.MultipartForm.RemoveAll()
+ 	var task int64
++	var err error
+ 	if v := r.FormValue("task_id"); v != "" && v != "0" {
+ 		task, err = strconv.ParseInt(v, 10, 64)
+ 		if err != nil || task <= 0 {
+diff --git a/server/reference_library_test.go b/server/reference_library_test.go
+index 80f977911211656bee4a613adeeb4b4c0c0779bd..902ab5105ad4463b35452600e14e076d7ce3ef88 100644
+--- a/server/reference_library_test.go
++++ b/server/reference_library_test.go
+@@ -66,7 +66,9 @@ func TestReferenceAPIUploadVersionsAndScopedTools(t *testing.T) {
+ 		t.Fatal("API task scope", code, out)
+ 	}
+ 	ctx := agent.WithRunInfo(t.Context(), agent.RunInfo{TaskID: aid})
+-	get := workflowTool(t, s.referenceTools(), "reference_get")
++	boundTools, _, cleanup := agent.AugmentTools(ctx, "worker", nil)
++	defer cleanup()
++	get := workflowTool(t, boundTools, "reference_get")
+ 	input, _ := json.Marshal(map[string]any{"id": docs[2].ID, "task_id": bid})
+ 	result, err := get.Call(ctx, input, nil)
+ 	if err != nil || !result.IsError {
+@@ -77,6 +79,21 @@ func TestReferenceAPIUploadVersionsAndScopedTools(t *testing.T) {
+ 	if err != nil || result.IsError {
+ 		t.Fatal("global unavailable", result.Flatten(), err)
+ 	}
++	binding, err := s.m.pg.GetTool("reference_get")
++	if err != nil || binding == nil {
++		t.Fatal("native reference binding missing", err)
++	}
++	if _, err = s.m.pg.Exec(`UPDATE tools SET enabled=false WHERE key='reference_get'`); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _, _ = s.m.pg.Exec(`UPDATE tools SET enabled=$1 WHERE key='reference_get'`, binding.Enabled) })
++	filtered, _, closeFiltered := agent.AugmentTools(ctx, "worker", nil)
++	closeFiltered()
++	for _, tool := range filtered {
++		if tool.Name() == "reference_get" {
++			t.Fatal("disabled reference tool remained visible")
++		}
++	}
+ 	stale := *docs[1]
+ 	docs[1].Content = "changed reference text"
+ 	saved, err := s.m.pg.SaveReferenceDocument(t.Context(), *docs[1])
+-- 
+2.54.0 (Apple Git-157)
+
