@@ -304,6 +304,8 @@ RUN chmod +x /app/artex /app/start.sh && mkdir -p -m 0700 /app/keys \
 # when the container runs without docker-compose.yml's no-new-privileges.
 RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 COPY skills/ /app/skills/
+COPY packaging/local-capabilities/ /app/packaging/local-capabilities/
+COPY scripts/import_capabilities.py /app/scripts/import_capabilities.py
 # persistence points: data/ (traffic index, task files, transcripts) and keys/ (jwt.key, secret.key, via ARTEX_JWT_KEY_DIR)
 VOLUME ["/app/data", "/app/keys"]
 EXPOSE 8787 8788

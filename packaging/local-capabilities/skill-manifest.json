@@ -1,0 +1,1783 @@
+{
+  "version": 1,
+  "base_commit": "becc47a58fa8859274a9fcd5cd9e599173f5445b",
+  "conflict_policy": "keep_BaaRai_base",
+  "base_skill_hashes": {
+    "playwright-cli/SKILL.md": "29c0b669a524d42b51934d7db9144c1c07a566d0549ae6fb6ccd810e5a3cf61b",
+    "rea/SKILL.md": "6e68951117a2890458d309bfb9d615fd71a09051506be80312d2f4a90e06db0e",
+    "patch-diff/SKILL.md": "51f822cee68a4b754a36bd3634e210f957d5f84796ce4aae5ae7af5da37b4330",
+    "php2shell/SKILL.md": "279eacb33f104c7bbc471710c97a1e5a7ecd2c66abcd9c0a7a2c9e35d73bb08d",
+    "codeaudit/SKILL.md": "c604e9cc998c4fa928c4f043367cd6b5a50b65b81f34fe869ec1cad373863406",
+    "edr-bypass-re/SKILL.md": "5f316750c47982ca2bda711cd497d1c7fde258065de776f9c0c3afe86ed5b382",
+    "api-recon/reference.md": "5c3d13e68a3934fc295d61c151ff9e47cf8fdcbff942facf1552b6781f668981",
+    "api-recon/SKILL.md": "02aff1cb40bd77cfa2a8ea18dbf8202db024396e8914d55b6a8f6ef90e998251",
+    "scopesentry/SKILL.md": "fe4a2f8184dcb096948240142389bfe4ace4e06559b1765649e5acbe9b2710cf",
+    "api-security/SKILL.md": "39e9fa78a592e1e3eb8154a053dce9bffb2372f0f4bf4b9788e624b48ca864a3",
+    "third-party-code-review/SKILL.md": "b8065c9b0435c855a2e4ee7749c178b5fdf8308f68bcfdd00250a30261a08507",
+    "bbot-recon/SKILL.md": "3f9a044456195486fe753cabb8ae4fad4a06907880f7c609108b4566c0433b2d",
+    "api-recon/wordlists/api.txt": "b8bf94999fa45e0894201b1ca67a3c9ceb839034af1969513ce45925bb6b74aa",
+    "api-recon/scripts/preload.js": "ea67aa042c1af9868eaa5d185d022c93b0aca1ced69253ba2623739643a8b135",
+    "api-recon/scripts/extract_route_map.py": "a96fce4cdf77ebdc0b099ba2259e2613c68be639c271250121761bd7c3a594ad",
+    "api-recon/scripts/runtime_harvest.js": "bc36d5d0a64cc5570b185b62a57172e08fcdc701e6616a46698259ba61972602",
+    "api-recon/scripts/build_perm_tree.py": "0a4814fc3576c617b2ea92efcb9d3741070a58c058924d5872beb3b8586863ba",
+    "api-recon/scripts/spider_mpa.py": "12300ecc1d5c2b0c0c1326ef96aab45acac3e81fc412018f8678ca37e6351d3d",
+    "api-recon/scripts/harvest_static.py": "f46d4e58cc8a2916db84896ea442c1efc3270839ed709fcf702e733aeec4073f",
+    "api-recon/scripts/package-lock.json": "a8f439bddc1be54dca858a650504e5f0efb77e94f373a32cd6ecdf7b0e68aa1d",
+    "api-recon/scripts/package.json": "0eea0cf64eb6cf5e7f36c4dadd6d40b93aa57109034e7e039b9cdf62c3bddb5c",
+    "playwright-cli/references/test-generation.md": "12f54cfa718d9e559bad918120a4ca4f11c933167713d1b9c5f99872eddaf749",
+    "playwright-cli/references/element-attributes.md": "bf19aa4671e0a50a0fefa9c790f39124e803060eefe395042b723c29fcb7faa2",
+    "playwright-cli/references/video-recording.md": "8555ab5400df0d90e66318aacc0a8a4418fbf872e7463824d55d5c41615abd83",
+    "playwright-cli/references/playwright-tests.md": "c5b0719fef2cfdff50bd744051b2f9afc119775db4b48e9b2882c1cf3886797c",
+    "playwright-cli/references/running-code.md": "d95c539a5990b71d02d8bdf1d9414df16191eb6cff95b0063820518b7a13dcb2",
+    "playwright-cli/references/storage-state.md": "9ac47f9ae4a1aedcd2077f8ac9ab1ba6bee1962cb83ff51adcd36fb6d83b5ec6",
+    "playwright-cli/references/tracing.md": "792e0ac7705e56ac48df84c0f5400221ce86107897c671590a64a4ea6a82508e",
+    "playwright-cli/references/request-mocking.md": "54e801c9663fc2b6d68ceb058cb1c360724c2499f42acc7852a68e83e5b5f37c",
+    "playwright-cli/references/session-management.md": "cd3e261b8763bf952f1e371b876cb78d054379afec85482f9250633e1b7e6c44"
+  },
+  "skills": [
+    {
+      "name": "active-scan",
+      "status": "imported_source",
+      "source_skill_sha256": "f377b58e4b28a0bf4c041c8d0776b0cdfad2ebd3e9ed8d54f11bd422d0ba9ef8",
+      "legacy_roles": "recon",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "34923ab496665715f03d83bb99efe4762167407431a387ca658e681b21fc4616",
+          "source_sha256": "f377b58e4b28a0bf4c041c8d0776b0cdfad2ebd3e9ed8d54f11bd422d0ba9ef8"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "f377b58e4b28a0bf4c041c8d0776b0cdfad2ebd3e9ed8d54f11bd422d0ba9ef8",
+          "source_sha256": "f377b58e4b28a0bf4c041c8d0776b0cdfad2ebd3e9ed8d54f11bd422d0ba9ef8"
+        }
+      ]
+    },
+    {
+      "name": "apk-recon",
+      "status": "imported_source",
+      "source_skill_sha256": "2889879128415f28fe111385574e5f44cee74f8f77f21dd0748e594fd762ee72",
+      "legacy_roles": "recon",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "22831a3589df670e18022e687291358bcab8277d91f7592d34b77c66e41afae2",
+          "source_sha256": "2889879128415f28fe111385574e5f44cee74f8f77f21dd0748e594fd762ee72"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "2889879128415f28fe111385574e5f44cee74f8f77f21dd0748e594fd762ee72",
+          "source_sha256": "2889879128415f28fe111385574e5f44cee74f8f77f21dd0748e594fd762ee72"
+        }
+      ]
+    },
+    {
+      "name": "artex-intent-cleanup",
+      "status": "keep_existing_adaptation",
+      "suggested_agents": [],
+      "files": []
+    },
+    {
+      "name": "asset-correlation",
+      "status": "imported_source",
+      "source_skill_sha256": "df752a19bad006aeebedadaa78098730d6aa666bf42a8bce422cfd7ad11c8e10",
+      "legacy_roles": "recon",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "851a7add9c0465dd1595012fe94d347aa56773bc44ecc51d99036c2f99eb714a",
+          "source_sha256": "df752a19bad006aeebedadaa78098730d6aa666bf42a8bce422cfd7ad11c8e10"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "df752a19bad006aeebedadaa78098730d6aa666bf42a8bce422cfd7ad11c8e10",
+          "source_sha256": "df752a19bad006aeebedadaa78098730d6aa666bf42a8bce422cfd7ad11c8e10"
+        }
+      ]
+    },
+    {
+      "name": "bool-sqli-admin-takeover",
+      "status": "imported_source",
+      "source_skill_sha256": "ed9c1c4207da2a254589d4068a00f888b7f3c43c15be4e8a02a0a95f388af21f",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "31b8c248aebaad3eb65c174b41cade8efd9ef707cf44c9dad0174e7ac56a6782",
+          "source_sha256": "ed9c1c4207da2a254589d4068a00f888b7f3c43c15be4e8a02a0a95f388af21f"
+        }
+      ]
+    },
+    {
+      "name": "c2-supershell",
+      "status": "imported_source",
+      "source_skill_sha256": "3d8874c7348b3ca0643339eb17c97266edd9ebab04b70c7323992b02ab920c77",
+      "legacy_roles": "exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "f4046d56926ff6a36f41ff9bf829d7b7bac78c65ac78d6b2fa4cf5fa501078b8",
+          "source_sha256": "3d8874c7348b3ca0643339eb17c97266edd9ebab04b70c7323992b02ab920c77"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "3d8874c7348b3ca0643339eb17c97266edd9ebab04b70c7323992b02ab920c77",
+          "source_sha256": "3d8874c7348b3ca0643339eb17c97266edd9ebab04b70c7323992b02ab920c77"
+        }
+      ]
+    },
+    {
+      "name": "chains-ad",
+      "status": "imported_source",
+      "source_skill_sha256": "0fddf279c48faf9749ecd665ef9f8c91618f5330c613b6291ed8bae51452580f",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "9bc76971641a6a2a66d3289256dc2069a6d0159a76501d45ad6b0fcd6f857fa6",
+          "source_sha256": "0fddf279c48faf9749ecd665ef9f8c91618f5330c613b6291ed8bae51452580f"
+        },
+        {
+          "path": "refs/ad-adcs.md",
+          "sha256": "2a5026d110514bc940a512120ec37f59ef5e7246fac3f8ce4da4e4d3bb1c3b72",
+          "source_sha256": "104a541d41b0a639e78cd01d97d8455e5c348edefff22eb949d3ccf96312a11f"
+        },
+        {
+          "path": "refs/ad-constrained-delegation.md",
+          "sha256": "99eeb29b2c6b0b39dfb16943da9d2f4a41dfdc67eda8809c33a1b4801a767eae",
+          "source_sha256": "2a9c454c78fcc8c59453aa4da4d61961a28ac7e9fc949d80a9567cdd2254228e"
+        },
+        {
+          "path": "refs/ad-cred-harvest.md",
+          "sha256": "1b97d481f208e994c024605c4bac3feba8f88e40dcc7831d726cfbd5eda310ce",
+          "source_sha256": "4d08aaf14eec9e57426b8ce64a7ee98e0db3e52508be699238266a21e0846bc7"
+        },
+        {
+          "path": "refs/ad-dcsync-flag.md",
+          "sha256": "aa95e1a19f39c65c85a9a9116adbf335caad7f5db0c87d9174c7ec9bef0a160d",
+          "source_sha256": "2477060952673e1d6754529521b3197d8a3ab3d681e202f78aefb8dc6a691687"
+        },
+        {
+          "path": "refs/ad-direct-vs-lateral.md",
+          "sha256": "11c9418c30d7f8a4917043ea13f4a7e8d7531ebe4f7feab6a48f5ba4ea92373d",
+          "source_sha256": "9c2fed4130701552a840bff6a5858961e0fff50c638d414c0ebef0b7048351f0"
+        },
+        {
+          "path": "refs/ad-kerberos.md",
+          "sha256": "c468387192a05895e4a8ff7c17205a39d6db3c9a0a40d9f4c3421c07cc4242df",
+          "source_sha256": "d7020d1602a7c06ac64edeffad5779e2cd489ef7dacf5870f909ec1b17d69b85"
+        },
+        {
+          "path": "refs/ad-noauth-cve.md",
+          "sha256": "972e48e1dc906fefeac0d499df3106ebbd5af503cb228c060d86efca86be1aaa",
+          "source_sha256": "28558697f94cf0e54496f55d2caa4c1455fb1bc0f62085c152d3c5271a911fa2"
+        },
+        {
+          "path": "refs/ad-password-spray.md",
+          "sha256": "b2eaa8377f9bfb8242ee270e6d2ece6909ffcf30213b1ee3f4d9b1a0d55ddfde",
+          "source_sha256": "3ac4b770e13360ed46d153648b3e0b9f4f8acdd484d50b037d99ca539451cc37"
+        },
+        {
+          "path": "refs/ad-recon.md",
+          "sha256": "4dc1f079a39bac57e49ad0261d5bc13cd4cc0f653c0a553b48994525b137ddb0",
+          "source_sha256": "c5203f930d71621f6ddd4954e2ce85cc58305cc853211413eb85d4ad72fa8a5d"
+        },
+        {
+          "path": "refs/ad-tunnel-friendly.md",
+          "sha256": "fbe41c90ed737a2f61c6c74e35bd53badaeafe2acef6dc33168b0c481fb20b9f",
+          "source_sha256": "74f5ac6c36258b809f03e260df2e6e5d12dcf2143982c71ca6b4e949af8df2fc"
+        }
+      ]
+    },
+    {
+      "name": "chains-app",
+      "status": "imported_source",
+      "source_skill_sha256": "6097344b2965940addac8f4b2f9f96b7eca6bdabe8bf40f7ff46ff7aa4ad1b91",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "afd822f7f7f29202ce9535ea56d643df58df23ffd6d40a6dbb88aeba02b9cdde",
+          "source_sha256": "6097344b2965940addac8f4b2f9f96b7eca6bdabe8bf40f7ff46ff7aa4ad1b91"
+        },
+        {
+          "path": "refs/app-apk-recon.md",
+          "sha256": "f03035aaaa1153860c280c68d56e53f347c3da98351956412f6170ec2e766995",
+          "source_sha256": "e6c274e53c94584a3d760a295ba804a570ad38d1e65076ec4ce2c113132cd8de"
+        },
+        {
+          "path": "refs/app-cs-capture.md",
+          "sha256": "5f28d28c027691f246c981c6ba2b465995b32af163d877ba30778cf63b9366af",
+          "source_sha256": "604c7b840bf2d48bb5274c73fbc51105088f895eaa9f37da8972bb05b1a4b635"
+        },
+        {
+          "path": "refs/app-frida.md",
+          "sha256": "c67a420e7aed5984855174537224d2e7f1bd330e8100ea67c81ed5b0c6e612d7",
+          "source_sha256": "16ef203330782c9d2f19e8c1f73a0adabb3b1cf5941177aa884f2b4796bf5452"
+        },
+        {
+          "path": "refs/app-local-secrets.md",
+          "sha256": "43f8734b8cdea8733efb96a89f618bc2ccc5b5e1f1e7244e16c22a68172a1127",
+          "source_sha256": "11272163d8a66472bc375d0d2b046dc785b2bc2eeb8fd450fe15bbc051de24e5"
+        },
+        {
+          "path": "refs/app-miniapp.md",
+          "sha256": "879d900a1279b9b734faa63cb4304331a409367654578c65b3441b156bc52215",
+          "source_sha256": "b2a36fbf73ac9fe7e655a1465274d30b618591f4ff01a3a77be5b1e58014d948"
+        },
+        {
+          "path": "refs/app-proto-crypto.md",
+          "sha256": "19edf49aff1ef445dffb67b336824b65df5359a9b1b09dabe944d9996807aaa3",
+          "source_sha256": "9eab893a3a06112f43097f0aad8cabde58e54deb6e2e39d784708702b63f48b7"
+        },
+        {
+          "path": "refs/app-unpack.md",
+          "sha256": "1fe0521e4a77aa970b299497b497fb419e1815f8a5fdb1310f3347c4cce712bc",
+          "source_sha256": "d35a6c072296334b0fc5f3e8c13c944d19ac56ae1b84652642d2061adbca50ef"
+        }
+      ]
+    },
+    {
+      "name": "chains-meta",
+      "status": "imported_source",
+      "source_skill_sha256": "45df32aa965d3bd7a17dbb4d60b0d0582e25263735fd752cbe4c2265e806a15d",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "planner"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "7392e1026788eb5636bbfb86787f2135333cc5065fd2d1431bb9ea6ebe4fb7da",
+          "source_sha256": "45df32aa965d3bd7a17dbb4d60b0d0582e25263735fd752cbe4c2265e806a15d"
+        },
+        {
+          "path": "refs/meta-close-the-kill.md",
+          "sha256": "5a9c7dfbc14599321b04524111400b9f794ac8feef28e1b3f3bf8ee43f2f85f7",
+          "source_sha256": "38767cb83386a334b8e2ba38807943c7b9eff02ca61cc02454d73ffd08dcd0a4"
+        },
+        {
+          "path": "refs/meta-give-up.md",
+          "sha256": "711121d0c90d5f43966df205e79b355a9b5f2369f8146a4bf4906f28ce4be5cb",
+          "source_sha256": "29f57f0c2df62f1ee0d2d53d281d4116deadcecf9b1a506502ddb79345474726"
+        },
+        {
+          "path": "refs/meta-orthogonal.md",
+          "sha256": "6b48862b527d071874dc4b95970e3dfb32dc058f1a4d443abea49a1040e5e8a9",
+          "source_sha256": "158429dd01be8dacf76771195c3d100ae2f84250be981b9e2a308cfd9be4a1fd"
+        },
+        {
+          "path": "refs/meta-priority.md",
+          "sha256": "f00d95622a0794e51c131dd4e4b6930ff7c0392ba06868b2fa835e00d0265f50",
+          "source_sha256": "7321b1e07fa7f69c70c13474e64887371d36f85aacc8777417636b21ddefb433"
+        },
+        {
+          "path": "refs/meta-stuck-detect.md",
+          "sha256": "6a18b0b0c278c3c458460b10a87956c6e67731402b23e4fd299d6e9e772a8cc1",
+          "source_sha256": "9c851adf86b1435406ffa4848e3b997ab39aca6c6f0c064b4368736aadb33734"
+        },
+        {
+          "path": "refs/meta-trust-obs.md",
+          "sha256": "8192408ba7550dd34ea9bf67558c72b689044145e865f741e7d08d0f6842393c",
+          "source_sha256": "be07c3aace39528d11071ab0f6902c3eb2777c1ac02074dff39c34ea2ce8232d"
+        }
+      ]
+    },
+    {
+      "name": "chains-pivot",
+      "status": "imported_source",
+      "source_skill_sha256": "e8676144590b787836e7a657c8f27c761974d4e65d0e72aecee33c168eba1dcb",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "54ad3f27c74040077223ff74a4aaf81371672e8ee9416c58ef81d84b92b7c6ce",
+          "source_sha256": "e8676144590b787836e7a657c8f27c761974d4e65d0e72aecee33c168eba1dcb"
+        },
+        {
+          "path": "refs/pivot-deep-discovery.md",
+          "sha256": "0eb6299739155298832a8634bdad8165f80f1a7a4dad3f6ed36632e7f2651c1a",
+          "source_sha256": "23c63fb7dba43f51a43c448da1aeca1dcf1374f9ab80a0aa6fdca4100e968291"
+        },
+        {
+          "path": "refs/pivot-no-reverse.md",
+          "sha256": "f30d18947d4f5547fc65546a88c73f5ebd651cf319601281e77e267d9e54db24",
+          "source_sha256": "f14a63b108215ec6fa98c3aa9ebcad4c3093e43f52840908b102726147c8f7c6"
+        },
+        {
+          "path": "refs/pivot-oneway-webshell.md",
+          "sha256": "94bf400f099ca735177a23c92150a142e40b09bf69248cae8b1bccc290ee9753",
+          "source_sha256": "e9c2839e0fb7a8356a187f3c3aafbb30f2594f4cec4d263e0c2b1e4766527391"
+        },
+        {
+          "path": "refs/pivot-tunnel-blocked.md",
+          "sha256": "31fbbba0f8c827b5a4dbc9bd5bf2a285cb201fc81ab34ae3318d223e0223a1c5",
+          "source_sha256": "11eeae81a6d44efd14c60d0a14eed7c2d0e06e328ca33df79439251adf87f445"
+        },
+        {
+          "path": "refs/pivot-tunnel-choice.md",
+          "sha256": "ff45ba477e38e49ba5f9e9f3b5486f93183a1069924d7f2edae6d9fe7185e68f",
+          "source_sha256": "c729f78ee7147b8d0add4eba2c7dd3833f8d31f4afcf8038771a86387987add5"
+        }
+      ]
+    },
+    {
+      "name": "chains-priv",
+      "status": "imported_source",
+      "source_skill_sha256": "bd5f904b1780516b7d7e4763dad539b7d43040aad62b39a28384c35eb5eec3c9",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "dc67286e8403884c69083c952aa96ce920f7a312e6535e317db365c82289602e",
+          "source_sha256": "bd5f904b1780516b7d7e4763dad539b7d43040aad62b39a28384c35eb5eec3c9"
+        },
+        {
+          "path": "refs/priv-container-cloud.md",
+          "sha256": "315c56d8b67d4bfd54ce502ca7b1625de9fb0061ece84c197fbe3f1fe604fe48",
+          "source_sha256": "e0e7d7e30991fa281c63c9c59222425f1da43c4f75ff85c6e5c018a697e96176"
+        },
+        {
+          "path": "refs/priv-disablefunc.md",
+          "sha256": "39545fb19ef447b12c0e35023a8f72ca1fb7d02d90e250a2de11a351d478f3b6",
+          "source_sha256": "1328fc188044d793d1c5264a5941c30b3896e17ded59d011fe2634c1c30fd372"
+        },
+        {
+          "path": "refs/priv-exec-primitive.md",
+          "sha256": "8c49c6581856b15c2cf5e331fee60c9c89465fea1f15f7f5a96cbd908dd4d62d",
+          "source_sha256": "baa2f0192bc313f4ed5af7defa93e1e35b3b70199eacf33dceb4ac2906fe3499"
+        },
+        {
+          "path": "refs/priv-foothold-recon.md",
+          "sha256": "ce26a13391478168ef67937b85bd07da6ad6039c55dbc4ff54a9b88d83fe13c6",
+          "source_sha256": "ec31bfd10b77e22b789e9fe268497cd9e6a0ae78ca1a1d73916d4074174561ff"
+        },
+        {
+          "path": "refs/priv-linux.md",
+          "sha256": "48cf9454f769c28f19663d4c0db93e218d12ba8e5ad695196253ea070484fbb2",
+          "source_sha256": "d2eebdea1df0e4cb8f7832974c1e38140cbc50626a846078526fecd866c34de0"
+        },
+        {
+          "path": "refs/priv-persistence.md",
+          "sha256": "33e62c6ec689784e54f15e496c83815493ca5b9bfbb274c6b38ebcb6a82563f6",
+          "source_sha256": "bd3d9baeb17c5601c8d3a656a25553923fa38cd40be6a47b99171bf4b71e02cb"
+        },
+        {
+          "path": "refs/priv-windows.md",
+          "sha256": "e6d3b728dda4093e35edd39a66bfe2541f24004262226d7969595f5e19ccaa47",
+          "source_sha256": "e416b5da664444c4d66e8abc868a6d9ea8e77f0f88a5df30a2804a0cac5c093d"
+        }
+      ]
+    },
+    {
+      "name": "chains-pwn",
+      "status": "imported_source",
+      "source_skill_sha256": "fb21f789c62010b798cf93eec38a8281c37ee1e43ce68b481fa961cdd6c990b8",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "a7908eb56ca0ae451d503e4b5a0e3c8c223d702af07cc480dad8ae7aa2fe4c3d",
+          "source_sha256": "fb21f789c62010b798cf93eec38a8281c37ee1e43ce68b481fa961cdd6c990b8"
+        },
+        {
+          "path": "refs/pwn-exploit-chain.md",
+          "sha256": "6b0521622f0a216d1a193cf0270e658973e0c536261ab6278b6a6847f84d23c1",
+          "source_sha256": "2cf0abf7ffc70ae548a23b138bcd1afb3a5f9caa4a41c3b35544139f6cbee504"
+        },
+        {
+          "path": "refs/pwn-heap.md",
+          "sha256": "18f87b356c6628962d8e0916f2e64c1085eaf060f51a9a3f6176daab307d70ce",
+          "source_sha256": "2d83998d2d9f92dc93b2d7eb34df4814f61b8943631c9a6eb33df187e6736b85"
+        },
+        {
+          "path": "refs/pwn-stack.md",
+          "sha256": "58419bf9482188f853df49bd622fc8927796cee341919a8de40ff391cb793665",
+          "source_sha256": "7a9407b0e168aeef80eec7e606771a11a3e4ca90054fd3f1893d66793100a731"
+        }
+      ]
+    },
+    {
+      "name": "chains-recon",
+      "status": "imported_source",
+      "source_skill_sha256": "7183380e9abe6df3c2da1949ba0a40fd72443d7f2d10f7085736e016d2580084",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "6f39e6290f56468aeb3cf400a570dce7a52e8526f5daabbc7b50b0a847a0ebc1",
+          "source_sha256": "7183380e9abe6df3c2da1949ba0a40fd72443d7f2d10f7085736e016d2580084"
+        },
+        {
+          "path": "refs/recon-asset-surface.md",
+          "sha256": "4ff78517d9fd6bbe15726f0376907f566b655d3085af2f45a9ce5a22f415fbe3",
+          "source_sha256": "a8cd4b5a07ffd9fc7a5d7bddcdd3d0a0a2521499897be67ab85f0a834d6c637e"
+        },
+        {
+          "path": "refs/recon-fingerprint.md",
+          "sha256": "8868b63159f70ba20919cac98ff005f1908bb0e82ae22ba48664f7505354a336",
+          "source_sha256": "18a40f5b831ee53ccdc0262206b563cf9b3a9395e087284fe1fda8b9d92c8a6c"
+        },
+        {
+          "path": "refs/recon-js-endpoints.md",
+          "sha256": "2d6a025e466eed30f554d67195683fc6a52d57fbbd6434a717608bd5521bc640",
+          "source_sha256": "3691caa45dc208a06cba836184cbbc21f9c6c85ec340dce81100dd44c50f5fbb"
+        },
+        {
+          "path": "refs/recon-leak-hunting.md",
+          "sha256": "0fbd6de638376af5bbba600f6e5718acb21632f7151e628ac452637b58bb980f",
+          "source_sha256": "b44db81086c185567b3fbfaed67053f18bd68586d4061c16593d7b5bcd901828"
+        },
+        {
+          "path": "refs/recon-osint.md",
+          "sha256": "228e60a963e854ef6831bf545fc42d0dca2a57a4c2b29165f95c7d07cb8d7e01",
+          "source_sha256": "5e826de6dacb9f5837519a33ecf26ec97f8b8a2d6986c2deed5d9c401d504fd6"
+        },
+        {
+          "path": "refs/recon-param-mining.md",
+          "sha256": "d0c5691254b116cd0f54b5a443591d39e6411d946f6b5798014d224e55773fb8",
+          "source_sha256": "ecb7d8d614b75ebce3dc31b825227c1c5da117156e43e9f02880965bdde35a6e"
+        },
+        {
+          "path": "refs/recon-when-enough.md",
+          "sha256": "b1afd4c7e944eeb1ddb2d2b7cbd8d9c622434c61198a31564f3b7437e1db5cab",
+          "source_sha256": "73c2de7143f9c89cd0984e10d78c09fa143587b7571ea0648baf7206de329112"
+        }
+      ]
+    },
+    {
+      "name": "chains-rev",
+      "status": "imported_source",
+      "source_skill_sha256": "84cbdea5dee0d734b0be9f52c0ecc2d64cc6f18decf8d66958e5da7bb1e71042",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "a9f14e9732fc4300b346df1041c7aad4ed0c71f788bf9505472c8a9ebebd0220",
+          "source_sha256": "84cbdea5dee0d734b0be9f52c0ecc2d64cc6f18decf8d66958e5da7bb1e71042"
+        },
+        {
+          "path": "refs/rev-algo-recover.md",
+          "sha256": "8ae4d522e1e11b43b22133db32666031915a46853893c834ee224bcf1b93ecd2",
+          "source_sha256": "ecb40b03a46cb32c2431bed253d3dc39a52f576a9e722177de17d49ba6455d25"
+        },
+        {
+          "path": "refs/rev-deobf.md",
+          "sha256": "2cbf5cf959e7a8a9622827d2c157631982c2e0e5bc0910dc3d641723d9c4614c",
+          "source_sha256": "ed345ea47ddf48b6b74aef8f69214b97b4b9c237cff6486d7079129e2c5628e8"
+        },
+        {
+          "path": "refs/rev-dynamic-debug.md",
+          "sha256": "eb7341fb57f884cc4c7f0d4192324017e6c1db3f37d6fcf9bbac7e1941cbd844",
+          "source_sha256": "af4d033a46cc5a76313c3e35f0f35093ffddcb2490b6c38cf56c7291f3a7cbfc"
+        },
+        {
+          "path": "refs/rev-static-entry.md",
+          "sha256": "d11161736cdf6f09b491d6ac287d14f4804c457d291b98d3e0e982282e11b451",
+          "source_sha256": "e77bd66c3375c3274d25b3eceb45f1358d71895cc736b1c9cf31a0e313315dde"
+        }
+      ]
+    },
+    {
+      "name": "chains-web",
+      "status": "imported_source",
+      "source_skill_sha256": "7dda208740967cf304faf825b03daaad0c81579430547e376eefea254fa47d20",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "1f4bc22a58cffc355d2b23874c1197690aa60b484b2b778e7d992aafe085a494",
+          "source_sha256": "7dda208740967cf304faf825b03daaad0c81579430547e376eefea254fa47d20"
+        },
+        {
+          "path": "refs/web-auth-bypass.md",
+          "sha256": "18ccf646d670e6e0c58e4cd7050a1273e02837f1a298c658cb9a301a66937c84",
+          "source_sha256": "9a6af06c6ba347605fff86f39ab7b51c1da9325e9e6f89351599c94b41f820b6"
+        },
+        {
+          "path": "refs/web-cmdi.md",
+          "sha256": "eef617cd704b8949435604286264f4583431f0b43df5c9c097de48d24132fe38",
+          "source_sha256": "dc79110ed643f48e4bb61dddd4350d38c29fd457b7de78618625e572002e6e15"
+        },
+        {
+          "path": "refs/web-cms.md",
+          "sha256": "9c74617de6ae3b8b4c85eb5a29d8832c88456f416ea1b99a18d70bdd19270702",
+          "source_sha256": "c494112373e591449a9a861771a66d3168d7ae08208a99ac04a1999470d35f1c"
+        },
+        {
+          "path": "refs/web-deser.md",
+          "sha256": "0f01eabbf9a5c575a469152794a330836b4f213c554b21bff3c3fada83dea15a",
+          "source_sha256": "6119a2b426af645318b760d6f542334647bd1ba4c8794c6febf30bf6ab8a0b58"
+        },
+        {
+          "path": "refs/web-logic.md",
+          "sha256": "4beac9b9a078dd0eec01c2c3d119dd942f054a018090e244ec2be26948679595",
+          "source_sha256": "bfe43c86be94c62b6ab4e5d3d0ea60ed7a784b3ed068896db273b27b82131067"
+        },
+        {
+          "path": "refs/web-sqli.md",
+          "sha256": "95c7394e3a5981dd9af986e51a84c1ad00862f70fa5e1f0239b3c6fe87373397",
+          "source_sha256": "5166070039b7fac53c295bff436ce531a5d55cb16e5a8d5f6188b43fd01b6488"
+        },
+        {
+          "path": "refs/web-ssrf.md",
+          "sha256": "014c3544a5539c8c4df8fa582d7dd75166c9f292a6faacba33d8e0bd0a71f215",
+          "source_sha256": "6946317679a859f63d2708113190cb909eab9a3fbac3597f0983ef5bda3d15f2"
+        },
+        {
+          "path": "refs/web-ssti.md",
+          "sha256": "20e9ec8d613df4f5f42fa797a9657b74280883716510de9aa06e4bd96fab9ea4",
+          "source_sha256": "19936a0f632d9d14213e084ba0bc14ac2f8b6cb573ad5eb529cabc52e8956957"
+        },
+        {
+          "path": "refs/web-to-shell.md",
+          "sha256": "dbbc4b6d972c1997b5c865e48b4fe2f5208139f4983ce7aa90de4ec9b0346637",
+          "source_sha256": "af781f1f609a325a2a9c77795bf59c5c48627e5303dae19b61282fc196b6bb96"
+        },
+        {
+          "path": "refs/web-token-attack.md",
+          "sha256": "149b1da7958bf559108f78805db7e3d5a4d6a07016b7758fb696126d3e8e6779",
+          "source_sha256": "a6f26dddcf4647915d03c5b0e58d0d9f67bd9c1fb35fdf867b92be741c029f89"
+        },
+        {
+          "path": "refs/web-upload.md",
+          "sha256": "7d79f0e011546eb74977287f29453d1e9041e171aa7a104e5e9d60a473c337ae",
+          "source_sha256": "4c14755596c7f921f97258689189148e4e5603e17eb279a8f87669aa77f6cc54"
+        },
+        {
+          "path": "refs/web-waf-bypass.md",
+          "sha256": "00293ea4c659e91268b327f4be27fadd390556f8c931bc8b776923d65c78601a",
+          "source_sha256": "1d65d316c86f53a66088994a354c85792168007e9376f92b14162f8fca89b01d"
+        },
+        {
+          "path": "refs/web-xxe.md",
+          "sha256": "2b37df94e7f239d58874cda3bc26245c67f1a84acefd47f3585a4ea1678a8b8a",
+          "source_sha256": "5b3150a9d3d643dfd8bee9e6305d5d78b955514da9e2dc52dc86ab1fe733442c"
+        }
+      ]
+    },
+    {
+      "name": "chisel-tunnel",
+      "status": "imported_source",
+      "source_skill_sha256": "d1b4472b45b588ef6f153155ca9470c69648a6eea957cb8c3439040a4e568f3c",
+      "legacy_roles": "internal",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "160662fe9bd500c92c2d1db07d39ada18d576db7ff8e3e8938039fda30191aad",
+          "source_sha256": "d1b4472b45b588ef6f153155ca9470c69648a6eea957cb8c3439040a4e568f3c"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "d1b4472b45b588ef6f153155ca9470c69648a6eea957cb8c3439040a4e568f3c",
+          "source_sha256": "d1b4472b45b588ef6f153155ca9470c69648a6eea957cb8c3439040a4e568f3c"
+        }
+      ]
+    },
+    {
+      "name": "cloud-security",
+      "status": "imported_source",
+      "source_skill_sha256": "3b160bcf16331d69a9357ac8cb29f17f09fac161026a39a19558d9a4d2050062",
+      "legacy_roles": "internal,exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "ed7d476491b39b11a58b6e7a91fcb24063cc0e953742ffa0d2d74311a0b75588",
+          "source_sha256": "3b160bcf16331d69a9357ac8cb29f17f09fac161026a39a19558d9a4d2050062"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "3b160bcf16331d69a9357ac8cb29f17f09fac161026a39a19558d9a4d2050062",
+          "source_sha256": "3b160bcf16331d69a9357ac8cb29f17f09fac161026a39a19558d9a4d2050062"
+        }
+      ]
+    },
+    {
+      "name": "cn-proxy-pool",
+      "status": "imported_source",
+      "source_skill_sha256": "975d7a102be69713064d576cfc0004629b45ac14df695108b5c4e1d38bab7065",
+      "legacy_roles": "recon,vuln-scan,exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "b571d63cf33bea8862a69aab46b330b4beb7678aad50f03c34c1eb36c0d61415",
+          "source_sha256": "975d7a102be69713064d576cfc0004629b45ac14df695108b5c4e1d38bab7065"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "975d7a102be69713064d576cfc0004629b45ac14df695108b5c4e1d38bab7065",
+          "source_sha256": "975d7a102be69713064d576cfc0004629b45ac14df695108b5c4e1d38bab7065"
+        }
+      ]
+    },
+    {
+      "name": "code-audit",
+      "status": "imported_source",
+      "source_skill_sha256": "a9d0c49959ae41e133c667e7ef18cfd436962d52320c47ea94574781190f2ec4",
+      "legacy_roles": "exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "7d048320d97c49b6879505430c09644e15d1e49bb4fa457a23d8e5dad2826bb0",
+          "source_sha256": "a9d0c49959ae41e133c667e7ef18cfd436962d52320c47ea94574781190f2ec4"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "a9d0c49959ae41e133c667e7ef18cfd436962d52320c47ea94574781190f2ec4",
+          "source_sha256": "a9d0c49959ae41e133c667e7ef18cfd436962d52320c47ea94574781190f2ec4"
+        }
+      ]
+    },
+    {
+      "name": "credential-attack",
+      "status": "imported_source",
+      "source_skill_sha256": "898ce45990b92d274e4e1eb556a739979df4c9d737a5a90df33f296a6a5f0e35",
+      "legacy_roles": "internal,exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "47a9fa3305ca97d37df3abb0c2ea30a2da551760cf3cec1485a121ac012ee4f4",
+          "source_sha256": "898ce45990b92d274e4e1eb556a739979df4c9d737a5a90df33f296a6a5f0e35"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "898ce45990b92d274e4e1eb556a739979df4c9d737a5a90df33f296a6a5f0e35",
+          "source_sha256": "e821e5da741e574d719e0e214b272f53daa1f000532c1b70d4ba9b353a88c47b"
+        },
+        {
+          "path": "refs/redteam-variant.md",
+          "sha256": "7e89add777eb358aa3c75ad937b73c38f7a24223772c52f856f9ac7a0e315de0",
+          "source_sha256": "7e89add777eb358aa3c75ad937b73c38f7a24223772c52f856f9ac7a0e315de0"
+        }
+      ]
+    },
+    {
+      "name": "credential-attack-redteam",
+      "status": "imported_source",
+      "source_skill_sha256": "d9f26a487d8098ec22ac35a08b1d849c177696a76e27cc7279709ac326fbf234",
+      "legacy_roles": "internal,exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "b312f99b9ed98486b5fb615f3cba0d2f41fd04cb680af6a563889c319ae8a46d",
+          "source_sha256": "d9f26a487d8098ec22ac35a08b1d849c177696a76e27cc7279709ac326fbf234"
+        }
+      ]
+    },
+    {
+      "name": "ctf-ai-ml",
+      "status": "imported_source",
+      "source_skill_sha256": "60b41efb14ee14df90b042b165816755a3642d537daf3f436a72f3405b163dca",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "750da8d917093327210b96c09ea9abc51d65e1dbe4beb77daad3850c57d287a1",
+          "source_sha256": "60b41efb14ee14df90b042b165816755a3642d537daf3f436a72f3405b163dca"
+        },
+        {
+          "path": "adversarial-ml.md",
+          "sha256": "075dc01a0d8993eaffca7e55c75e0fe23c886ef722406540cc9309136bd1caf3",
+          "source_sha256": "075dc01a0d8993eaffca7e55c75e0fe23c886ef722406540cc9309136bd1caf3"
+        },
+        {
+          "path": "llm-attacks.md",
+          "sha256": "8338d986970f4d5d928f957cf52cba309a1a39cab971314c0d8c76bd31cca3f6",
+          "source_sha256": "8338d986970f4d5d928f957cf52cba309a1a39cab971314c0d8c76bd31cca3f6"
+        },
+        {
+          "path": "model-attacks.md",
+          "sha256": "5ecff96546090e28f716dd8c68947d72097fbfb7ce3f9880c7c8290ada12f6d4",
+          "source_sha256": "5ecff96546090e28f716dd8c68947d72097fbfb7ce3f9880c7c8290ada12f6d4"
+        }
+      ]
+    },
+    {
+      "name": "ctf-web",
+      "status": "imported_source",
+      "source_skill_sha256": "8a35c316cd4ad5d797359ef86506f2b454a862df4ae4fb1c5bddf27643e12eb8",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "be74c1cae709717f02b76e6385094ad96cc0115aac10ead1874f5778e321234d",
+          "source_sha256": "8a35c316cd4ad5d797359ef86506f2b454a862df4ae4fb1c5bddf27643e12eb8"
+        },
+        {
+          "path": "auth-and-access-2.md",
+          "sha256": "24e93275084ccaeea6210542b6209c44577049133c3232b8ea929feb7812252e",
+          "source_sha256": "24e93275084ccaeea6210542b6209c44577049133c3232b8ea929feb7812252e"
+        },
+        {
+          "path": "auth-and-access.md",
+          "sha256": "a7595a88837c016003ed0d6524eaa235fe4b17a78e732cdcf71263b5a7b5d85f",
+          "source_sha256": "a7595a88837c016003ed0d6524eaa235fe4b17a78e732cdcf71263b5a7b5d85f"
+        },
+        {
+          "path": "auth-infra.md",
+          "sha256": "e8ba4a113772dbde018323c36acf3a9c9dc7861d4f096138880d83219ed3fc9c",
+          "source_sha256": "e8ba4a113772dbde018323c36acf3a9c9dc7861d4f096138880d83219ed3fc9c"
+        },
+        {
+          "path": "auth-jwt.md",
+          "sha256": "17f800e2129730a7924183cfd109989dd0bc68b244d83ba801b8669b9be21fbd",
+          "source_sha256": "17f800e2129730a7924183cfd109989dd0bc68b244d83ba801b8669b9be21fbd"
+        },
+        {
+          "path": "client-side-advanced.md",
+          "sha256": "d6dc8885a8d4aa436e1d07a44438df0744c7c119ffe7ea2c46e4246c9e94d479",
+          "source_sha256": "d6dc8885a8d4aa436e1d07a44438df0744c7c119ffe7ea2c46e4246c9e94d479"
+        },
+        {
+          "path": "client-side.md",
+          "sha256": "0d7aa7b2c7b3eca7c4e1fffb71b4bbae107ca5523b6c4e447570154a29b501c5",
+          "source_sha256": "0d7aa7b2c7b3eca7c4e1fffb71b4bbae107ca5523b6c4e447570154a29b501c5"
+        },
+        {
+          "path": "cves.md",
+          "sha256": "64aeeaa1cff5c9709e159e1e2e6b1aa8ed42d557903660911eafee1131dfefa1",
+          "source_sha256": "64aeeaa1cff5c9709e159e1e2e6b1aa8ed42d557903660911eafee1131dfefa1"
+        },
+        {
+          "path": "field-notes.md",
+          "sha256": "e0fd6cd2989545c9e656596e9f9f9c849c725940bffeef948a0b68ed06149069",
+          "source_sha256": "e0fd6cd2989545c9e656596e9f9f9c849c725940bffeef948a0b68ed06149069"
+        },
+        {
+          "path": "node-and-prototype.md",
+          "sha256": "6f11446630103706b35d05270a16653a57cc1ce3f906df630674653a79f6d976",
+          "source_sha256": "6f11446630103706b35d05270a16653a57cc1ce3f906df630674653a79f6d976"
+        },
+        {
+          "path": "pat-reference.md",
+          "sha256": "c99446fb05894744b8652198285c3ccd4394f24fd5420a054c4dbdf5c1278427",
+          "source_sha256": "c8651bcb41200e30a572357fb697d074d9a6143e53aa2ecdfd4c2ef4def83b8d"
+        },
+        {
+          "path": "python-requests.md",
+          "sha256": "3c71be78143c184081447f88a6f598ab4d9a7139f71a93d7258de381ba472344",
+          "source_sha256": "3c71be78143c184081447f88a6f598ab4d9a7139f71a93d7258de381ba472344"
+        },
+        {
+          "path": "scripts/async_fuzz.py",
+          "sha256": "e17ddd266ec3163cff998998db18258bbb9091e9e23c42ac5933d2390b272395",
+          "source_sha256": "e17ddd266ec3163cff998998db18258bbb9091e9e23c42ac5933d2390b272395"
+        },
+        {
+          "path": "server-side-2.md",
+          "sha256": "ce0eb122074072478a42105c81d4f6df2b67e2ebd65f6b184924a633795dc42f",
+          "source_sha256": "ce0eb122074072478a42105c81d4f6df2b67e2ebd65f6b184924a633795dc42f"
+        },
+        {
+          "path": "server-side-advanced-2.md",
+          "sha256": "0089fc8baaec73144eda29d52a4e35945d8d76ea33f8befd26238528f25edc4a",
+          "source_sha256": "0089fc8baaec73144eda29d52a4e35945d8d76ea33f8befd26238528f25edc4a"
+        },
+        {
+          "path": "server-side-advanced-3.md",
+          "sha256": "c123ef5df7196da750f9eb2538c406eab03933732ae7dccb657a24710f12e867",
+          "source_sha256": "c123ef5df7196da750f9eb2538c406eab03933732ae7dccb657a24710f12e867"
+        },
+        {
+          "path": "server-side-advanced-4.md",
+          "sha256": "11aa3d4ac279117dcc9b0b97a741a98dc365b37e68ed276afe7d288dfe8225ff",
+          "source_sha256": "11aa3d4ac279117dcc9b0b97a741a98dc365b37e68ed276afe7d288dfe8225ff"
+        },
+        {
+          "path": "server-side-advanced.md",
+          "sha256": "a91041527bc3c9b03f8089cfd65fb45b943a1271c8491876953d16dc61e616cd",
+          "source_sha256": "a91041527bc3c9b03f8089cfd65fb45b943a1271c8491876953d16dc61e616cd"
+        },
+        {
+          "path": "server-side-deser.md",
+          "sha256": "483d30757b441c6dea9bceb940efd5cbc2c3c324d0efda242a46b30f7e2c3d3b",
+          "source_sha256": "483d30757b441c6dea9bceb940efd5cbc2c3c324d0efda242a46b30f7e2c3d3b"
+        },
+        {
+          "path": "server-side-exec-2.md",
+          "sha256": "ece194a62fa077c933cc6cc83b46dc143eb1b97b4de22f7db80e8d70b7abe3d7",
+          "source_sha256": "ece194a62fa077c933cc6cc83b46dc143eb1b97b4de22f7db80e8d70b7abe3d7"
+        },
+        {
+          "path": "server-side-exec.md",
+          "sha256": "b95360a2a18b0f484d0d18ad31c703a11ded5a2f049e6e3a521579298f9c83b0",
+          "source_sha256": "b95360a2a18b0f484d0d18ad31c703a11ded5a2f049e6e3a521579298f9c83b0"
+        },
+        {
+          "path": "server-side.md",
+          "sha256": "62fd8bb8cc9722ff8f75521ca4e4d9e5ebe9284d20e9957dbc822c249a56cd55",
+          "source_sha256": "62fd8bb8cc9722ff8f75521ca4e4d9e5ebe9284d20e9957dbc822c249a56cd55"
+        },
+        {
+          "path": "sql-injection.md",
+          "sha256": "7c9857aa0e2bcf21f765f4314821b1cc5e1c51cbe816c168b9741608eb1e7ae2",
+          "source_sha256": "7c9857aa0e2bcf21f765f4314821b1cc5e1c51cbe816c168b9741608eb1e7ae2"
+        },
+        {
+          "path": "web3.md",
+          "sha256": "feb9fd8a498a14c413a7673c7d9dad8c690866096053f28d5a6b7315f9b9a0dd",
+          "source_sha256": "feb9fd8a498a14c413a7673c7d9dad8c690866096053f28d5a6b7315f9b9a0dd"
+        }
+      ]
+    },
+    {
+      "name": "cve-search",
+      "status": "imported_source",
+      "source_skill_sha256": "1ce5a503c6fdf0cb3fe9b68f78060ae06e10344f19f456f48cd9c9b53c8ebc8d",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "d32afb5f26251efa70181c0846b888eb91633ca0a60a3f98681fbc938eea8904",
+          "source_sha256": "d32afb5f26251efa70181c0846b888eb91633ca0a60a3f98681fbc938eea8904"
+        },
+        {
+          "path": "README.md",
+          "sha256": "65876254ff84d7723f7372912d2bf250755c5f6a5cb658883aeeb959e03c4b2f",
+          "source_sha256": "65876254ff84d7723f7372912d2bf250755c5f6a5cb658883aeeb959e03c4b2f"
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "36dd1fae0e557f9fdba5d21feba09b626901a1aaef701cafb2ba085d3dea4e9c",
+          "source_sha256": "1ce5a503c6fdf0cb3fe9b68f78060ae06e10344f19f456f48cd9c9b53c8ebc8d"
+        },
+        {
+          "path": "references/sources.md",
+          "sha256": "5cf63d55c53d7bec0355e18c5b28b7894bf2a0ec9ad3d74f14ea18e7523d4050",
+          "source_sha256": "5cf63d55c53d7bec0355e18c5b28b7894bf2a0ec9ad3d74f14ea18e7523d4050"
+        },
+        {
+          "path": "scripts/cve.js",
+          "sha256": "a8140d72441858801c62470491bc5e3a75ecf3bbeb5fce7b87efb9979ead726a",
+          "source_sha256": "4f71652b90226cb67bbdf2617a174e2392f1ab204ff67e6164ce8cd6c2c4aae7"
+        }
+      ]
+    },
+    {
+      "name": "db-utilization",
+      "status": "imported_source",
+      "source_skill_sha256": "adb0a870b6aa25ff102909f5fa8f3bcffbd87ac820de93c8347c30f7ab2aa8c0",
+      "legacy_roles": "exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "3aea9ffbb2200fdf48c906a56706e28f04b06a8a32bad4fdedc7f615b1d448ca",
+          "source_sha256": "adb0a870b6aa25ff102909f5fa8f3bcffbd87ac820de93c8347c30f7ab2aa8c0"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "adb0a870b6aa25ff102909f5fa8f3bcffbd87ac820de93c8347c30f7ab2aa8c0",
+          "source_sha256": "adb0a870b6aa25ff102909f5fa8f3bcffbd87ac820de93c8347c30f7ab2aa8c0"
+        }
+      ]
+    },
+    {
+      "name": "dir-bruteforce",
+      "status": "imported_source",
+      "source_skill_sha256": "1e49fb47314bc71349a77bec688a595d990af80eea0b5a9622062c1193045182",
+      "legacy_roles": "vuln-scan",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "9ffa9f4e4084fac6653e42a9f128e963ffa3787a088a4168c69a3870eff58fd4",
+          "source_sha256": "1e49fb47314bc71349a77bec688a595d990af80eea0b5a9622062c1193045182"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "1e49fb47314bc71349a77bec688a595d990af80eea0b5a9622062c1193045182",
+          "source_sha256": "6b7f8bfa88ebf3ca6f704cf84e9d7e9fb2e8148e4fac90da27612273cdbca054"
+        },
+        {
+          "path": "refs/redteam-variant.md",
+          "sha256": "68ec8b5a6a97ec92ca83cf2c09d15736a6cbb77821dc545d8f3ec22b95f71fe9",
+          "source_sha256": "68ec8b5a6a97ec92ca83cf2c09d15736a6cbb77821dc545d8f3ec22b95f71fe9"
+        }
+      ]
+    },
+    {
+      "name": "dir-bruteforce-redteam",
+      "status": "imported_source",
+      "source_skill_sha256": "f99ab2e4ed4955c4b60d52fce181dbae1c98ba59b02a9356ad3ea340279401b6",
+      "legacy_roles": "vuln-scan",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "0420dbcf6090617fcb62940dcdf15175af8344c6cd97fe25ee46092d69bca3c1",
+          "source_sha256": "f99ab2e4ed4955c4b60d52fce181dbae1c98ba59b02a9356ad3ea340279401b6"
+        }
+      ]
+    },
+    {
+      "name": "fofa-recon",
+      "status": "imported_source",
+      "source_skill_sha256": "1caa131c82706842733cf4cb1c6269bbc3dc590b5c1ddc1f814740012562d0d7",
+      "legacy_roles": "recon",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "c89ff78d9f1e8801fe52b11d2829272377f11a7a9bdd0e2c515e965c1f246261",
+          "source_sha256": "1caa131c82706842733cf4cb1c6269bbc3dc590b5c1ddc1f814740012562d0d7"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "1caa131c82706842733cf4cb1c6269bbc3dc590b5c1ddc1f814740012562d0d7",
+          "source_sha256": "1caa131c82706842733cf4cb1c6269bbc3dc590b5c1ddc1f814740012562d0d7"
+        }
+      ]
+    },
+    {
+      "name": "frp-tunnel",
+      "status": "imported_source",
+      "source_skill_sha256": "11f6561573f0a2dcb150e0d2b43a9d84451d26e76910c999757991c7614cbf3e",
+      "legacy_roles": "internal",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "ea472f6c9723f4bcbdecc7fe72bb353c36946bffa53488a04e061a23e8487e6c",
+          "source_sha256": "11f6561573f0a2dcb150e0d2b43a9d84451d26e76910c999757991c7614cbf3e"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "11f6561573f0a2dcb150e0d2b43a9d84451d26e76910c999757991c7614cbf3e",
+          "source_sha256": "11f6561573f0a2dcb150e0d2b43a9d84451d26e76910c999757991c7614cbf3e"
+        }
+      ]
+    },
+    {
+      "name": "fscan-intranet",
+      "status": "imported_source",
+      "source_skill_sha256": "f4cd63ddb32362f2aa7610e862df19c0d4c63bdae4469fdac1565174c0a704b0",
+      "legacy_roles": "internal,recon,exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "e82df6321fc274d50d6a85f2918849adc2c41ae3fe6a3798c4ed6657e2190ef2",
+          "source_sha256": "f4cd63ddb32362f2aa7610e862df19c0d4c63bdae4469fdac1565174c0a704b0"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "f4cd63ddb32362f2aa7610e862df19c0d4c63bdae4469fdac1565174c0a704b0",
+          "source_sha256": "f4cd63ddb32362f2aa7610e862df19c0d4c63bdae4469fdac1565174c0a704b0"
+        }
+      ]
+    },
+    {
+      "name": "gogo-scan",
+      "status": "imported_source",
+      "source_skill_sha256": "b84c5dd2a23f0f0fd3d582037723e86650a1773cddd1f17597486be1f7030f3e",
+      "legacy_roles": "internal,recon,exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "d324d3fd675bf13cc5c0a4e0874027c7c6d449a86c3eaf09b6f61f3d68ea5f16",
+          "source_sha256": "b84c5dd2a23f0f0fd3d582037723e86650a1773cddd1f17597486be1f7030f3e"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "b84c5dd2a23f0f0fd3d582037723e86650a1773cddd1f17597486be1f7030f3e",
+          "source_sha256": "116c89bdb63981a5a42ccbab3e181958124c28364eef6a009cd36a483e8e380c"
+        },
+        {
+          "path": "refs/redteam-variant.md",
+          "sha256": "16f46ec31d68262a04add85bc89aebab22e8acbeb0315b83a67451a33db24c11",
+          "source_sha256": "16f46ec31d68262a04add85bc89aebab22e8acbeb0315b83a67451a33db24c11"
+        }
+      ]
+    },
+    {
+      "name": "gogo-scan-redteam",
+      "status": "imported_source",
+      "source_skill_sha256": "aab249b5fd73d0bb317d224a3787370703fc3770778b58a8ca53d3702f436d86",
+      "legacy_roles": "internal,recon,exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "0e8400dee29933c601c8440a78cb4cd5b3895598ddeb6d47890b337df1a4437e",
+          "source_sha256": "aab249b5fd73d0bb317d224a3787370703fc3770778b58a8ca53d3702f436d86"
+        }
+      ]
+    },
+    {
+      "name": "host-enum",
+      "status": "imported_source",
+      "source_skill_sha256": "055098c327dc72b74fed1ce57472bc03f2eaf23c9ac052237cb74061ff0ca60a",
+      "legacy_roles": "internal,exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "36add4f3c9c2ecd557297157351e2a9ecf52609fe0c96463abc506be5b89dcac",
+          "source_sha256": "055098c327dc72b74fed1ce57472bc03f2eaf23c9ac052237cb74061ff0ca60a"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "055098c327dc72b74fed1ce57472bc03f2eaf23c9ac052237cb74061ff0ca60a",
+          "source_sha256": "055098c327dc72b74fed1ce57472bc03f2eaf23c9ac052237cb74061ff0ca60a"
+        }
+      ]
+    },
+    {
+      "name": "hunter-recon",
+      "status": "imported_source",
+      "source_skill_sha256": "5480c623e392943ba985cb64d367a00c466398460b30902042c98fbbe51ed41a",
+      "legacy_roles": "recon",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "3d92d4fd60aad844f4ff086320998698773b53b8551d8362347668d6ab3711ae",
+          "source_sha256": "5480c623e392943ba985cb64d367a00c466398460b30902042c98fbbe51ed41a"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "5480c623e392943ba985cb64d367a00c466398460b30902042c98fbbe51ed41a",
+          "source_sha256": "5480c623e392943ba985cb64d367a00c466398460b30902042c98fbbe51ed41a"
+        }
+      ]
+    },
+    {
+      "name": "infra-pivot",
+      "status": "imported_source",
+      "source_skill_sha256": "88b99249caefaaec0b9057eafc4126197fa5829ac700070ddad9b501b59cf1a8",
+      "legacy_roles": "recon",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "1221fa0c355eb61f99d897801b95cf5bd8e84f29583860e8c88659a802953868",
+          "source_sha256": "88b99249caefaaec0b9057eafc4126197fa5829ac700070ddad9b501b59cf1a8"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "88b99249caefaaec0b9057eafc4126197fa5829ac700070ddad9b501b59cf1a8",
+          "source_sha256": "88b99249caefaaec0b9057eafc4126197fa5829ac700070ddad9b501b59cf1a8"
+        }
+      ]
+    },
+    {
+      "name": "lateral-movement",
+      "status": "imported_source",
+      "source_skill_sha256": "392759d7df11b628b206830c9225e71dde26afa7947e758bba5eae8ccbad9a78",
+      "legacy_roles": "internal,exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "d3412121de6a23c227c23f3b0dd4bb509225e8096b5a2a9d264df60b412ee649",
+          "source_sha256": "392759d7df11b628b206830c9225e71dde26afa7947e758bba5eae8ccbad9a78"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "392759d7df11b628b206830c9225e71dde26afa7947e758bba5eae8ccbad9a78",
+          "source_sha256": "392759d7df11b628b206830c9225e71dde26afa7947e758bba5eae8ccbad9a78"
+        }
+      ]
+    },
+    {
+      "name": "memshell-fallback",
+      "status": "imported_source",
+      "source_skill_sha256": "1a1f84c70a9318b095e02bd467f0cc26f3ab0fe95543ee7097834aaf2c099578",
+      "legacy_roles": "exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "d5830374e927a95190ef96218ac83a36923516c9e16095508daed488292e6869",
+          "source_sha256": "1a1f84c70a9318b095e02bd467f0cc26f3ab0fe95543ee7097834aaf2c099578"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "1a1f84c70a9318b095e02bd467f0cc26f3ab0fe95543ee7097834aaf2c099578",
+          "source_sha256": "1a1f84c70a9318b095e02bd467f0cc26f3ab0fe95543ee7097834aaf2c099578"
+        }
+      ]
+    },
+    {
+      "name": "nuclei-scan",
+      "status": "imported_source",
+      "source_skill_sha256": "08884ac11bc9cdb0f9d305b03ab7eab476b5145f6331b9a6aae5e8adfbe84b1c",
+      "legacy_roles": "vuln-scan",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "08cfa21fb1dfbbd5eaff93bafed4ef39a094401db3bc70aadef45c36f5e3b3c3",
+          "source_sha256": "08884ac11bc9cdb0f9d305b03ab7eab476b5145f6331b9a6aae5e8adfbe84b1c"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "08884ac11bc9cdb0f9d305b03ab7eab476b5145f6331b9a6aae5e8adfbe84b1c",
+          "source_sha256": "08884ac11bc9cdb0f9d305b03ab7eab476b5145f6331b9a6aae5e8adfbe84b1c"
+        }
+      ]
+    },
+    {
+      "name": "passive-recon",
+      "status": "imported_source",
+      "source_skill_sha256": "5cbf4caf79cd02b6bbb8f648e2050abdbab95fc994bd9d1726c26b4ec364d5db",
+      "legacy_roles": "recon",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "6d4a11231c165bba4325c9770df0d6170d4b4e5c8d46f1dbf805315e6a0bf4cd",
+          "source_sha256": "5cbf4caf79cd02b6bbb8f648e2050abdbab95fc994bd9d1726c26b4ec364d5db"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "b4aab259d118bf0c798a0a2f0e19c78379b48fcd8550ba1ad5b499d4296ad95a",
+          "source_sha256": "5cbf4caf79cd02b6bbb8f648e2050abdbab95fc994bd9d1726c26b4ec364d5db"
+        }
+      ]
+    },
+    {
+      "name": "payout-flow-analysis",
+      "status": "imported_source",
+      "source_skill_sha256": "09c2a67acdaa08c9c3c0648440ec46d6cdd2888691f5f7210b90406f93610043",
+      "legacy_roles": "exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "be8e051b0cf2fbb4a326c57df0d8f136883a7345434e5b25d2ccde0a14f74cb3",
+          "source_sha256": "09c2a67acdaa08c9c3c0648440ec46d6cdd2888691f5f7210b90406f93610043"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "40f9262aae67f309216fb53ba0b7e07aaa9d2a7d48aebe9109e1914894ffd78a",
+          "source_sha256": "09c2a67acdaa08c9c3c0648440ec46d6cdd2888691f5f7210b90406f93610043"
+        }
+      ]
+    },
+    {
+      "name": "quake-recon",
+      "status": "imported_source",
+      "source_skill_sha256": "34ab23e6e4c15cc751eb71ab727d76b15027a82598c96c505eb774f5ebdabec9",
+      "legacy_roles": "recon",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "6dd5506110faaa197c44a5cff5db276c1d091891d4e978ac33703a2478e91b66",
+          "source_sha256": "34ab23e6e4c15cc751eb71ab727d76b15027a82598c96c505eb774f5ebdabec9"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "34ab23e6e4c15cc751eb71ab727d76b15027a82598c96c505eb774f5ebdabec9",
+          "source_sha256": "34ab23e6e4c15cc751eb71ab727d76b15027a82598c96c505eb774f5ebdabec9"
+        }
+      ]
+    },
+    {
+      "name": "recon-pipeline",
+      "status": "imported_source",
+      "source_skill_sha256": "13040c835afabae227a3b4c26d09c14b1e36e41a4bfa31fe92e47f7f13e67772",
+      "legacy_roles": "recon",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "c7acd26260058d8c4fd13170703fe8959bd18cda6eedfeaea2bd6f333e52e4eb",
+          "source_sha256": "13040c835afabae227a3b4c26d09c14b1e36e41a4bfa31fe92e47f7f13e67772"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "13040c835afabae227a3b4c26d09c14b1e36e41a4bfa31fe92e47f7f13e67772",
+          "source_sha256": "13040c835afabae227a3b4c26d09c14b1e36e41a4bfa31fe92e47f7f13e67772"
+        }
+      ]
+    },
+    {
+      "name": "redteam-kit-host-notes",
+      "status": "imported_source",
+      "source_skill_sha256": "5cc8ac3445ded9418c57a8c611c1757cafdb94a11c792b4c8ce656c3214056d0",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "5149ada81e917a1499e4c849057fe6c1c72ffd4338c6f3b115e2e16070845dcb",
+          "source_sha256": "5cc8ac3445ded9418c57a8c611c1757cafdb94a11c792b4c8ce656c3214056d0"
+        },
+        {
+          "path": "refs/original-windows-notes.md",
+          "sha256": "54a88cb2a2cf81bea543f17a8395cd57d04e3f336e48cb73ac3cf48feae2a4c3",
+          "source_sha256": "75de7efa352963e6a38e52bd3a70f1fb29b6d7e0f2f20f8f1a60d34d389012a8"
+        }
+      ]
+    },
+    {
+      "name": "redteam-reference",
+      "status": "imported_source",
+      "source_skill_sha256": "3c8718e0de8b563ee85fa516d4af9dafe79e4d94d6e7857573bbc3169977d959",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "141c1bc1ad35e8f7c278043834e65185c8649d1428df481ecd65e4a62b5c6a96",
+          "source_sha256": "3c8718e0de8b563ee85fa516d4af9dafe79e4d94d6e7857573bbc3169977d959"
+        },
+        {
+          "path": "refs/active-scan.md",
+          "sha256": "f377b58e4b28a0bf4c041c8d0776b0cdfad2ebd3e9ed8d54f11bd422d0ba9ef8",
+          "source_sha256": "f377b58e4b28a0bf4c041c8d0776b0cdfad2ebd3e9ed8d54f11bd422d0ba9ef8"
+        },
+        {
+          "path": "refs/apk-recon.md",
+          "sha256": "2889879128415f28fe111385574e5f44cee74f8f77f21dd0748e594fd762ee72",
+          "source_sha256": "2889879128415f28fe111385574e5f44cee74f8f77f21dd0748e594fd762ee72"
+        },
+        {
+          "path": "refs/asset-correlation.md",
+          "sha256": "df752a19bad006aeebedadaa78098730d6aa666bf42a8bce422cfd7ad11c8e10",
+          "source_sha256": "df752a19bad006aeebedadaa78098730d6aa666bf42a8bce422cfd7ad11c8e10"
+        },
+        {
+          "path": "refs/c2-supershell.md",
+          "sha256": "3d8874c7348b3ca0643339eb17c97266edd9ebab04b70c7323992b02ab920c77",
+          "source_sha256": "3d8874c7348b3ca0643339eb17c97266edd9ebab04b70c7323992b02ab920c77"
+        },
+        {
+          "path": "refs/chisel-tunnel.md",
+          "sha256": "d1b4472b45b588ef6f153155ca9470c69648a6eea957cb8c3439040a4e568f3c",
+          "source_sha256": "d1b4472b45b588ef6f153155ca9470c69648a6eea957cb8c3439040a4e568f3c"
+        },
+        {
+          "path": "refs/cloud-security.md",
+          "sha256": "3b160bcf16331d69a9357ac8cb29f17f09fac161026a39a19558d9a4d2050062",
+          "source_sha256": "3b160bcf16331d69a9357ac8cb29f17f09fac161026a39a19558d9a4d2050062"
+        },
+        {
+          "path": "refs/cn-proxy-pool.md",
+          "sha256": "975d7a102be69713064d576cfc0004629b45ac14df695108b5c4e1d38bab7065",
+          "source_sha256": "975d7a102be69713064d576cfc0004629b45ac14df695108b5c4e1d38bab7065"
+        },
+        {
+          "path": "refs/code-audit.md",
+          "sha256": "a9d0c49959ae41e133c667e7ef18cfd436962d52320c47ea94574781190f2ec4",
+          "source_sha256": "a9d0c49959ae41e133c667e7ef18cfd436962d52320c47ea94574781190f2ec4"
+        },
+        {
+          "path": "refs/credential-attack.md",
+          "sha256": "898ce45990b92d274e4e1eb556a739979df4c9d737a5a90df33f296a6a5f0e35",
+          "source_sha256": "e821e5da741e574d719e0e214b272f53daa1f000532c1b70d4ba9b353a88c47b"
+        },
+        {
+          "path": "refs/db-utilization.md",
+          "sha256": "adb0a870b6aa25ff102909f5fa8f3bcffbd87ac820de93c8347c30f7ab2aa8c0",
+          "source_sha256": "adb0a870b6aa25ff102909f5fa8f3bcffbd87ac820de93c8347c30f7ab2aa8c0"
+        },
+        {
+          "path": "refs/dir-bruteforce.md",
+          "sha256": "1e49fb47314bc71349a77bec688a595d990af80eea0b5a9622062c1193045182",
+          "source_sha256": "6b7f8bfa88ebf3ca6f704cf84e9d7e9fb2e8148e4fac90da27612273cdbca054"
+        },
+        {
+          "path": "refs/fofa-recon.md",
+          "sha256": "1caa131c82706842733cf4cb1c6269bbc3dc590b5c1ddc1f814740012562d0d7",
+          "source_sha256": "1caa131c82706842733cf4cb1c6269bbc3dc590b5c1ddc1f814740012562d0d7"
+        },
+        {
+          "path": "refs/frp-tunnel.md",
+          "sha256": "11f6561573f0a2dcb150e0d2b43a9d84451d26e76910c999757991c7614cbf3e",
+          "source_sha256": "11f6561573f0a2dcb150e0d2b43a9d84451d26e76910c999757991c7614cbf3e"
+        },
+        {
+          "path": "refs/fscan-intranet.md",
+          "sha256": "f4cd63ddb32362f2aa7610e862df19c0d4c63bdae4469fdac1565174c0a704b0",
+          "source_sha256": "f4cd63ddb32362f2aa7610e862df19c0d4c63bdae4469fdac1565174c0a704b0"
+        },
+        {
+          "path": "refs/gogo-scan.md",
+          "sha256": "b84c5dd2a23f0f0fd3d582037723e86650a1773cddd1f17597486be1f7030f3e",
+          "source_sha256": "116c89bdb63981a5a42ccbab3e181958124c28364eef6a009cd36a483e8e380c"
+        },
+        {
+          "path": "refs/host-enum.md",
+          "sha256": "055098c327dc72b74fed1ce57472bc03f2eaf23c9ac052237cb74061ff0ca60a",
+          "source_sha256": "055098c327dc72b74fed1ce57472bc03f2eaf23c9ac052237cb74061ff0ca60a"
+        },
+        {
+          "path": "refs/hunter-recon.md",
+          "sha256": "5480c623e392943ba985cb64d367a00c466398460b30902042c98fbbe51ed41a",
+          "source_sha256": "5480c623e392943ba985cb64d367a00c466398460b30902042c98fbbe51ed41a"
+        },
+        {
+          "path": "refs/infra-pivot.md",
+          "sha256": "88b99249caefaaec0b9057eafc4126197fa5829ac700070ddad9b501b59cf1a8",
+          "source_sha256": "88b99249caefaaec0b9057eafc4126197fa5829ac700070ddad9b501b59cf1a8"
+        },
+        {
+          "path": "refs/lateral-movement.md",
+          "sha256": "392759d7df11b628b206830c9225e71dde26afa7947e758bba5eae8ccbad9a78",
+          "source_sha256": "392759d7df11b628b206830c9225e71dde26afa7947e758bba5eae8ccbad9a78"
+        },
+        {
+          "path": "refs/memshell-fallback.md",
+          "sha256": "1a1f84c70a9318b095e02bd467f0cc26f3ab0fe95543ee7097834aaf2c099578",
+          "source_sha256": "1a1f84c70a9318b095e02bd467f0cc26f3ab0fe95543ee7097834aaf2c099578"
+        },
+        {
+          "path": "refs/nuclei-scan.md",
+          "sha256": "08884ac11bc9cdb0f9d305b03ab7eab476b5145f6331b9a6aae5e8adfbe84b1c",
+          "source_sha256": "08884ac11bc9cdb0f9d305b03ab7eab476b5145f6331b9a6aae5e8adfbe84b1c"
+        },
+        {
+          "path": "refs/passive-recon.md",
+          "sha256": "b4aab259d118bf0c798a0a2f0e19c78379b48fcd8550ba1ad5b499d4296ad95a",
+          "source_sha256": "5cbf4caf79cd02b6bbb8f648e2050abdbab95fc994bd9d1726c26b4ec364d5db"
+        },
+        {
+          "path": "refs/payout-flow-analysis.md",
+          "sha256": "40f9262aae67f309216fb53ba0b7e07aaa9d2a7d48aebe9109e1914894ffd78a",
+          "source_sha256": "09c2a67acdaa08c9c3c0648440ec46d6cdd2888691f5f7210b90406f93610043"
+        },
+        {
+          "path": "refs/quake-recon.md",
+          "sha256": "34ab23e6e4c15cc751eb71ab727d76b15027a82598c96c505eb774f5ebdabec9",
+          "source_sha256": "34ab23e6e4c15cc751eb71ab727d76b15027a82598c96c505eb774f5ebdabec9"
+        },
+        {
+          "path": "refs/recon-pipeline.md",
+          "sha256": "13040c835afabae227a3b4c26d09c14b1e36e41a4bfa31fe92e47f7f13e67772",
+          "source_sha256": "13040c835afabae227a3b4c26d09c14b1e36e41a4bfa31fe92e47f7f13e67772"
+        },
+        {
+          "path": "refs/redteam-setup.md",
+          "sha256": "5bdb04a9a2b3ab259199c91ca6f78068597244a255ce31c934e96f180da6099a",
+          "source_sha256": "5bdb04a9a2b3ab259199c91ca6f78068597244a255ce31c934e96f180da6099a"
+        },
+        {
+          "path": "refs/shell-handler.md",
+          "sha256": "692b4d933851b5e935d2b7cc1da1407cb2ce5989f02dec959c555b03d8691271",
+          "source_sha256": "692b4d933851b5e935d2b7cc1da1407cb2ce5989f02dec959c555b03d8691271"
+        },
+        {
+          "path": "refs/shodan-recon.md",
+          "sha256": "247b394438ae30cd787a37fc3e24bfc7da13a1228ff493ba374a1d21eee60272",
+          "source_sha256": "247b394438ae30cd787a37fc3e24bfc7da13a1228ff493ba374a1d21eee60272"
+        },
+        {
+          "path": "refs/suo5-tunnel.md",
+          "sha256": "795a0c9ed1e6cb3e3149a16381fac72c80c3d1c7c8d1199cb7ef7a559ea5333f",
+          "source_sha256": "795a0c9ed1e6cb3e3149a16381fac72c80c3d1c7c8d1199cb7ef7a559ea5333f"
+        },
+        {
+          "path": "refs/tunnel-selection.md",
+          "sha256": "5c994f82da45f7686140961fa6fb53fde58c1b5718d8fe4f3fb0e7d9176adb6c",
+          "source_sha256": "5c994f82da45f7686140961fa6fb53fde58c1b5718d8fe4f3fb0e7d9176adb6c"
+        },
+        {
+          "path": "refs/unauth-exploit.md",
+          "sha256": "86eb2036534882cd86fbc6cfbc07973b7cd698934bf1f058d044a496dadc7f7d",
+          "source_sha256": "86eb2036534882cd86fbc6cfbc07973b7cd698934bf1f058d044a496dadc7f7d"
+        },
+        {
+          "path": "refs/vps-reverse-shell.md",
+          "sha256": "5d2bb755b654a5992a9ee10e44690e23871d37af934f8bf16aa837fd69273a86",
+          "source_sha256": "5d2bb755b654a5992a9ee10e44690e23871d37af934f8bf16aa837fd69273a86"
+        },
+        {
+          "path": "refs/web-fingerprint.md",
+          "sha256": "4e080cfaa218d9eb8c712718a38514a7d7284a0cc5f6b107237245aad181d75a",
+          "source_sha256": "4e080cfaa218d9eb8c712718a38514a7d7284a0cc5f6b107237245aad181d75a"
+        },
+        {
+          "path": "refs/webshell-toolkit.md",
+          "sha256": "c4e96b0006075050148e8127e2e492e4836a8bb1e8284bd19c54d62b38b3ca93",
+          "source_sha256": "c4e96b0006075050148e8127e2e492e4836a8bb1e8284bd19c54d62b38b3ca93"
+        }
+      ]
+    },
+    {
+      "name": "redteam-setup",
+      "status": "imported_source",
+      "source_skill_sha256": "5bdb04a9a2b3ab259199c91ca6f78068597244a255ce31c934e96f180da6099a",
+      "legacy_roles": "plan",
+      "suggested_agents": [
+        "planner"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "b2407fa9aec9628c313583cfd61e4a35eda66d77fdd93ee0c6d4de8973477456",
+          "source_sha256": "5bdb04a9a2b3ab259199c91ca6f78068597244a255ce31c934e96f180da6099a"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "5bdb04a9a2b3ab259199c91ca6f78068597244a255ce31c934e96f180da6099a",
+          "source_sha256": "5bdb04a9a2b3ab259199c91ca6f78068597244a255ce31c934e96f180da6099a"
+        }
+      ]
+    },
+    {
+      "name": "shell-handler",
+      "status": "imported_source",
+      "source_skill_sha256": "692b4d933851b5e935d2b7cc1da1407cb2ce5989f02dec959c555b03d8691271",
+      "legacy_roles": "exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "6df4369aa9b1973da5d16d88a7eff99afcb2c8fc08eb1b95a9cd03ccc46797e1",
+          "source_sha256": "692b4d933851b5e935d2b7cc1da1407cb2ce5989f02dec959c555b03d8691271"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "692b4d933851b5e935d2b7cc1da1407cb2ce5989f02dec959c555b03d8691271",
+          "source_sha256": "692b4d933851b5e935d2b7cc1da1407cb2ce5989f02dec959c555b03d8691271"
+        }
+      ]
+    },
+    {
+      "name": "shodan",
+      "status": "imported_source",
+      "source_skill_sha256": "cd71ac273c05ac0ee4bf93eae5953dba5e276e7a665137e111ca9cac6e48d9f9",
+      "legacy_roles": "",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "c82b0c3aaf531beb5863d097e188014697d904e0e4217bed70e1aafc09d8427e",
+          "source_sha256": "cd71ac273c05ac0ee4bf93eae5953dba5e276e7a665137e111ca9cac6e48d9f9"
+        },
+        {
+          "path": "scripts/shodan",
+          "sha256": "27c5af505ca480efea7cbbb1884d28103260a1e755bb21f4e388a8b8d7eb384b",
+          "source_sha256": "6889c86907d89881332353416043e977c996fc71c5e7ce5034f4842c1f3733a8"
+        }
+      ]
+    },
+    {
+      "name": "shodan-recon",
+      "status": "imported_source",
+      "source_skill_sha256": "247b394438ae30cd787a37fc3e24bfc7da13a1228ff493ba374a1d21eee60272",
+      "legacy_roles": "recon",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "774b7260c210213de4a45e679ed54c074f3ad87cb7928090a4ed1dcf3ceaf707",
+          "source_sha256": "247b394438ae30cd787a37fc3e24bfc7da13a1228ff493ba374a1d21eee60272"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "247b394438ae30cd787a37fc3e24bfc7da13a1228ff493ba374a1d21eee60272",
+          "source_sha256": "247b394438ae30cd787a37fc3e24bfc7da13a1228ff493ba374a1d21eee60272"
+        }
+      ]
+    },
+    {
+      "name": "suo5-tunnel",
+      "status": "imported_source",
+      "source_skill_sha256": "795a0c9ed1e6cb3e3149a16381fac72c80c3d1c7c8d1199cb7ef7a559ea5333f",
+      "legacy_roles": "internal",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "e7dccd99ea5272ff637a2c40eabb9c3e316c600df58ba4148cc8e1e560dc58c6",
+          "source_sha256": "795a0c9ed1e6cb3e3149a16381fac72c80c3d1c7c8d1199cb7ef7a559ea5333f"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "795a0c9ed1e6cb3e3149a16381fac72c80c3d1c7c8d1199cb7ef7a559ea5333f",
+          "source_sha256": "795a0c9ed1e6cb3e3149a16381fac72c80c3d1c7c8d1199cb7ef7a559ea5333f"
+        }
+      ]
+    },
+    {
+      "name": "tunnel-selection",
+      "status": "imported_source",
+      "source_skill_sha256": "5c994f82da45f7686140961fa6fb53fde58c1b5718d8fe4f3fb0e7d9176adb6c",
+      "legacy_roles": "exploit,recon,internal",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "1925df27a19940e1517922dbd9e9ad607a1cda70652392594cf46c3fc96c7c4c",
+          "source_sha256": "5c994f82da45f7686140961fa6fb53fde58c1b5718d8fe4f3fb0e7d9176adb6c"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "5c994f82da45f7686140961fa6fb53fde58c1b5718d8fe4f3fb0e7d9176adb6c",
+          "source_sha256": "5c994f82da45f7686140961fa6fb53fde58c1b5718d8fe4f3fb0e7d9176adb6c"
+        }
+      ]
+    },
+    {
+      "name": "unauth-exploit",
+      "status": "imported_source",
+      "source_skill_sha256": "86eb2036534882cd86fbc6cfbc07973b7cd698934bf1f058d044a496dadc7f7d",
+      "legacy_roles": "exploit,vuln-scan",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "4819712d624d7299153cb7d1b1b5ad4b1e0b440a8e7cbb9d9f7b71c0358b1bb0",
+          "source_sha256": "86eb2036534882cd86fbc6cfbc07973b7cd698934bf1f058d044a496dadc7f7d"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "86eb2036534882cd86fbc6cfbc07973b7cd698934bf1f058d044a496dadc7f7d",
+          "source_sha256": "86eb2036534882cd86fbc6cfbc07973b7cd698934bf1f058d044a496dadc7f7d"
+        }
+      ]
+    },
+    {
+      "name": "vps-reverse-shell",
+      "status": "imported_source",
+      "source_skill_sha256": "5d2bb755b654a5992a9ee10e44690e23871d37af934f8bf16aa837fd69273a86",
+      "legacy_roles": "exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "7808fd320f2a905427f7dc9160c1eaed30734bf94a8592afb9b38f37261b2993",
+          "source_sha256": "5d2bb755b654a5992a9ee10e44690e23871d37af934f8bf16aa837fd69273a86"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "5d2bb755b654a5992a9ee10e44690e23871d37af934f8bf16aa837fd69273a86",
+          "source_sha256": "5d2bb755b654a5992a9ee10e44690e23871d37af934f8bf16aa837fd69273a86"
+        }
+      ]
+    },
+    {
+      "name": "web-fingerprint",
+      "status": "imported_source",
+      "source_skill_sha256": "4e080cfaa218d9eb8c712718a38514a7d7284a0cc5f6b107237245aad181d75a",
+      "legacy_roles": "recon,assess",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "85cde724438cd5a8154938057f6545818abc3376bf2c1dfc753904132d071711",
+          "source_sha256": "4e080cfaa218d9eb8c712718a38514a7d7284a0cc5f6b107237245aad181d75a"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "4e080cfaa218d9eb8c712718a38514a7d7284a0cc5f6b107237245aad181d75a",
+          "source_sha256": "4e080cfaa218d9eb8c712718a38514a7d7284a0cc5f6b107237245aad181d75a"
+        }
+      ]
+    },
+    {
+      "name": "webshell-toolkit",
+      "status": "imported_source",
+      "source_skill_sha256": "c4e96b0006075050148e8127e2e492e4836a8bb1e8284bd19c54d62b38b3ca93",
+      "legacy_roles": "exploit",
+      "suggested_agents": [
+        "worker",
+        "pentest"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "ff0213ba0d251d44da3048dbc553f2c91f006860c7f74ccf8a0c70586c270e74",
+          "source_sha256": "c4e96b0006075050148e8127e2e492e4836a8bb1e8284bd19c54d62b38b3ca93"
+        },
+        {
+          "path": "refs/original-root.md",
+          "sha256": "c4e96b0006075050148e8127e2e492e4836a8bb1e8284bd19c54d62b38b3ca93",
+          "source_sha256": "c4e96b0006075050148e8127e2e492e4836a8bb1e8284bd19c54d62b38b3ca93"
+        }
+      ]
+    }
+  ],
+  "excluded": [
+    "zz-probe"
+  ],
+  "external_mcp_without_shipped_definition": [
+    "godzilla",
+    "memshell",
+    "supershell",
+    "mdut"
+  ],
+  "notes": [
+    "Source presence does not imply role visibility, installed external tools or runtime verification.",
+    "Legacy redteam and kb tools require separate backend migrations; do not fabricate them.",
+    "No runtime database or private configuration is included."
+  ]
+}

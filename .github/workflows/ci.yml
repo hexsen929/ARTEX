@@ -233,3 +233,13 @@ jobs:
           python-version: "3.12"
       - run: python3 scripts/posture_check_test.py
       - run: python3 -m unittest discover -s scripts/benchmark -p 'test_*.py' -v
+      - name: Extension importer and release-package regression
+        run: python3 -B -m unittest discover -s scripts -p 'test_*capabilities.py' -v
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Extension lifecycle and script checks
+        run: |
+          node --test scripts/capability_bundle.test.mjs
+          node --check skills/cve-search/scripts/cve.js
+          bash -n skills/shodan/scripts/shodan
