@@ -291,6 +291,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			})
 		}
 		s.initPOCLibrary()
+		s.initReferenceLibrary()
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.execPriv, s.browser, s.pocReferences) // wire visible skills/MCP + traffic/orchestration host tools into the agent toolset
 		domainReg := s.buildDomainReg()
 		wireTools(m.pg, domainReg)   // built-in tools table: filter per agent + override description/schema + inject defaults
@@ -792,6 +793,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerSideRoutes(mux)
 	s.registerSharedBrowserRoutes(mux)
 	s.registerPOCLibraryRoutes(mux)
+	s.registerReferenceRoutes(mux)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)

@@ -303,6 +303,7 @@ RUN chmod +x /app/artex /app/start.sh && mkdir -p -m 0700 /app/keys \
 # agent process runs as the executor and must not regain root through one, even
 # when the container runs without docker-compose.yml's no-new-privileges.
 RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} +
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
 COPY skills/ /app/skills/
 COPY packaging/local-capabilities/ /app/packaging/local-capabilities/
 COPY scripts/import_capabilities.py /app/scripts/import_capabilities.py

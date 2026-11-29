@@ -123,7 +123,7 @@ func readApplied(t *testing.T, d *DB) []appliedMigration {
 // embedded migration is recorded with the SHA-256 of its file.
 func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
 	t.Helper()
-	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals", "kb_entries", "poc_library_config"} {
+	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals", "kb_entries", "poc_library_config", "reference_config", "reference_docs", "reference_chunks"} {
 		var exists bool
 		if err := d.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -146,7 +146,8 @@ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
 		{17, "0017_legacy_fact_capture_provenance.sql"},
 		{18, "0018_chat_bridge_share_text.sql"},
 		{19, "0019_chat_bridge_approvals.sql"},
-		{20, "0020_poc_library.sql"}}
+		{20, "0020_poc_library.sql"},
+		{21, "0021_reference_library.sql"}}
 	if len(applied) != len(want) {
 		t.Fatalf("schema_migrations = %+v, want versions 1 to %d", applied, len(want))
 	}

@@ -5,6 +5,7 @@
 
 import { t } from "@/i18n";
 import type { POCConfig, POCEntry, POCQuery, POCResult, POCStatus } from "@/lib/poc-types";
+import type { ReferenceDocument, ReferenceConfig, ReferenceInfo, ReferenceResult } from "@/lib/reference-types";
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
@@ -284,6 +285,21 @@ function interceptPageQuery(page: number, size: number, filter: InterceptApprova
 }
 
 export const api = {
+  references: (task = 0, all = false) => get<{items: ReferenceDocument[]}>(`/references?task_id=${task}&all=${all}`),
+  referenceInfo: () => get<ReferenceInfo>("/references/config"),
+  referenceGet: (id: number) => get<ReferenceDocument>(`/references/${id}`),
+  referenceSave: (doc: ReferenceDocument) => doc.id > 0 ? put<ReferenceDocument>(`/references/${doc.id}`, doc) : post<ReferenceDocument>("/references", doc),
+  referenceDelete: (id: number, version: number) => del<{deleted: boolean}>(`/references/${id}?version=${version}`),
+  referenceSearch: (task: number, query: string, topK = 5) => post<ReferenceResult>("/references/search", {task_id: task, query, top_k: topK}),
+  referenceIndex: (id: number, version: number, epoch: number) => post<{indexed: boolean}>(`/references/${id}/index`, {version, epoch}),
+  referenceSaveConfig: (config: Pick<ReferenceConfig,"enabled"|"base_url"|"model"|"dimension"|"epoch"> & {api_key?: string}) => put<ReferenceConfig>("/references/config", config),
+  uploadReference: async (file: File, taskID: number): Promise<ReferenceDocument> => {
+    const form = new FormData(); form.append("file", file); form.append("task_id", String(taskID));
+    const token = getToken(); const response = await fetch("/api/references/upload", {method:"POST", headers:{...(token ? {Authorization:`Bearer ${token}`} : {})}, body:form});
+    if (!response.ok) { let message=t("Reference upload failed"); try {const body=await response.json();if(typeof body.error==="string")message=body.error;}catch {} throw new ApiError(message,response.status); }
+    return response.json();
+  },
+
   pocStatus: () => get<POCStatus>("/kb/status"),
   pocSearch: (query: POCQuery = {}) => {
     const params = new URLSearchParams();

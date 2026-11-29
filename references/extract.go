@@ -474,3 +474,6 @@ func extractWordXML(ctx context.Context, raw []byte) (string, error) {
 	}
 	return b.String(), nil
 }
+
+// ValidFilename is shared by the opt-in document library's PDF host adapter.
+func ValidFilename(name string) bool { return validFilename(name) }
