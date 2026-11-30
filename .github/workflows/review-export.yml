@@ -42,7 +42,7 @@ jobs:
           go-version-file: candidate/go.mod
           cache-dependency-path: candidate/go.sum
       - name: Install PDF test dependency
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils lsof
       - name: KB, references, database, agent and server regression
         working-directory: candidate
         env:
@@ -75,6 +75,7 @@ jobs:
           expected.add('TestFindingReportsCaseDOCXRetainsOriginalQualityAndSteps')
           expected.add('TestReportFindingOptionalReproductionPreservesNativeRegistration')
           expected.add('TestFindingCasesNativeCompanyFilterMatchesDistinctStatistics')
+          expected.update({'TestManagedCleanupOwnershipSymlinksAndSnapshotChanges','TestManagedCleanupOpenFileRejectionAndExplicitDeletion'})
           expected.update({'TestExpertTemplateConflictsAndNativePromptPresetVersions','TestSkillSearchConfinedIndexAndCategoryPersistence'})
           expected.update({'TestRestrictedChatAssemblesOnlyNativeBoundSelectionTools','TestFindingCaseReviewQueueSelectionVersionsAndStop','TestFindingCaseReviewExactSelectionReadsAndSealedConclusion','TestFindingCaseReviewCannotExpandIntoUnselectedFolder'})
           expected.update({'TestReportTemplateConcurrentVersionAndDeletion','TestReproductionAtomicRecordingAndVersionedEditing','TestReproductionTrafficUnbindAndArchiveFence','TestFindingCasesArchiveRoundTripWithHumanVeto','TestFindingReportsTemplateAPIAndNativeEvidenceSemantics','TestFindingCasesAPIGroupingDoesNotReplaceNativeVerdicts','TestFindingCaseMergePreservesRecordsAndVersions'})
@@ -118,9 +119,11 @@ jobs:
         with:
           go-version-file: candidate/go.mod
           cache-dependency-path: candidate/go.sum
+      - name: Install cleanup verification dependency
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lsof
       - name: POC storage and runtime integration on PostgreSQL 18
         working-directory: candidate
-        run: go test -p 1 -count=1 -v ./docrefs ./db ./agent ./server -run '^(TestExpert|TestSkillSearch|TestRestrictedChat|TestFindingCase|TestFindingReport|TestReportTemplate|TestReproduction|TestCalendar|TestRuntimeSchedule|TestEvaluateSchedule|TestMemory|TestReference|TestPOC|TestOperatorKnowledge)'
+        run: go test -p 1 -count=1 -v ./docrefs ./db ./agent ./server -run '^(TestManagedCleanup|TestExpert|TestSkillSearch|TestRestrictedChat|TestFindingCase|TestFindingReport|TestReportTemplate|TestReproduction|TestCalendar|TestRuntimeSchedule|TestEvaluateSchedule|TestMemory|TestReference|TestPOC|TestOperatorKnowledge)'
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -194,7 +197,7 @@ jobs:
       - name: Prepare isolated vector databases and PDF dependency
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends poppler-utils
+          sudo apt-get install -y --no-install-recommends poppler-utils lsof
           for test_db in artextest_db artextest_server; do
             psql -h localhost -U artex -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $test_db"
             psql -h localhost -U artex -d "$test_db" -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION vector'

@@ -1,0 +1,993 @@
+From 29283336a649ad20ddcd51fa8c9b461749df5720 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 16:07:09 +0800
+Subject: [PATCH] Connect expert and preset console, skill search and explicit
+ managed orphan cleanup
+
+---
+ server/managed_cleanup.go                     | 303 ++++++++++++++++++
+ server/managed_cleanup_test.go                | 102 ++++++
+ server/server.go                              |   1 +
+ web/src/app/(main)/system/extensions/page.tsx | 297 +++++++++++++++++
+ web/src/components/finding-case-manager.tsx   |  61 +++-
+ web/src/i18n/locales/tr.json                  |  30 +-
+ web/src/i18n/locales/vi.json                  |  30 +-
+ web/src/i18n/locales/zh-CN.json               |  30 +-
+ web/src/lib/report-api.ts                     |   6 +-
+ web/src/navigation/sidebar/sidebar-items.ts   |   1 +
+ 10 files changed, 852 insertions(+), 9 deletions(-)
+ create mode 100644 server/managed_cleanup.go
+ create mode 100644 server/managed_cleanup_test.go
+ create mode 100644 web/src/app/(main)/system/extensions/page.tsx
+
+diff --git a/server/managed_cleanup.go b/server/managed_cleanup.go
+new file mode 100644
+index 00000000..9a748498
+--- /dev/null
++++ b/server/managed_cleanup.go
+@@ -0,0 +1,303 @@
++package server
++
++import (
++	"context"
++	"crypto/sha256"
++	"encoding/hex"
++	"fmt"
++	"io/fs"
++	"net/http"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"regexp"
++	"sort"
++	"strings"
++	"time"
++)
++
++type cleanupItem struct {
++	Key        string            `json:"key"`
++	Label      string            `json:"label"`
++	Hint       string            `json:"hint"`
++	Count      int               `json:"count"`
++	Bytes      int64             `json:"bytes"`
++	Paths      []string          `json:"-"`
++	Signatures map[string]string `json:"-"`
++}
++
++var cleanupID = regexp.MustCompile(`^(?:conv[-_]?|conversation[-_]?)?([0-9]+)(?:\.[A-Za-z0-9]+)?$`)
++
++func (s *Server) registerCleanupRoutes(mux *http.ServeMux) {
++	mux.HandleFunc("GET /api/maintenance/cleanup", s.operatorCleanupScan)
++	mux.HandleFunc("POST /api/maintenance/cleanup", s.operatorCleanupRun)
++}
++func cleanupPathSafe(root, p string) bool {
++	a, err := filepath.Abs(root)
++	if err != nil {
++		return false
++	}
++	fi, err := os.Lstat(a)
++	if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
++		return false
++	}
++	b, err := filepath.Abs(p)
++	if err != nil {
++		return false
++	}
++	rel, err := filepath.Rel(a, b)
++	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
++		return false
++	}
++	cur := a
++	for _, part := range strings.Split(rel, string(filepath.Separator)) {
++		cur = filepath.Join(cur, part)
++		fi, err := os.Lstat(cur)
++		if err != nil || fi.Mode()&os.ModeSymlink != 0 {
++			return false
++		}
++	}
++	return true
++}
++func cleanupSize(p string) (int64, error) { n, _, err := cleanupTreeSnapshot(p); return n, err }
++func cleanupTreeSnapshot(p string) (int64, string, error) {
++	var n int64
++	h := sha256.New()
++	err := filepath.WalkDir(p, func(child string, d fs.DirEntry, err error) error {
++		if err != nil {
++			return err
++		}
++		if d.Type()&os.ModeSymlink != 0 {
++			return fmt.Errorf("symlink present; skip")
++		}
++		fi, err := d.Info()
++		if err != nil {
++			return err
++		}
++		rel, err := filepath.Rel(p, child)
++		if err != nil {
++			return err
++		}
++		fmt.Fprintf(h, "%s:%d:%d:%d\n", rel, fi.Mode(), fi.Size(), fi.ModTime().UnixNano())
++		if !d.IsDir() {
++			if !fi.Mode().IsRegular() {
++				return fmt.Errorf("non-regular file present")
++			}
++			n += fi.Size()
++		}
++		return nil
++	})
++	return n, hex.EncodeToString(h.Sum(nil)), err
++}
++func (s *Server) scanOperatorCleanup(ctx context.Context) ([]cleanupItem, string, error) {
++	alive := map[string]bool{}
++	rows, err := s.m.pg.QueryContext(ctx, `SELECT 'task:'||id::text FROM tasks UNION ALL SELECT 'conv:'||id::text FROM conversations`)
++	if err != nil {
++		return nil, "", err
++	}
++	for rows.Next() {
++		var id string
++		if err = rows.Scan(&id); err != nil {
++			rows.Close()
++			return nil, "", err
++		}
++		alive[id] = true
++	}
++	err = rows.Err()
++	rows.Close()
++	if err != nil {
++		return nil, "", err
++	}
++	var archiveJobs int
++	if err := s.m.pg.QueryRowContext(ctx, `SELECT count(*) FROM task_archives WHERE state!='ready'`).Scan(&archiveJobs); err != nil {
++		return nil, "", err
++	}
++	defs := []struct {
++		key, label, sub, owner string
++		stale                  bool
++	}{{"orphan_sessions", "Orphan conversation directories", "sessions", "conv:", false},
++		{"orphan_transcripts", "Orphan conversation transcripts", "transcripts", "conv:", false},
++		{"orphan_task_dirs", "Orphan task directories", "tasks", "task:", false},
++		{"orphan_task_spills", "Orphan task spills", "spill/tasks", "task:", false},
++		{"orphan_session_spills", "Orphan conversation spills", "spill/sessions", "conv:", false},
++		{"stale_staging", "Archive staging residues", "archives/tasks/.staging", "", true}}
++
++	out := []cleanupItem{}
++	h := sha256.New()
++	for _, d := range defs {
++		item := cleanupItem{Key: d.key, Label: d.label, Hint: "Only unowned managed records without symlinks or open files; staging must be older than 24 hours"}
++		item.Signatures = map[string]string{}
++		if d.key == "stale_staging" && archiveJobs > 0 {
++			item.Hint = "Active or recoverable archive resources retain all staging files"
++			out = append(out, item)
++			continue
++		}
++		root := filepath.Join(s.m.dir, d.sub)
++		es, e := os.ReadDir(root)
++		if os.IsNotExist(e) {
++			out = append(out, item)
++			continue
++		}
++		if e != nil {
++			return nil, "", e
++		}
++		if len(es) > 4096 {
++			return nil, "", fmt.Errorf("managed directory exceeds scan limit")
++		}
++		for _, de := range es {
++			if err := ctx.Err(); err != nil {
++				return nil, "", err
++			}
++
++			p := filepath.Join(root, de.Name())
++			if !cleanupPathSafe(s.m.dir, p) {
++				continue
++			}
++			fi, e := de.Info()
++			if e != nil {
++				return nil, "", e
++			}
++			if d.stale {
++				if time.Since(fi.ModTime()) < 24*time.Hour {
++					continue
++				}
++			} else {
++				m := cleanupID.FindStringSubmatch(de.Name())
++				if m == nil || alive[d.owner+m[1]] {
++					continue
++				}
++			}
++			n, signature, e := cleanupTreeSnapshot(p)
++			if e != nil {
++				continue
++			}
++			item.Paths = append(item.Paths, p)
++			item.Signatures[p] = signature
++			item.Count++
++			item.Bytes += n
++			fmt.Fprintf(h, "%s:%s:%s\n", d.key, p, signature)
++		}
++		out = append(out, item)
++	}
++	return out, hex.EncodeToString(h.Sum(nil)), nil
++}
++func (s *Server) operatorCleanupScan(w http.ResponseWriter, r *http.Request) {
++	if s.pg(w) == nil {
++		return
++	}
++	items, token, err := s.scanOperatorCleanup(r.Context())
++	if err != nil {
++		extensionError(w, err)
++		return
++	}
++	n, b := 0, int64(0)
++	for _, i := range items {
++		n += i.Count
++		b += i.Bytes
++	}
++	writeJSON(w, 200, map[string]any{"items": items, "scan_token": token, "total_count": n, "total_bytes": b, "data_dir": s.m.dir})
++}
++func (s *Server) operatorCleanupRun(w http.ResponseWriter, r *http.Request) {
++	if s.pg(w) == nil {
++		return
++	}
++	var v struct {
++		Keys      []string `json:"keys"`
++		ScanToken string   `json:"scan_token"`
++	}
++	if !reportDecode(w, r, &v) {
++		return
++	}
++	if len(v.Keys) == 0 {
++		writeErr(w, 400, "select cleanup categories")
++		return
++	}
++	s.concMu.Lock()
++	defer s.concMu.Unlock()
++	items, token, err := s.scanOperatorCleanup(r.Context())
++	if err != nil {
++		extensionError(w, err)
++		return
++	}
++	if v.ScanToken == "" || v.ScanToken != token {
++		writeErr(w, 409, "rescan before cleanup; filesystem changed")
++		return
++	}
++	selected := map[string]bool{}
++	for _, k := range v.Keys {
++		selected[k] = true
++	}
++	paths := []string{}
++	snapshots := map[string]string{}
++	for _, i := range items {
++		if selected[i.Key] {
++			paths = append(paths, i.Paths...)
++			for p, signature := range i.Signatures {
++				snapshots[p] = signature
++			}
++			delete(selected, i.Key)
++		}
++	}
++	if len(selected) > 0 {
++		writeErr(w, 400, "unknown cleanup category")
++		return
++	}
++	sort.Strings(paths)
++	lsof, err := exec.LookPath("lsof")
++	if err != nil {
++		writeErr(w, 503, "lsof required to prove files are not in use")
++		return
++	}
++	removed := 0
++	// The ownership scan and deletion share lifecycle admission lock. Use an
++	// OS-confined root so a replaced intermediate symlink cannot escape dataDir.
++	confined, err := os.OpenRoot(s.m.dir)
++	if err != nil {
++		extensionError(w, err)
++		return
++	}
++	defer confined.Close()
++	for _, p := range paths {
++		if !cleanupPathSafe(s.m.dir, p) {
++			writeErr(w, 409, "cleanup path changed")
++			return
++		}
++		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
++		cmd := exec.CommandContext(ctx, lsof, "-t", "+D", p)
++		if fi, e := os.Stat(p); e == nil && !fi.IsDir() {
++			cmd = exec.CommandContext(ctx, lsof, "-t", p)
++		}
++		b, e := cmd.Output()
++		deadline := ctx.Err()
++		cancel()
++		if deadline != nil {
++			writeErr(w, 409, "open-file check timed out")
++			return
++		}
++		if len(b) > 0 {
++			writeErr(w, 409, "candidate still in use")
++			return
++		}
++		if e != nil {
++			if ex, ok := e.(*exec.ExitError); !ok || ex.ExitCode() != 1 {
++				writeErr(w, 409, "open-file check unavailable")
++				return
++			}
++		}
++		if _, signature, e := cleanupTreeSnapshot(p); e != nil || signature != snapshots[p] {
++			writeErr(w, 409, "candidate changed during cleanup checks; rescan")
++			return
++		}
++		rel, e := filepath.Rel(s.m.dir, p)
++		if e != nil {
++			extensionError(w, e)
++			return
++		}
++		if err = confined.RemoveAll(rel); err != nil {
++			extensionError(w, err)
++			return
++		}
++		removed++
++	}
++	writeJSON(w, 200, map[string]any{"removed": removed})
++}
+diff --git a/server/managed_cleanup_test.go b/server/managed_cleanup_test.go
+new file mode 100644
+index 00000000..3a2abe25
+--- /dev/null
++++ b/server/managed_cleanup_test.go
+@@ -0,0 +1,102 @@
++package server
++
++import (
++	"os"
++	"os/exec"
++	"path/filepath"
++	"testing"
++)
++
++func TestManagedCleanupOwnershipSymlinksAndSnapshotChanges(t *testing.T) {
++	s, _, _ := pocTestServer(t)
++	live, err := s.m.pg.CreateConversation("reporter", "fixture", nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer s.m.pg.DeleteConversation(live.ID)
++	path := filepath.Join(s.m.dir, "sessions", "conv-999999999")
++	livePath := filepath.Join(s.m.dir, "sessions", s.convBusyKey(live.ID))
++	for _, p := range []string{path, livePath} {
++		if err = os.MkdirAll(p, 0700); err != nil {
++			t.Fatal(err)
++		}
++		if err = os.WriteFile(filepath.Join(p, "saved.txt"), []byte("synthetic content"), 0600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	outside := t.TempDir()
++	if err = os.Symlink(outside, filepath.Join(s.m.dir, "sessions", "conv-999999998")); err != nil {
++		t.Fatal(err)
++	}
++	items, token, err := s.scanOperatorCleanup(t.Context())
++	if err != nil {
++		t.Fatal(err)
++	}
++	found := false
++	for _, item := range items {
++		for _, p := range item.Paths {
++			if p == livePath {
++				t.Fatal("live conversation selected")
++			}
++			if p == path {
++				found = true
++			}
++			if filepath.Base(p) == "conv-999999998" {
++				t.Fatal("symlink selected")
++			}
++		}
++	}
++	if !found || token == "" {
++		t.Fatal("managed orphan not found")
++	}
++	if err = os.WriteFile(filepath.Join(path, "saved.txt"), []byte("changed synthetic content"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	_, next, err := s.scanOperatorCleanup(t.Context())
++	if err != nil || next == token {
++		t.Fatal("changed scan token not invalidated", err)
++	}
++	if cleanupPathSafe(s.m.dir, outside) {
++		t.Fatal("outside directory considered safe")
++	}
++}
++
++func TestManagedCleanupOpenFileRejectionAndExplicitDeletion(t *testing.T) {
++	s, token, _ := pocTestServer(t)
++	if _, err := exec.LookPath("lsof"); err != nil {
++		t.Fatal("cloud cleanup verification requires lsof")
++	}
++	path := filepath.Join(s.m.dir, "sessions", "conv-999999997")
++	if err := os.MkdirAll(path, 0700); err != nil {
++		t.Fatal(err)
++	}
++	file, err := os.Create(filepath.Join(path, "open-fixture.txt"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer file.Close()
++	_, scan, err := s.scanOperatorCleanup(t.Context())
++	if err != nil {
++		t.Fatal(err)
++	}
++	w := reportPortRequest(t, s, token, "POST", "/api/maintenance/cleanup", map[string]any{"keys": []string{"orphan_sessions"}, "scan_token": scan})
++	if w.Code != 409 {
++		t.Fatal("open file was not protected", w.Code, w.Body.String())
++	}
++	file.Close()
++	w = reportPortRequest(t, s, token, "POST", "/api/maintenance/cleanup", map[string]any{"keys": []string{"orphan_sessions"}, "scan_token": "old token"})
++	if w.Code != 409 {
++		t.Fatal("stale cleanup scan accepted", w.Code)
++	}
++	_, scan, err = s.scanOperatorCleanup(t.Context())
++	if err != nil {
++		t.Fatal(err)
++	}
++	w = reportPortRequest(t, s, token, "POST", "/api/maintenance/cleanup", map[string]any{"keys": []string{"orphan_sessions"}, "scan_token": scan})
++	if w.Code != 200 {
++		t.Fatal(w.Code, w.Body.String())
++	}
++	if _, err = os.Stat(path); !os.IsNotExist(err) {
++		t.Fatal("explicit orphan cleanup not applied", err)
++	}
++}
+diff --git a/server/server.go b/server/server.go
+index b4d0ca4d..d60d085e 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -813,6 +813,7 @@ func (s *Server) Handler() http.Handler {
+ 	s.registerFindingCaseRoutes(mux)
+ 	s.registerExpertExtensions(mux)
+ 	s.registerSkillSearchRoutes(mux)
++	s.registerCleanupRoutes(mux)
+ 
+ 	// Auth routes — exempt from JWT check (handled in requireAuth)
+ 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
+diff --git a/web/src/app/(main)/system/extensions/page.tsx b/web/src/app/(main)/system/extensions/page.tsx
+new file mode 100644
+index 00000000..6b653575
+--- /dev/null
++++ b/web/src/app/(main)/system/extensions/page.tsx
+@@ -0,0 +1,297 @@
++"use client";
++
++import * as React from "react";
++import Link from "next/link";
++import { t } from "@/i18n";
++import { http, api } from "@/lib/api";
++import { toast } from "sonner";
++import { Button } from "@/components/ui/button";
++import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
++import { Input } from "@/components/ui/input";
++import { Label } from "@/components/ui/label";
++import { Textarea } from "@/components/ui/textarea";
++import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
++import type { Agent } from "@/lib/types";
++
++type Preset = { id: number; version: number; name: string; body: string };
++type Expert = { key: string; name: string; description: string; prompt: string; tools: string[]; skills: string[] };
++type SkillHit = { skill: string; path: string; category: string; kind: string; snippet: string; score: number };
++const empty = (): Preset => ({ id: 0, version: 0, name: "", body: "" });
++const send = <T,>(path: string, method: string, value: unknown) =>
++  http<T>(path, { method, body: JSON.stringify(value) });
++export default function Page() {
++  const [experts, setExperts] = React.useState<Expert[]>([]);
++  const [presets, setPresets] = React.useState<Preset[]>([]);
++  const [roles, setRoles] = React.useState<Agent[]>([]);
++  const [draft, setDraft] = React.useState<Preset>(empty);
++  const [role, setRole] = React.useState("");
++  const [busy, setBusy] = React.useState(false);
++  const [error, setError] = React.useState("");
++  const [query, setQuery] = React.useState("");
++  const [hits, setHits] = React.useState<SkillHit[]>([]);
++  const [category, setCategory] = React.useState("");
++  const load = React.useCallback(async () => {
++    const [e, p, a] = await Promise.all([
++      http<{ items: Expert[] }>("/expert-templates"),
++      http<{ items: Preset[] }>("/prompt-presets"),
++      api.agents(),
++    ]);
++    setExperts(e.items);
++    setPresets(p.items);
++    setRoles(a);
++  }, []);
++  async function action(run: () => Promise<void>) {
++    setBusy(true);
++    setError("");
++    try {
++      await run();
++    } catch (err) {
++      setError(err instanceof Error ? t(err.message) : String(err));
++    } finally {
++      setBusy(false);
++    }
++  }
++  React.useEffect(() => {
++    void load().catch((err) => setError(String(err)));
++  }, [load]);
++  return (
++    <div className="space-y-4 p-4 lg:p-6">
++      <h1 className="font-semibold text-2xl">{t("Expert roles and reusable prompts")}</h1>
++      {error && (
++        <p role="alert" className="text-destructive text-sm">
++          {error}
++        </p>
++      )}
++      <Card>
++        <CardHeader>
++          <CardTitle>{t("Expert role templates")}</CardTitle>
++          <CardDescription>
++            {t(
++              "Install missing roles without overwriting existing roles, prompts, skills or permissions. Trigger definitions can be configured in native agent settings.",
++            )}
++          </CardDescription>
++        </CardHeader>
++        <CardContent className="space-y-3">
++          {experts.map((row) => (
++            <div className="space-y-2 rounded-md border p-3" key={row.key}>
++              <div className="flex flex-wrap justify-between gap-2">
++                <div>
++                  <h3 className="font-medium">{row.name}</h3>
++                  <p className="text-muted-foreground text-sm">{row.description}</p>
++                </div>
++                <Button
++                  disabled={busy}
++                  variant="outline"
++                  onClick={() =>
++                    void action(async () => {
++                      const result = await send<{ existing?: boolean; missing_tools?: string[] }>(
++                        `/expert-templates/${row.key}/install`,
++                        "POST",
++                        {},
++                      );
++                      await load();
++                      toast.success(result.existing ? t("Existing role preserved") : t("Expert role installed"));
++                      if (result.missing_tools?.length)
++                        setError(t("Some role tools are not available yet") + ": " + result.missing_tools.join(", "));
++                    })
++                  }
++                >
++                  {roles.some((a) => a.key === row.key) ? t("Keep existing role") : t("Install role")}
++                </Button>
++              </div>
++              <details>
++                <summary className="cursor-pointer text-sm">{t("Template prompt and dependencies")}</summary>
++                <p className="my-2 text-xs">
++                  {row.tools.join(", ")} · {row.skills.join(", ")}
++                </p>
++                <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{row.prompt}</pre>
++              </details>
++            </div>
++          ))}
++        </CardContent>
++      </Card>
++      <Card>
++        <CardHeader>
++          <CardTitle>{t("Reusable prompt presets")}</CardTitle>
++          <CardDescription>
++            {t(
++              "Applying a preset creates a native role prompt version. Review the current prompt before replacing or appending.",
++            )}
++          </CardDescription>
++        </CardHeader>
++        <CardContent className="space-y-3">
++          <div className="flex flex-wrap gap-2">
++            <Button variant="outline" onClick={() => setDraft(empty())}>
++              {t("New preset")}
++            </Button>
++            {presets.map((row) => (
++              <Button key={row.id} variant={draft.id === row.id ? "default" : "outline"} onClick={() => setDraft(row)}>
++                {row.name} · {row.version}
++              </Button>
++            ))}
++          </div>
++          <fieldset disabled={busy} className="space-y-3">
++            <Label htmlFor="preset-name">{t("Preset name")}</Label>
++            <Input
++              id="preset-name"
++              maxLength={200}
++              value={draft.name}
++              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
++            />
++            <Label htmlFor="preset-body">{t("Prompt text")}</Label>
++            <Textarea
++              id="preset-body"
++              className="min-h-64 font-mono text-sm"
++              value={draft.body}
++              onChange={(e) => setDraft({ ...draft, body: e.target.value })}
++            />
++            <div className="flex flex-wrap gap-2">
++              <Button
++                disabled={!draft.name.trim()}
++                onClick={() =>
++                  void action(async () => {
++                    setDraft(
++                      await send<Preset>(
++                        draft.id ? `/prompt-presets/${draft.id}` : "/prompt-presets",
++                        draft.id ? "PUT" : "POST",
++                        draft,
++                      ),
++                    );
++                    await load();
++                  })
++                }
++              >
++                {t("Save")}
++              </Button>
++              {draft.id > 0 && (
++                <Button
++                  variant="destructive"
++                  onClick={() => {
++                    if (window.confirm(t("Delete this prompt preset?")))
++                      void action(async () => {
++                        await http(`/prompt-presets/${draft.id}?version=${draft.version}`, { method: "DELETE" });
++                        setDraft(empty());
++                        await load();
++                      });
++                  }}
++                >
++                  {t("Delete")}
++                </Button>
++              )}
++            </div>
++            <Label htmlFor="preset-role">{t("Target role")}</Label>
++            <Select value={role} onValueChange={setRole}>
++              <SelectTrigger id="preset-role">
++                <SelectValue placeholder={t("Select role")} />
++              </SelectTrigger>
++              <SelectContent>
++                {roles.map((row) => (
++                  <SelectItem key={row.key} value={row.key}>
++                    {row.name}
++                  </SelectItem>
++                ))}
++              </SelectContent>
++            </Select>
++            <div className="flex flex-wrap gap-2">
++              {[true, false].map((append) => (
++                <Button
++                  key={String(append)}
++                  disabled={!role || !draft.id}
++                  variant="outline"
++                  onClick={() =>
++                    void action(async () => {
++                      const current = await http<{ prompt_id: number | null; prompt: string }>(
++                        `/prompt-presets/role/${role}`,
++                      );
++                      if (
++                        !window.confirm(
++                          t("Apply preset to the selected role?") + "\n\n" + current.prompt.slice(0, 1200),
++                        )
++                      )
++                        return;
++                      await send(`/prompt-presets/${draft.id}/apply`, "POST", {
++                        version: draft.version,
++                        agent_key: role,
++                        expected_prompt_id: current.prompt_id,
++                        append,
++                      });
++                      toast.success(t("Role prompt version saved"));
++                    })
++                  }
++                >
++                  {append ? t("Append preset to role prompt") : t("Replace role prompt with preset")}
++                </Button>
++              ))}
++            </div>
++          </fieldset>
++        </CardContent>
++      </Card>
++      <Card>
++        <CardHeader>
++          <CardTitle>{t("Skill full-text search")}</CardTitle>
++          <CardDescription>
++            {t(
++              "Index local Markdown skills and references. Manual categories survive reindexing; symlinks and dependency directories are excluded.",
++            )}
++          </CardDescription>
++        </CardHeader>
++        <CardContent className="space-y-3">
++          <form
++            className="flex gap-2"
++            onSubmit={(e) => {
++              e.preventDefault();
++              void action(async () => {
++                const r = await http<{ hits: SkillHit[] }>(`/skills/search?q=${encodeURIComponent(query)}`);
++                setHits(r.hits);
++              });
++            }}
++          >
++            <Input aria-label={t("Skill query")} value={query} onChange={(e) => setQuery(e.target.value)} />
++            <Button disabled={busy || !query.trim()}>{t("Search")}</Button>
++            <Button
++              type="button"
++              variant="outline"
++              disabled={busy}
++              onClick={() =>
++                void action(async () => {
++                  const r = await send<{ indexed: number }>("/skills/reindex", "POST", {});
++                  toast.success(t("Indexed {count} skill documents", { count: r.indexed }));
++                })
++              }
++            >
++              {t("Reindex skills")}
++            </Button>
++          </form>
++          <div>
++            <Label htmlFor="skill-category">{t("Manual skill category")}</Label>
++            <Input id="skill-category" maxLength={100} value={category} onChange={(e) => setCategory(e.target.value)} />
++          </div>
++          {hits.map((row) => (
++            <div key={row.path} className="space-y-2 rounded-md border p-3">
++              <Link className="font-medium hover:underline" href="/system/skills">
++                {row.skill}
++              </Link>
++              <p className="text-muted-foreground text-xs">
++                {row.path} · {row.category}
++              </p>
++              <pre className="whitespace-pre-wrap break-words text-sm">{row.snippet}</pre>
++              <Button
++                size="sm"
++                variant="outline"
++                disabled={busy || !category.trim()}
++                onClick={() =>
++                  void action(async () => {
++                    await send(`/skills/${encodeURIComponent(row.skill)}/category`, "PUT", { category });
++                    setHits((items) => items.map((item) => (item.skill === row.skill ? { ...item, category } : item)));
++                  })
++                }
++              >
++                {t("Set category")}
++              </Button>
++            </div>
++          ))}
++        </CardContent>
++      </Card>
++    </div>
++  );
++}
+diff --git a/web/src/components/finding-case-manager.tsx b/web/src/components/finding-case-manager.tsx
+index 2a8d3736..c67697de 100644
+--- a/web/src/components/finding-case-manager.tsx
++++ b/web/src/components/finding-case-manager.tsx
+@@ -36,7 +36,7 @@ export function FindingCaseManager() {
+   const [queryDraft, setQueryDraft] = React.useState("");
+   const [page, setPage] = React.useState(1);
+   const [list, setList] = React.useState<FindingCasePage | null>(null);
+-  const [reviews,setReviews]=React.useState<FindingCaseReview[]>([]);
++  const [reviews, setReviews] = React.useState<FindingCaseReview[]>([]);
+   const [suggestions, setSuggestions] = React.useState<FindingCaseSuggestion[]>([]);
+   const [draft, setDraft] = React.useState<FindingCase | null>(null);
+   const [members, setMembers] = React.useState<Finding[]>([]);
+@@ -52,7 +52,7 @@ export function FindingCaseManager() {
+   const load = React.useCallback(async () => {
+     const request = ++sequence.current;
+     try {
+-      const [rows, pending,reviewRows] = await Promise.all([
++      const [rows, pending, reviewRows] = await Promise.all([
+         reportAPI.cases(task, query, page, company),
+         task ? reportAPI.suggestions(task) : Promise.resolve([]),
+         task ? reportAPI.reviews(task) : Promise.resolve([]),
+@@ -262,12 +262,65 @@ export function FindingCaseManager() {
+               >
+                 {t("Suggest group for review")}
+               </Button>
+-              <Button variant="outline" disabled={!task || !ids.trim()} onClick={()=>void action(async()=>{const selected=ids.split(/[\s,]+/).filter(Boolean);if(selected.some((id)=>!/^[1-9]\d*$/.test(id)))throw new Error(t("Invalid finding IDs"));await reportAPI.queueReview(task,selected);toast.success(t("Saved finding review queued"));})}>{t("Ask report agent to review selection")}</Button>
++              <Button
++                variant="outline"
++                disabled={!task || !ids.trim()}
++                onClick={() =>
++                  void action(async () => {
++                    const selected = ids.split(/[\s,]+/).filter(Boolean);
++                    if (selected.some((id) => !/^[1-9]\d*$/.test(id))) throw new Error(t("Invalid finding IDs"));
++                    await reportAPI.queueReview(task, selected);
++                    toast.success(t("Saved finding review queued"));
++                  })
++                }
++              >
++                {t("Ask report agent to review selection")}
++              </Button>
+             </div>
+           </fieldset>
+         </CardContent>
+       </Card>
+-      {reviews.length>0 && <Card><CardHeader><CardTitle>{t("Saved finding reviews")}</CardTitle><CardDescription>{t("The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.")}</CardDescription></CardHeader><CardContent className="space-y-3">{reviews.map((row)=><div key={row.conversation_id} className="flex flex-wrap justify-between gap-2 rounded-md border p-3"><div><Link href={`/chat?c=${row.conversation_id}`} className="font-medium hover:underline">{t("Review conversation")} #{row.conversation_id}</Link><p className="text-sm">{t(row.state)} · {row.finding_ids.join(", ")}</p>{row.error && <p className="text-destructive text-sm">{row.error}</p>}</div>{["queued","running"].includes(row.state) && <Button size="sm" variant="outline" disabled={busy} onClick={()=>void action(async()=>{await reportAPI.stopReview(row.conversation_id);})}>{t("Stop review")}</Button>}</div>)}</CardContent></Card>}
++      {reviews.length > 0 && (
++        <Card>
++          <CardHeader>
++            <CardTitle>{t("Saved finding reviews")}</CardTitle>
++            <CardDescription>
++              {t(
++                "The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.",
++              )}
++            </CardDescription>
++          </CardHeader>
++          <CardContent className="space-y-3">
++            {reviews.map((row) => (
++              <div key={row.conversation_id} className="flex flex-wrap justify-between gap-2 rounded-md border p-3">
++                <div>
++                  <Link href={`/chat?c=${row.conversation_id}`} className="font-medium hover:underline">
++                    {t("Review conversation")} #{row.conversation_id}
++                  </Link>
++                  <p className="text-sm">
++                    {t(row.state)} · {row.finding_ids.join(", ")}
++                  </p>
++                  {row.error && <p className="text-destructive text-sm">{row.error}</p>}
++                </div>
++                {["queued", "running"].includes(row.state) && (
++                  <Button
++                    size="sm"
++                    variant="outline"
++                    disabled={busy}
++                    onClick={() =>
++                      void action(async () => {
++                        await reportAPI.stopReview(row.conversation_id);
++                      })
++                    }
++                  >
++                    {t("Stop review")}
++                  </Button>
++                )}
++              </div>
++            ))}
++          </CardContent>
++        </Card>
++      )}
+       {suggestions.length > 0 && (
+         <Card>
+           <CardHeader>
+diff --git a/web/src/i18n/locales/tr.json b/web/src/i18n/locales/tr.json
+index 2bfec79e..d6916e9f 100644
+--- a/web/src/i18n/locales/tr.json
++++ b/web/src/i18n/locales/tr.json
+@@ -3140,5 +3140,33 @@
+   "Saved finding reviews": "Kayıtlı bulgu incelemeleri",
+   "The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.": "Rapor ajanı yalnızca seçilen kayıtları inceler. Kanıt değişirse veya kayıt kararları eksikse işlem tamamlanamaz.",
+   "Review conversation": "İnceleme konuşması",
+-  "Stop review": "İncelemeyi durdur"
++  "Stop review": "İncelemeyi durdur",
++  "Expert roles and reusable prompts": "Uzman roller ve istem ön ayarları",
++  "Expert role templates": "Uzman rol şablonları",
++  "Install missing roles without overwriting existing roles, prompts, skills or permissions. Trigger definitions can be configured in native agent settings.": "Eksik rolleri mevcut ayarların üzerine yazmadan kurun. Tetikleyicileri yerel ajan ayarlarında yapılandırın.",
++  "Existing role preserved": "Mevcut rol korundu",
++  "Expert role installed": "Uzman rol kuruldu",
++  "Some role tools are not available yet": "Bazı rol araçları henüz kullanılamıyor",
++  "Keep existing role": "Mevcut rolü koru",
++  "Install role": "Rolü kur",
++  "Template prompt and dependencies": "Şablon istemi ve bağımlılıklar",
++  "Reusable prompt presets": "Yeniden kullanılabilir istem ön ayarları",
++  "Applying a preset creates a native role prompt version. Review the current prompt before replacing or appending.": "Ön ayar uygulamak yeni bir rol istem sürümü oluşturur. Değiştirmeden veya eklemeden önce mevcut istemi inceleyin.",
++  "New preset": "Yeni ön ayar",
++  "Preset name": "Ön ayar adı",
++  "Prompt text": "İstem metni",
++  "Delete this prompt preset?": "Bu istem ön ayarı silinsin mi?",
++  "Target role": "Hedef rol",
++  "Select role": "Rol seç",
++  "Apply preset to the selected role?": "Ön ayar seçili role uygulansın mı?",
++  "Role prompt version saved": "Rol istem sürümü kaydedildi",
++  "Append preset to role prompt": "Rol istemine ekle",
++  "Replace role prompt with preset": "Rol istemini ön ayarla değiştir",
++  "Skill full-text search": "Beceri tam metin araması",
++  "Index local Markdown skills and references. Manual categories survive reindexing; symlinks and dependency directories are excluded.": "Yerel Markdown becerilerini ve kaynaklarını dizinleyin. Manuel kategoriler korunur; sembolik bağlantılar ve bağımlılık dizinleri dışlanır.",
++  "Skill query": "Beceri sorgusu",
++  "Indexed {count} skill documents": "{count} beceri belgesi dizinlendi",
++  "Reindex skills": "Becerileri yeniden dizinle",
++  "Manual skill category": "Manuel beceri kategorisi",
++  "Set category": "Kategoriyi ayarla"
+ }
+diff --git a/web/src/i18n/locales/vi.json b/web/src/i18n/locales/vi.json
+index e3c89fb9..dddc79e9 100644
+--- a/web/src/i18n/locales/vi.json
++++ b/web/src/i18n/locales/vi.json
+@@ -3140,5 +3140,33 @@
+   "Saved finding reviews": "Xem xét phát hiện đã lưu",
+   "The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.": "Tác nhân báo cáo chỉ xem xét bản ghi đã chọn. Bằng chứng thay đổi hoặc thiếu kết luận từng bản ghi sẽ ngăn hoàn tất.",
+   "Review conversation": "Hội thoại xem xét",
+-  "Stop review": "Dừng xem xét"
++  "Stop review": "Dừng xem xét",
++  "Expert roles and reusable prompts": "Vai trò chuyên gia và mẫu lời nhắc",
++  "Expert role templates": "Mẫu vai trò chuyên gia",
++  "Install missing roles without overwriting existing roles, prompts, skills or permissions. Trigger definitions can be configured in native agent settings.": "Cài vai trò còn thiếu mà giữ nguyên vai trò, lời nhắc, kỹ năng và quyền có sẵn. Cấu hình trình kích hoạt trong cài đặt tác nhân.",
++  "Existing role preserved": "Đã giữ vai trò hiện có",
++  "Expert role installed": "Đã cài vai trò chuyên gia",
++  "Some role tools are not available yet": "Một số công cụ vai trò chưa khả dụng",
++  "Keep existing role": "Giữ vai trò hiện có",
++  "Install role": "Cài vai trò",
++  "Template prompt and dependencies": "Lời nhắc mẫu và phụ thuộc",
++  "Reusable prompt presets": "Mẫu lời nhắc tái sử dụng",
++  "Applying a preset creates a native role prompt version. Review the current prompt before replacing or appending.": "Áp dụng mẫu tạo phiên bản lời nhắc vai trò mới. Xem lời nhắc hiện tại trước khi thay hoặc nối thêm.",
++  "New preset": "Mẫu mới",
++  "Preset name": "Tên mẫu",
++  "Prompt text": "Nội dung lời nhắc",
++  "Delete this prompt preset?": "Xóa mẫu lời nhắc này?",
++  "Target role": "Vai trò đích",
++  "Select role": "Chọn vai trò",
++  "Apply preset to the selected role?": "Áp dụng mẫu cho vai trò đã chọn?",
++  "Role prompt version saved": "Đã lưu phiên bản lời nhắc vai trò",
++  "Append preset to role prompt": "Nối vào lời nhắc vai trò",
++  "Replace role prompt with preset": "Thay lời nhắc bằng mẫu",
++  "Skill full-text search": "Tìm toàn văn kỹ năng",
++  "Index local Markdown skills and references. Manual categories survive reindexing; symlinks and dependency directories are excluded.": "Lập chỉ mục kỹ năng Markdown và tài liệu cục bộ. Giữ phân loại thủ công; bỏ liên kết tượng trưng và thư mục phụ thuộc.",
++  "Skill query": "Từ khóa kỹ năng",
++  "Indexed {count} skill documents": "Đã lập chỉ mục {count} tài liệu kỹ năng",
++  "Reindex skills": "Lập lại chỉ mục kỹ năng",
++  "Manual skill category": "Phân loại kỹ năng thủ công",
++  "Set category": "Đặt phân loại"
+ }
+diff --git a/web/src/i18n/locales/zh-CN.json b/web/src/i18n/locales/zh-CN.json
+index 92e8b4a6..435bb7ae 100644
+--- a/web/src/i18n/locales/zh-CN.json
++++ b/web/src/i18n/locales/zh-CN.json
+@@ -3140,5 +3140,33 @@
+   "Saved finding reviews": "已保存发现整理",
+   "The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.": "报告 Agent 仅整理所选已保存记录；证据变化或缺少逐条结论时不能标记完成。",
+   "Review conversation": "整理会话",
+-  "Stop review": "停止整理"
++  "Stop review": "停止整理",
++  "Expert roles and reusable prompts": "专家角色与提示词预设",
++  "Expert role templates": "专家角色模板",
++  "Install missing roles without overwriting existing roles, prompts, skills or permissions. Trigger definitions can be configured in native agent settings.": "安装缺失角色，保留现有角色、提示词、技能与权限；触发器可在原生 Agent 设置中配置。",
++  "Existing role preserved": "已保留同名角色",
++  "Expert role installed": "专家角色已安装",
++  "Some role tools are not available yet": "部分角色工具尚未接入",
++  "Keep existing role": "保留现有角色",
++  "Install role": "安装角色",
++  "Template prompt and dependencies": "模板提示词与依赖",
++  "Reusable prompt presets": "提示词预设",
++  "Applying a preset creates a native role prompt version. Review the current prompt before replacing or appending.": "应用预设会新增原生角色提示词版本；替换或追加前请核对当前内容。",
++  "New preset": "新建预设",
++  "Preset name": "预设名称",
++  "Prompt text": "提示词正文",
++  "Delete this prompt preset?": "删除此提示词预设？",
++  "Target role": "目标角色",
++  "Select role": "选择角色",
++  "Apply preset to the selected role?": "将预设应用到所选角色？",
++  "Role prompt version saved": "角色提示词版本已保存",
++  "Append preset to role prompt": "追加到角色提示词",
++  "Replace role prompt with preset": "用预设替换角色提示词",
++  "Skill full-text search": "技能全文搜索",
++  "Index local Markdown skills and references. Manual categories survive reindexing; symlinks and dependency directories are excluded.": "索引本地 Markdown 技能及参考资料，保留手动分类；跳过符号链接和依赖目录。",
++  "Skill query": "技能搜索词",
++  "Indexed {count} skill documents": "已索引 {count} 份技能文档",
++  "Reindex skills": "重建技能索引",
++  "Manual skill category": "手动技能分类",
++  "Set category": "设置分类"
+ }
+diff --git a/web/src/lib/report-api.ts b/web/src/lib/report-api.ts
+index 0bd6a71f..84dcc8c3 100644
+--- a/web/src/lib/report-api.ts
++++ b/web/src/lib/report-api.ts
+@@ -16,8 +16,10 @@ const put = <T>(path: string, data: unknown) => http<T>(path, { method: "PUT", b
+ const post = <T>(path: string, data: unknown) => http<T>(path, { method: "POST", body: JSON.stringify(data) });
+ 
+ export const reportAPI = {
+-  queueReview: (taskID: string, ids: string[]) => post<FindingCaseReview>("/finding-reviews", {task_id: taskID, finding_ids: ids}),
+-  reviews: (taskID: string) => http<{items: FindingCaseReview[]}>(`/finding-reviews?task_id=${encodeURIComponent(taskID)}`).then((r)=>r.items),
++  queueReview: (taskID: string, ids: string[]) =>
++    post<FindingCaseReview>("/finding-reviews", { task_id: taskID, finding_ids: ids }),
++  reviews: (taskID: string) =>
++    http<{ items: FindingCaseReview[] }>(`/finding-reviews?task_id=${encodeURIComponent(taskID)}`).then((r) => r.items),
+   stopReview: (id: number) => post(`/finding-reviews/${id}/stop`, {}),
+   templates: () => http<{ items: ReportTemplate[] }>("/report-templates").then((r) => r.items),
+   saveTemplate: (row: ReportTemplate) =>
+diff --git a/web/src/navigation/sidebar/sidebar-items.ts b/web/src/navigation/sidebar/sidebar-items.ts
+index 8c6e0e41..f92a3bc3 100644
+--- a/web/src/navigation/sidebar/sidebar-items.ts
++++ b/web/src/navigation/sidebar/sidebar-items.ts
+@@ -96,6 +96,7 @@ export const sidebarItems: NavGroup[] = [
+       { id: "llm", title: t("LLM"), url: "/system/llm", icon: Brain },
+       { id: "agents", title: t("Agent"), url: "/system/agents", icon: Bot },
+       { id: "mcp", title: t("MCP"), url: "/system/mcp", icon: Plug },
++      { id: "extensions", title: t("Expert roles and reusable prompts"), url: "/system/extensions", icon: Sparkles },
+       { id: "skills", title: t("Skill"), url: "/system/skills", icon: Sparkles },
+       { id: "poc-library", title: t("POC library"), url: "/system/kb", icon: BookOpen },
+       { id: "tools", title: t("Tools"), url: "/system/tools", icon: Wrench },
+-- 
+2.54.0 (Apple Git-157)
+
