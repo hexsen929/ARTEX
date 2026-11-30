@@ -56,10 +56,11 @@ func TestSecretBoxCrypto(t *testing.T) {
 type secretRows struct{ llm, mcp, cred, ch, task int64 }
 
 var plainSecrets = []string{"sk-plain-llm", "mcp-plain-tok", "plain-pass", "hook-plain-secret", "llmproxy-plain-pass",
-	"brave-plain", "tavily-plain", "keenable-plain", "wsproxy-plain-pass", "gproxy-plain-pass"}
+	"brave-plain", "tavily-plain", "keenable-plain", "wsproxy-plain-pass", "gproxy-plain-pass", "update-proxy-plain-pass"}
 
-// secretSettingValues are the five secret settings written by the fixture.
+// secretSettingValues cover each secret setting through API and legacy backfill.
 var secretSettingValues = map[string]string{
+	"update.network":          `{"proxy":"http://u:update-proxy-plain-pass@proxy.example:3128"}`,
 	"brave_search_api_key":    "brave-plain",
 	"tavily_search_api_key":   "tavily-plain",
 	"keenable_search_api_key": "keenable-plain",
@@ -69,7 +70,7 @@ var secretSettingValues = map[string]string{
 
 const llmProxyPlain = "http://u:llmproxy-plain-pass@llm-proxy.example:3128"
 
-const deleteSecretSettings = `DELETE FROM settings WHERE key IN ('brave_search_api_key','tavily_search_api_key','keenable_search_api_key','web_search_proxy','global_proxy')`
+const deleteSecretSettings = `DELETE FROM settings WHERE key IN ('brave_search_api_key','tavily_search_api_key','keenable_search_api_key','web_search_proxy','global_proxy','update.network')`
 
 // secretFixture writes one secret to each location, through the db API or, for
 // a legacy database, as raw plaintext SQL.
@@ -243,7 +244,7 @@ func TestSecretsBackfillLegacyAndKeyChecks(t *testing.T) {
 	}
 	assertPlainReads(t, d, r) // the active key is unchanged
 
-	// The no-key refusal counts the four encrypted settings.
+	// The no-key refusal counts every encrypted setting.
 	t.Setenv(secretKeyEnv, "")
 	withSettings := encryptedCount(t, d, dir)
 	if _, err := d.Exec(deleteSecretSettings); err != nil {
