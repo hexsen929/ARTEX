@@ -141,3 +141,40 @@ func TestSkillVisibilityOffIsNotResurrectedBySeed(t *testing.T) {
 		t.Fatalf("a deleted-then-seeded %s should be visible again, got %v", skill, names)
 	}
 }
+
+func TestBuiltinSkillVisibilityHasRoleDefaults(t *testing.T) {
+	want := map[string][]string{
+		"api-security":            {"exploit", "pentest", "worker"},
+		"bbot-recon":              {"auto", "pentest", "worker"},
+		"chains-priv":             {"cloud", "exploit", "pentest", "worker", "worker.intranet"},
+		"chains-recon":            {"pentest", "planner", "worker"},
+		"codeaudit":               {"code_auditor", "pentest", "reverser", "worker"},
+		"edr-bypass-re":           {"avevasion", "exploit", "pentest"},
+		"patch-diff":              {"code_auditor", "pentest", "reverser"},
+		"php2shell":               {"exploit", "pentest", "worker"},
+		"playwright-cli":          {"payout_analyst"},
+		"rea":                     {"reverser"},
+		"redteam-reference":       {"avevasion", "auto", "cloud", "exploit", "mainagent", "pentest", "planner", "reverser", "worker"},
+		"scopesentry":             {"mainagent", "pentest", "worker"},
+		"third-party-code-review": {"auto", "avevasion", "cloud", "code_auditor", "exploit", "kb_curator", "mainagent", "pentest", "payout_analyst", "planner", "retester", "reverser", "verifier", "worker", "worker.intranet"},
+	}
+	for skill, wantAgents := range want {
+		got, ok := builtinSkillVisibility[skill]
+		if !ok {
+			t.Errorf("%s has no default agent bindings", skill)
+			continue
+		}
+		if len(got) != len(wantAgents) {
+			t.Errorf("%s default agents = %v, want exactly %v", skill, got, wantAgents)
+			continue
+		}
+		for _, agent := range wantAgents {
+			if !slices.Contains(got, agent) {
+				t.Errorf("%s is not bound to its relevant agent %s (got %v)", skill, agent, got)
+			}
+		}
+	}
+	if got, ok := builtinSkillVisibility["zz-probe"]; ok {
+		t.Errorf("temporary probe skill must not be granted by default, got agents %v", got)
+	}
+}

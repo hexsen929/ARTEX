@@ -399,15 +399,26 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 	return d.SetSetting("asset_intercept_default_rules_v1", "done")
 }
 
-// builtinSkillVisibility maps a shipped skill's directory name → the built-in
-// agent keys that should see it by default. The skill FILES themselves live on the
-// filesystem (SkillDir, loaded by norma at runtime); DB only carries this visibility
-// binding. Skills omitted here (e.g. playwright-cli, scopesentry) ship invisible by
-// default — the user turns them on per-agent when needed. scopesentry additionally
-// declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
-// that MCP is enabled/configured.
+// builtinSkillVisibility maps a shipped skill's directory name → the agent keys
+// that should see it by default. The skill files live on the filesystem (SkillDir,
+// loaded by norma at runtime); DB only carries this visibility binding. These are
+// least-privilege defaults based on each agent's job. Skills not listed here remain
+// unassigned until an operator grants them (notably zz-probe, a temporary probe).
 var builtinSkillVisibility = map[string][]string{
-	"api-recon": {"pentest", "worker"},
+	"api-recon":               {"pentest", "worker"},
+	"api-security":            {"exploit", "pentest", "worker"},
+	"bbot-recon":              {"auto", "pentest", "worker"},
+	"chains-priv":             {"cloud", "exploit", "pentest", "worker", "worker.intranet"},
+	"chains-recon":            {"pentest", "planner", "worker"},
+	"codeaudit":               {"code_auditor", "pentest", "reverser", "worker"},
+	"edr-bypass-re":           {"avevasion", "exploit", "pentest"},
+	"patch-diff":              {"code_auditor", "pentest", "reverser"},
+	"php2shell":               {"exploit", "pentest", "worker"},
+	"playwright-cli":          {"payout_analyst"},
+	"rea":                     {"reverser"},
+	"redteam-reference":       {"avevasion", "auto", "cloud", "exploit", "mainagent", "pentest", "planner", "reverser", "worker"},
+	"scopesentry":             {"mainagent", "pentest", "worker"},
+	"third-party-code-review": {"auto", "avevasion", "cloud", "code_auditor", "exploit", "kb_curator", "mainagent", "pentest", "payout_analyst", "planner", "retester", "reverser", "verifier", "worker", "worker.intranet"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
