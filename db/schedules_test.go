@@ -131,3 +131,25 @@ func TestCalendarCannotBindArchivedOrDeletedTask(t *testing.T) {
 		t.Fatal(count, err)
 	}
 }
+
+func TestCalendarEnabledEditRevokesPreviousManualRelease(t *testing.T) {
+	d, task := calendarDB(t)
+	input := calendarInput(task.ID)
+	item, err := d.SaveTaskSchedule(t.Context(), 0, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM task_schedules WHERE id=$1`, item.ID) })
+	if _, err = d.Exec(`UPDATE tasks SET calendar_manual_until='9999-12-31'::timestamptz WHERE id=$1`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	input.Version = item.Version
+	input.EndTime = "20:00"
+	if _, err = d.SaveTaskSchedule(t.Context(), item.ID, input); err != nil {
+		t.Fatal(err)
+	}
+	_, until, err := d.CalendarTaskState(t.Context(), task.ID)
+	if err != nil || until != nil {
+		t.Fatal("old manual release survived the new enabled calendar", until, err)
+	}
+}

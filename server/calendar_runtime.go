@@ -115,9 +115,12 @@ func (sc *Scheduler) fireTaskSchedulesAt(now time.Time) {
 			continue
 		}
 		for _, id := range item.TaskIDs {
-			managedPlans[id] = item
+			if !open[id] {
+				managedPlans[id] = item
+			}
 			if window.active {
 				open[id] = true
+				managedPlans[id] = item
 			}
 		}
 	}

@@ -196,6 +196,11 @@ func (d *DB) SaveTaskSchedule(ctx context.Context, id int64, in TaskScheduleInpu
 		return nil, err
 	}
 	for _, taskID := range in.TaskIDs {
+		if in.Enabled {
+			if _, err = tx.ExecContext(ctx, `UPDATE tasks SET calendar_manual_until=NULL WHERE id=$1 AND calendar_manual_until IS NOT NULL`, taskID); err != nil {
+				return nil, err
+			}
+		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO task_schedule_tasks(schedule_id,task_id) VALUES($1,$2)`, item.ID, taskID); err != nil {
 			return nil, err
 		}

@@ -9,7 +9,9 @@ supported. Nothing is scheduled by copying this module: new plans start disabled
 Versioned migration 0023 adds plans, bindings, bounded history and two task-owned
 pause/override fields. Saving/deleting requires the current version; binding
 validation is transactional and refuses archived/deleting tasks. Runtime window
-transitions do not change the configuration version or edit timestamp. Deleting
+transitions do not change the configuration version or edit timestamp. Saving
+an enabled configuration clears earlier per-task manual releases so old open-ended
+overrides cannot outlive the new calendar rules. Deleting
 or disabling a plan releases future automatic control and does not itself run,
 resume or stop tasks; tasks left paused remain paused until explicitly resumed.
 
