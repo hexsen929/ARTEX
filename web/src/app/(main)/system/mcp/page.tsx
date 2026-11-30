@@ -453,8 +453,8 @@ export default function MCPPage() {
                       {s.transport}
                     </Badge>
                 {s.last_connect_ok === false ? (
-                  <Badge variant="destructive" className="min-w-0 max-w-full truncate font-normal" title={s.last_connect_err ?? t("connect failed")}>
-                    {t("down: {error}", { error: s.last_connect_err ? s.last_connect_err.slice(0, 60) : t("connect failed") })}
+                  <Badge variant="destructive" className="min-w-0 max-w-full justify-start font-normal" title={s.last_connect_err ?? t("connect failed")}>
+                    <span className="truncate">{t("down: {error}", { error: s.last_connect_err ? s.last_connect_err.slice(0, 60) : t("connect failed") })}</span>
                   </Badge>
                 ) : s.last_connect_ok === true ? (
                   <Badge variant="secondary" className="max-w-full truncate font-normal">
@@ -527,10 +527,11 @@ export default function MCPPage() {
         ))}
       </div>
 
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet open={open} onOpenChange={(value) => { if (value || !pendingDelete) setOpen(value); }}>
         <SheetContent
           side="right"
           className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
+          onInteractOutside={(event) => { if (pendingDelete) event.preventDefault(); }}
         >
           <SheetHeader>
             <SheetTitle>{editing ? editing.name : t("Add MCP server")}</SheetTitle>

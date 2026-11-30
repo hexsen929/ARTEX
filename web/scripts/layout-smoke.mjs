@@ -129,7 +129,14 @@ try {
     const sheet = page.locator('[data-slot="sheet-content"]');
     await withinViewport(sheet, "MCP editor", Math.min(width, 380));
     await sheet.getByRole("tab", { name: "Tools", exact: true }).click();
-    await withinViewport(sheet.getByRole("button", { name: "Delete", exact: true }), "persistent editor delete action");
+    const editorDelete = sheet.getByRole("button", { name: "Delete", exact: true });
+    await withinViewport(editorDelete, "persistent editor delete action");
+    await editorDelete.click();
+    await page.getByRole("alertdialog").waitFor();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await sheet.waitFor({ state: "visible" });
+    await withinViewport(editorDelete, "cancel keeps the editor open");
+    assert.equal(deletes, 0, "cancelling inside the editor does not delete");
     await page.keyboard.press("Escape");
 
     await visit("/system/tools/");
