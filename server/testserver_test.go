@@ -23,6 +23,11 @@ func stopTestServer(t *testing.T, s *Server, cancel context.CancelFunc) {
 		s.engine.StopTask(task.ID)
 	}
 	s.archiveWG.Wait()
+	s.reviewWG.Wait()
+	if s.c2Ops != nil {
+		s.closeControlChannels()
+		s.c2Ops.wg.Wait()
+	}
 	s.memoryWG.Wait()
 	<-s.side.done
 }

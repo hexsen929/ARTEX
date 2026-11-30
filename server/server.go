@@ -176,6 +176,7 @@ type Server struct {
 	archiveWake     chan struct{}
 	archiveWG       sync.WaitGroup
 	reviewWG        sync.WaitGroup
+	c2Ops           *c2OperatorState
 	memoryWake      chan struct{}
 	memoryWG        sync.WaitGroup
 	archiveStore    *archivestore.Store
@@ -309,6 +310,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.seedReproductionSchema()
 		s.seedFindingCaseReviewTools()
 		s.startFindingCaseReviewWorker()
+		s.initControlChannels()
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
@@ -419,6 +421,9 @@ func (s *Server) Wait(ctx context.Context) error {
 	go func() {
 		s.archiveWG.Wait()
 		s.reviewWG.Wait()
+		if s.c2Ops != nil {
+			s.c2Ops.wg.Wait()
+		}
 		s.memoryWG.Wait()
 		close(done)
 	}()
@@ -814,6 +819,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerExpertExtensions(mux)
 	s.registerSkillSearchRoutes(mux)
 	s.registerCleanupRoutes(mux)
+	s.registerC2Routes(mux)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
