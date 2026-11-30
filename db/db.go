@@ -349,6 +349,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedBuiltinSkillVisibility(); err != nil {
 		return fmt.Errorf("seed skill visibility: %w", err)
 	}
+	if err := d.seedBuiltinSkillVisibilityV2(); err != nil {
+		return fmt.Errorf("seed skill visibility v2: %w", err)
+	}
 	if err := d.seedDefaultInterceptRules(); err != nil {
 		return fmt.Errorf("seed intercept rules: %w", err)
 	}
@@ -421,6 +424,25 @@ var builtinSkillVisibility = map[string][]string{
 	"third-party-code-review": {"auto", "avevasion", "cloud", "code_auditor", "exploit", "kb_curator", "mainagent", "pentest", "payout_analyst", "planner", "retester", "reverser", "verifier", "worker", "worker.intranet"},
 }
 
+// builtinSkillVisibilityV2 contains the new grants requested for skills that had
+// no agent assignments. Unlike the insert-only base seed, this one-time upgrade
+// intentionally enables these specific defaults on existing installs. The flag
+// is committed in the same transaction, so later operator opt-outs are preserved.
+var builtinSkillVisibilityV2 = map[string][]string{
+	"api-security":            {"exploit", "pentest", "worker"},
+	"bbot-recon":              {"auto", "pentest", "worker"},
+	"chains-priv":             {"cloud", "exploit", "pentest", "worker", "worker.intranet"},
+	"chains-recon":            {"pentest", "planner", "worker"},
+	"codeaudit":               {"code_auditor", "pentest", "reverser", "worker"},
+	"edr-bypass-re":           {"avevasion", "exploit", "pentest"},
+	"patch-diff":              {"code_auditor", "pentest", "reverser"},
+	"php2shell":               {"exploit", "pentest", "worker"},
+	"rea":                     {"reverser"},
+	"redteam-reference":       {"avevasion", "auto", "cloud", "exploit", "mainagent", "pentest", "planner", "reverser", "worker"},
+	"scopesentry":             {"mainagent", "pentest", "worker"},
+	"third-party-code-review": {"auto", "avevasion", "cloud", "code_auditor", "exploit", "kb_curator", "mainagent", "pentest", "payout_analyst", "planner", "retester", "reverser", "verifier", "worker", "worker.intranet"},
+}
+
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
 // agents. Insert-if-absent (ON CONFLICT DO NOTHING) so a user's later toggle-off is
 // never resurrected on restart — matches the browser-MCP / intercept-rule seed policy.
@@ -442,6 +464,37 @@ ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
 		}
 	}
 	return nil
+}
+
+func (d *DB) seedBuiltinSkillVisibilityV2() error {
+	const settingKey = "builtin_skill_visibility_v2_seeded"
+	if value, _, err := d.GetSetting(settingKey); err != nil {
+		return err
+	} else if value == "true" {
+		return nil
+	}
+
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for skillName, agentKeys := range builtinSkillVisibilityV2 {
+		for _, key := range agentKeys {
+			if _, err := tx.Exec(`
+INSERT INTO agent_skill_visibility(agent_id, skill_name, enabled)
+SELECT id, $2, true FROM agents WHERE key=$1
+ON CONFLICT (agent_id, skill_name) DO UPDATE SET enabled=true`, key, skillName); err != nil {
+				return fmt.Errorf("skill %s → agent %s: %w", skillName, key, err)
+			}
+		}
+	}
+	if _, err := tx.Exec(`
+INSERT INTO settings(key, value) VALUES ($1, 'true')
+ON CONFLICT (key) DO UPDATE SET value='true', updated_at=now()`, settingKey); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // seedDefaultInterceptRules inserts built-in safety intercept rules once on

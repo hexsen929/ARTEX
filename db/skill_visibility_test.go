@@ -177,4 +177,81 @@ func TestBuiltinSkillVisibilityHasRoleDefaults(t *testing.T) {
 	if got, ok := builtinSkillVisibility["zz-probe"]; ok {
 		t.Errorf("temporary probe skill must not be granted by default, got agents %v", got)
 	}
+	for skill, agents := range builtinSkillVisibilityV2 {
+		defaults, ok := builtinSkillVisibility[skill]
+		if !ok {
+			t.Errorf("v2 grant %s is missing from the base defaults", skill)
+			continue
+		}
+		for _, agent := range agents {
+			if !slices.Contains(defaults, agent) {
+				t.Errorf("v2 grant %s → %s is missing from the base defaults", skill, agent)
+			}
+		}
+	}
+}
+
+func TestBuiltinSkillVisibilityV2GrantsOnceAndRespectsOptOut(t *testing.T) {
+	const (
+		skill      = "api-security"
+		agentKey   = "worker"
+		settingKey = "builtin_skill_visibility_v2_seeded"
+	)
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	agent, err := d.GetAgentByKey(agentKey)
+	if err != nil || agent == nil {
+		d.Close()
+		t.Fatalf("agent %q missing: %v", agentKey, err)
+	}
+	oldRowExists, oldRowEnabled := skillRowState(t, d, agent.ID, skill)
+	oldSetting, oldSettingExists, err := d.GetSetting(settingKey)
+	if err != nil {
+		d.Close()
+		t.Fatalf("read seed marker: %v", err)
+	}
+	t.Cleanup(func() {
+		if oldRowExists {
+			_, err := d.Exec(`INSERT INTO agent_skill_visibility(agent_id,skill_name,enabled) VALUES ($1,$2,$3)
+ON CONFLICT (agent_id,skill_name) DO UPDATE SET enabled=EXCLUDED.enabled`, agent.ID, skill, oldRowEnabled)
+			if err != nil {
+				t.Errorf("restore original skill row: %v", err)
+			}
+		} else if _, err := d.Exec(`DELETE FROM agent_skill_visibility WHERE agent_id=$1 AND skill_name=$2`, agent.ID, skill); err != nil {
+			t.Errorf("remove test skill row: %v", err)
+		}
+		if oldSettingExists {
+			if err := d.SetSetting(settingKey, oldSetting); err != nil {
+				t.Errorf("restore seed marker: %v", err)
+			}
+		} else if _, err := d.Exec(`DELETE FROM settings WHERE key=$1`, settingKey); err != nil {
+			t.Errorf("remove test seed marker: %v", err)
+		}
+		d.Close()
+	})
+
+	if err := d.SetSetting(settingKey, "false"); err != nil {
+		t.Fatalf("reset seed marker for test: %v", err)
+	}
+	if err := d.ToggleSkillVisibility(agent.ID, skill, false); err != nil {
+		t.Fatalf("simulate old unchecked grant: %v", err)
+	}
+	if err := d.seedBuiltinSkillVisibilityV2(); err != nil {
+		t.Fatalf("apply v2 skill defaults: %v", err)
+	}
+	if names, _ := d.AgentSkillNames(agent.ID); !slices.Contains(names, skill) {
+		t.Fatalf("v2 migration did not apply the requested %s default to %s", skill, agentKey)
+	}
+
+	if err := d.ToggleSkillVisibility(agent.ID, skill, false); err != nil {
+		t.Fatalf("simulate operator opt-out: %v", err)
+	}
+	if err := d.seedBuiltinSkillVisibilityV2(); err != nil {
+		t.Fatalf("rerun v2 seed: %v", err)
+	}
+	if names, _ := d.AgentSkillNames(agent.ID); slices.Contains(names, skill) {
+		t.Fatalf("v2 seed resurrected %s after an operator opt-out: %v", skill, names)
+	}
 }
