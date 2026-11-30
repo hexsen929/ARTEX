@@ -1,4 +1,4 @@
-name: BaaRai reference library integration regression
+name: BaaRai memory integration regression
 on:
   push:
     branches: [codex/baarai-review-ci-20261130]
@@ -49,7 +49,7 @@ jobs:
           ARTEX_REQUIRE_POPPLER: '1'
         run: |
           set -o pipefail
-          go test -p 1 -count=1 -json ./references ./docrefs ./kb ./db ./agent ./server | tee ../poc-go-results.jsonl
+          go test -p 1 -count=1 -json ./memcontext ./memory ./llmguard ./references ./docrefs ./kb ./db ./agent ./llmrec ./server | tee ../poc-go-results.jsonl
       - name: Require actual POC integration passes without skips
         if: always()
         run: |
@@ -103,7 +103,7 @@ jobs:
           cache-dependency-path: candidate/go.sum
       - name: POC storage and runtime integration on PostgreSQL 18
         working-directory: candidate
-        run: go test -p 1 -count=1 -v ./docrefs ./db ./agent ./server -run '^(TestReference|TestPOC|TestOperatorKnowledge)'
+        run: go test -p 1 -count=1 -v ./docrefs ./db ./agent ./server -run '^(TestMemory|TestReference|TestPOC|TestOperatorKnowledge)'
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
