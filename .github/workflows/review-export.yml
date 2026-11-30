@@ -74,6 +74,7 @@ jobs:
           expected.add('TestCalendarEnabledEditRevokesPreviousManualRelease')
           expected.add('TestFindingReportsCaseDOCXRetainsOriginalQualityAndSteps')
           expected.add('TestReportFindingOptionalReproductionPreservesNativeRegistration')
+          expected.add('TestFindingCasesNativeCompanyFilterMatchesDistinctStatistics')
           expected.update({'TestReportTemplateConcurrentVersionAndDeletion','TestReproductionAtomicRecordingAndVersionedEditing','TestReproductionTrafficUnbindAndArchiveFence','TestFindingCasesArchiveRoundTripWithHumanVeto','TestFindingReportsTemplateAPIAndNativeEvidenceSemantics','TestFindingCasesAPIGroupingDoesNotReplaceNativeVerdicts','TestFindingCaseMergePreservesRecordsAndVersions'})
           passed={r.get('Test') for r in results if r.get('Action')=='pass'}
           missing=expected-passed

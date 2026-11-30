@@ -1,0 +1,109 @@
+From f6d4f4e4f95603120a47c6d915a8fc7c48194c70 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 12:32:02 +0800
+Subject: [PATCH] Keep distinct case statistics aligned with native company and
+ finding filters
+
+---
+ db/finding_cases.go             | 11 +++++++--
+ db/finding_reports_port_test.go | 42 +++++++++++++++++++++++++++++++++
+ server/finding_cases.go         |  2 +-
+ 3 files changed, 52 insertions(+), 3 deletions(-)
+
+diff --git a/db/finding_cases.go b/db/finding_cases.go
+index e3c27da3..c4613969 100644
+--- a/db/finding_cases.go
++++ b/db/finding_cases.go
+@@ -813,10 +813,17 @@ type FindingDistinctStats struct {
+ }
+ 
+ func (d *DB) DistinctFindingStats(taskID string) (*FindingDistinctStats, error) {
+-	filter := FindingFilter{TaskID: taskID}
++	return d.DistinctFindingStatsForFilter(FindingFilter{TaskID: taskID})
++}
++func (d *DB) DistinctFindingStatsForFilter(filter FindingFilter) (*FindingDistinctStats, error) {
++	var err error
++	filter, err = d.applyAssetScope(filter)
++	if err != nil {
++		return nil, err
++	}
+ 	where, args := filter.where()
+ 	s := new(FindingDistinctStats)
+-	err := d.QueryRow(`WITH observations AS (SELECT f.id,f.severity,COALESCE(m.case_id,0) cid FROM findings f LEFT JOIN tasks t ON t.id=f.task_id LEFT JOIN finding_case_members m ON m.finding_id=f.id`+where+`), defects AS (SELECT severity FROM observations WHERE cid=0 UNION ALL SELECT c.severity FROM finding_cases c WHERE c.id IN(SELECT cid FROM observations WHERE cid>0)) SELECT count(*),(SELECT count(*) FROM observations),count(*) FILTER(WHERE severity='critical'),count(*) FILTER(WHERE severity='high'),count(*) FILTER(WHERE severity='medium'),count(*) FILTER(WHERE severity='low'),count(*) FILTER(WHERE severity='') FROM defects`, args...).Scan(&s.Total, &s.Reports, &s.Critical, &s.High, &s.Medium, &s.Low, &s.Unassessed)
++	err = d.QueryRow(`WITH observations AS (SELECT f.id,f.severity,COALESCE(m.case_id,0) cid FROM findings f LEFT JOIN tasks t ON t.id=f.task_id LEFT JOIN finding_case_members m ON m.finding_id=f.id`+where+`), defects AS (SELECT severity FROM observations WHERE cid=0 UNION ALL SELECT c.severity FROM finding_cases c WHERE c.id IN(SELECT cid FROM observations WHERE cid>0)) SELECT count(*),(SELECT count(*) FROM observations),count(*) FILTER(WHERE severity='critical'),count(*) FILTER(WHERE severity='high'),count(*) FILTER(WHERE severity='medium'),count(*) FILTER(WHERE severity='low'),count(*) FILTER(WHERE severity='') FROM defects`, args...).Scan(&s.Total, &s.Reports, &s.Critical, &s.High, &s.Medium, &s.Low, &s.Unassessed)
+ 	return s, err
+ }
+ 
+diff --git a/db/finding_reports_port_test.go b/db/finding_reports_port_test.go
+index d91289fe..40fc8261 100644
+--- a/db/finding_reports_port_test.go
++++ b/db/finding_reports_port_test.go
+@@ -5,6 +5,7 @@ import (
+ 	"database/sql"
+ 	"encoding/json"
+ 	"errors"
++	"fmt"
+ 	"sync"
+ 	"testing"
+ )
+@@ -181,3 +182,44 @@ func TestFindingCasesArchiveRoundTripWithHumanVeto(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+ }
++
++func TestFindingCasesNativeCompanyFilterMatchesDistinctStatistics(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	var companyA, companyB int64
++	for _, pair := range []struct {
++		target *int64
++		name   string
++	}{{&companyA, "case company fixture A"}, {&companyB, "case company fixture B"}} {
++		if err := d.QueryRow(`INSERT INTO companies(name) VALUES($1) RETURNING id`, pair.name).Scan(pair.target); err != nil {
++			t.Fatal(err)
++		}
++		defer d.Exec(`DELETE FROM companies WHERE id=$1`, *pair.target)
++	}
++	assets := []int64{}
++	for i, company := range []int64{companyA, companyB, companyB} {
++		asset := seedTreeAsset(t, d, "ip", map[string]any{"ip": fmt.Sprintf("198.51.100.%d", 90+i), "company_id": company})
++		defer d.Exec(`DELETE FROM assets WHERE id=$1`, asset)
++		assets = append(assets, asset)
++		raw, _ := json.Marshal([]int64{asset})
++		if _, err := d.Exec(`UPDATE findings SET asset_ids=$2::jsonb WHERE id=$1`, ids[i], string(raw)); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if _, err := d.MergeFindingCase(t.Context(), task.ID, ids[:2], "company fixture case", "same observed handler", "human"); err != nil {
++		t.Fatal(err)
++	}
++	for _, test := range []struct {
++		company        int64
++		reports, total int
++	}{{companyA, 1, 1}, {companyB, 2, 2}} {
++		filter := FindingFilter{TaskID: fmt.Sprint(task.ID), Company: fmt.Sprint(test.company)}
++		_, count, err := d.ListFindingCases(filter, 1, 20)
++		if err != nil {
++			t.Fatal(err)
++		}
++		stats, err := d.DistinctFindingStatsForFilter(filter)
++		if err != nil || stats.Reports != test.reports || stats.Total != test.total || stats.Total != count {
++			t.Fatal("company-filtered list and counters diverged", stats, count, err)
++		}
++	}
++}
+diff --git a/server/finding_cases.go b/server/finding_cases.go
+index e68d460a..fcf2d093 100644
+--- a/server/finding_cases.go
++++ b/server/finding_cases.go
+@@ -99,7 +99,7 @@ func (s *Server) listFindingCases(w http.ResponseWriter, r *http.Request) {
+ 		}
+ 		items = append(items, v)
+ 	}
+-	stats, err := s.m.pg.DistinctFindingStats(filter.TaskID)
++	stats, err := s.m.pg.DistinctFindingStatsForFilter(filter)
+ 	if err != nil {
+ 		caseHTTPError(w, err)
+ 		return
+-- 
+2.54.0 (Apple Git-157)
+
