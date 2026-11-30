@@ -20,7 +20,7 @@ func TestReportFindingOptionalReproductionPreservesNativeRegistration(t *testing
 	defer func() { _, _ = d.DeleteFindingsByTask(task.ID); _ = d.DeleteTask(task.ID) }()
 	ts := NewToolSet(nil, "")
 	ts.ts, ts.taskID = d.Exploration(task.ExplorationID), task.ID
-	for _, input := range []string{`{"steps":[]}`, `{"entry_point":"fixture.invalid","steps":[{"title":"Observed fixture","traffic_ids":["not-bound-to-this-finding"]}]}`} {
+	for _, input := range []string{`"not an object"`, `123`, `{"steps":[]}`, `{"entry_point":"fixture.invalid","steps":[{"title":"Observed fixture","traffic_ids":["not-bound-to-this-finding"]}]}`} {
 		raw := json.RawMessage(`{"vulnclass":"fixture","severity":"low","summary":"observed fixture","evidence":"synthetic actual output","reproduction":` + input + `}`)
 		res, err := ts.addFinding().Call(t.Context(), raw, nil)
 		if err != nil || !strings.HasPrefix(res.Flatten(), "finding recorded: ") || !strings.Contains(res.Flatten(), "omitted") {

@@ -1,6 +1,9 @@
 package agent
 
-import "github.com/Autumn-27/artex/db"
+import (
+	"encoding/json"
+	"github.com/Autumn-27/artex/db"
+)
 
 func ReproductionSchema() map[string]any {
 	return map[string]any{"type": "object", "description": "Optional saved observations, not a new probe or verification claim. Reference only traffic already bound to this finding.", "properties": map[string]any{
@@ -15,11 +18,12 @@ func ReproductionSchema() map[string]any {
 // Keep optional presentation data from discarding a native finding. Explicit
 // edits still reject invalid steps; an agent report omits malformed optional
 // data with a visible note and preserves the base registration contract.
-func normalizeReportedReproduction(r *db.Reproduction, refs []db.TrafficRef) (*db.Reproduction, string) {
-	if r == nil {
+func normalizeReportedReproduction(raw json.RawMessage, refs []db.TrafficRef) (*db.Reproduction, string) {
+	if len(raw) == 0 || string(raw) == "null" {
 		return nil, ""
 	}
-	if r.Validate() != nil {
+	var r *db.Reproduction
+	if json.Unmarshal(raw, &r) != nil || r == nil || r.Validate() != nil {
 		return nil, "Optional structured reproduction was omitted because it was invalid; the native finding was preserved."
 	}
 	allowed := map[string]bool{}

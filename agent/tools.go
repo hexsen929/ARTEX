@@ -1742,7 +1742,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			AssetIDs                                     []json.RawMessage `json:"asset_ids"`
 			TrafficRefs                                  []db.TrafficRef   `json:"traffic_refs"`
 			EvidenceHintID                               json.RawMessage   `json:"evidence_hint_id"`
-			Reproduction                                 *db.Reproduction  `json:"reproduction"`
+			Reproduction                                 json.RawMessage   `json:"reproduction"`
 		}
 		if err := json.Unmarshal(in, &a); err != nil {
 			return actool.Errorf(err.Error()), nil
@@ -1758,11 +1758,6 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		// caller needs.
 		if !findingTrafficBindingEnabled() {
 			a.TrafficRefs, a.EvidenceHintID = nil, nil
-			if a.Reproduction != nil {
-				for i := range a.Reproduction.Steps {
-					a.Reproduction.Steps[i].TrafficIDs = nil
-				}
-			}
 		}
 		// A model routinely emits "evidence_hint_id": 0 (or null/"") meaning "absent",
 		// or passes a stale/non-hint node ID. Because evidence_hint_id is optional and
