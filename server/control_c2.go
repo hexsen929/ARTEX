@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Autumn-27/artex/c2"
+	"github.com/Autumn-27/artex/db"
 	"io"
 	"net"
 	"net/http"
@@ -518,7 +519,7 @@ func (s *Server) claimOperatorC2Tasks(ctx context.Context, sid int64) ([]map[str
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT id,task_type,payload FROM c2_tasks WHERE session_id=$1 AND status='queued' ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 4`, sid)
+	rows, err := tx.QueryContext(ctx, `SELECT id,task_type,payload FROM c2_tasks WHERE session_id=$1 AND status='queued' AND (owner_task_id IS NULL OR EXISTS(SELECT 1 FROM tasks owner WHERE owner.id=owner_task_id AND owner.deleted_at IS NULL AND NOT owner.paused AND owner.status NOT IN ('done','failed','timeout') AND NOT EXISTS(SELECT 1 FROM task_archives a WHERE a.task_id=owner.id AND a.state!='archive_failed'))) ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 4`, sid)
 	if err != nil {
 		return nil, err
 	}
@@ -545,12 +546,36 @@ func (s *Server) claimOperatorC2Tasks(ctx context.Context, sid int64) ([]map[str
 	if err != nil {
 		return nil, err
 	}
+	deliver := []map[string]any{}
 	for _, t := range tasks {
+		var owner *int64
+		if err = tx.QueryRowContext(ctx, "SELECT owner_task_id FROM c2_tasks WHERE id=$1", t["id"]).Scan(&owner); err != nil {
+			return nil, err
+		}
+		if owner != nil {
+			var paused bool
+			var status string
+			var deleted any
+			if err = tx.QueryRowContext(ctx, "SELECT paused,status,deleted_at FROM tasks WHERE id=$1 FOR SHARE", *owner).Scan(&paused, &status, &deleted); err != nil {
+				return nil, err
+			}
+			if paused || deleted != nil || db.IsTerminal(status) {
+				continue
+			}
+			var archived bool
+			if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM task_archives WHERE task_id=$1 AND state!='archive_failed')", *owner).Scan(&archived); err != nil {
+				return nil, err
+			}
+			if archived {
+				continue
+			}
+		}
+		deliver = append(deliver, t)
 		if _, err = tx.ExecContext(ctx, "UPDATE c2_tasks SET status='sent',sent_at=now() WHERE id=$1", t["id"]); err != nil {
 			return nil, err
 		}
 	}
-	return tasks, tx.Commit()
+	return deliver, tx.Commit()
 }
 func (s *Server) c2SaveDownload(ctx context.Context, sid, tid int64, remote, b64 string) error {
 	b, err := base64.StdEncoding.DecodeString(b64)
@@ -700,12 +725,16 @@ func (s *Server) queueOperatorC2Task(ctx context.Context, sid int64, b json.RawM
 	}
 	payload, _ := json.Marshal(map[string]any{"command": v.Command, "arg": v.Arg, "path": v.Path, "data": v.Data})
 	status, approval := "queued", ""
-	if c2.TaskNeedsApproval(v.Type) {
+	if source == "ai" || c2.TaskNeedsApproval(v.Type) {
 		status = "awaiting_approval"
 		approval = "pending"
 	}
 	var id int64
-	err := s.m.pg.QueryRowContext(ctx, `INSERT INTO c2_tasks(session_id,task_type,payload,status,source,approval_status) VALUES($1,$2,$3::jsonb,$4,$5,$6) RETURNING id`, sid, v.Type, payload, status, source, approval).Scan(&id)
+	var owner any
+	if binding, ok := ctx.Value(remoteBindingContextKey{}).(*remoteConversation); ok && binding.TaskID.Valid {
+		owner = binding.TaskID.Int64
+	}
+	err := s.m.pg.QueryRowContext(ctx, `INSERT INTO c2_tasks(session_id,task_type,payload,status,source,approval_status,owner_task_id) VALUES($1,$2,$3::jsonb,$4,$5,$6,$7) RETURNING id`, sid, v.Type, payload, status, source, approval, owner).Scan(&id)
 	return id, status, err
 }
 func (s *Server) operatorC2Task(w http.ResponseWriter, r *http.Request) {

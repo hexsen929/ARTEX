@@ -573,6 +573,15 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 			}
 		}
 	}
+	if c.AgentKey != db.FindingRetestAgentKey {
+		remoteCtx, cleanup, err := s.prepareRemoteConversationTurn(ctx, c)
+		if err != nil {
+			finishReason = err.Error()
+			return
+		}
+		ctx = remoteCtx
+		defer cleanup()
+	}
 	if ctx.Err() != nil {
 		return
 	}

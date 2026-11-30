@@ -311,6 +311,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.seedFindingCaseReviewTools()
 		s.startFindingCaseReviewWorker()
 		s.initControlChannels()
+		s.seedRemoteConversationTools()
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
@@ -821,6 +822,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerCleanupRoutes(mux)
 	s.registerC2Routes(mux)
 	s.registerVPSRoutes(mux)
+	mux.HandleFunc("POST /api/remote-conversations/{kind}/{id}", s.createRemoteConversation)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
