@@ -1,0 +1,22 @@
+From f8fcdcdb7d86cf682f70875b444e2d7ba057febc Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:19:32 +0800
+Subject: [PATCH] Remove obsolete calendar evaluator import after separating
+ runtime coordination
+
+
+diff --git a/server/calendar_window.go b/server/calendar_window.go
+index 4f290ba8f6bfe0aee92389a905dc7546c4e6e472..8d103e99f136087497da6e7ec04af1f68b03c572 100644
+--- a/server/calendar_window.go
++++ b/server/calendar_window.go
+@@ -1,7 +1,6 @@
+ package server
+ 
+ import (
+-	"fmt"
+ 	"strconv"
+ 	"strings"
+ 	"time"
+-- 
+2.54.0 (Apple Git-157)
+

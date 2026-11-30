@@ -50,6 +50,13 @@ jobs:
         run: |
           set -o pipefail
           go test -p 1 -count=1 -json ./memcontext ./memory ./llmguard ./sidequestion ./references ./docrefs ./kb ./db ./agent ./llmrec ./server | tee ../poc-go-results.jsonl
+      - name: Compile macOS ARM64 application from the same source tree
+        working-directory: candidate
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+          CGO_ENABLED: '0'
+        run: go build -o ../artex-darwin-arm64-compile-check ./cmd/artex
       - name: Require actual POC integration passes without skips
         if: always()
         run: |
