@@ -3168,5 +3168,12 @@
   "Indexed {count} skill documents": "{count} beceri belgesi dizinlendi",
   "Reindex skills": "Becerileri yeniden dizinle",
   "Manual skill category": "Manuel beceri kategorisi",
-  "Set category": "Kategoriyi ayarla"
+  "Set category": "Kategoriyi ayarla",
+  "Managed residue cleanup": "Yönetilen artık temizliği",
+  "Scan orphan task and conversation files, then explicitly select categories. Active records, symlinks, changed files and open files are retained.": "Sahipsiz görev ve konuşma dosyalarını tarayıp kategorileri seçin. Etkin kayıtlar, bağlantılar, değişen ve açık dosyalar korunur.",
+  "Scan managed residues": "Yönetilen artıkları tara",
+  "{count} cleanup candidates": "{count} temizlik adayı",
+  "Delete the selected managed residues?": "Seçili yönetilen artıklar silinsin mi?",
+  "Managed residues removed": "Yönetilen artıklar kaldırıldı",
+  "Remove selected residues": "Seçili artıkları kaldır"
 }

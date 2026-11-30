@@ -60,11 +60,11 @@ func TestExpertTemplateConflictsAndNativePromptPresetVersions(t *testing.T) {
 }
 func TestSkillSearchConfinedIndexAndCategoryPersistence(t *testing.T) {
 	s, token, _ := pocTestServer(t)
-	path := filepath.Join(s.skillDir, "fixture_skill")
+	path := filepath.Join(s.skillDir, "fixture-skill")
 	if err := os.MkdirAll(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(path, "SKILL.md"), []byte("---\nname: fixture_skill\ndescription: synthetic reference\n---\nEvidence SEARCH_FIXTURE_MARKER"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(path, "SKILL.md"), []byte("---\nname: fixture-skill\ndescription: synthetic reference\n---\nEvidence SEARCH_FIXTURE_MARKER"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	outside := filepath.Join(t.TempDir(), "outside.md")
@@ -86,7 +86,7 @@ func TestSkillSearchConfinedIndexAndCategoryPersistence(t *testing.T) {
 	if err != nil || len(hits) != 0 {
 		t.Fatal("external file indexed", hits, err)
 	}
-	w := reportPortRequest(t, s, token, http.MethodPut, "/api/skills/fixture_skill/category", map[string]string{"category": "manual-fixture"})
+	w := reportPortRequest(t, s, token, http.MethodPut, "/api/skills/fixture-skill/category", map[string]string{"category": "manual-fixture"})
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}

@@ -3168,5 +3168,12 @@
   "Indexed {count} skill documents": "已索引 {count} 份技能文档",
   "Reindex skills": "重建技能索引",
   "Manual skill category": "手动技能分类",
-  "Set category": "设置分类"
+  "Set category": "设置分类",
+  "Managed residue cleanup": "受管残留清理",
+  "Scan orphan task and conversation files, then explicitly select categories. Active records, symlinks, changed files and open files are retained.": "扫描无所属的任务与会话文件后选择类别；保留活动记录、符号链接、变化文件和打开的文件。",
+  "Scan managed residues": "扫描受管残留",
+  "{count} cleanup candidates": "{count} 个可清理条目",
+  "Delete the selected managed residues?": "删除所选受管残留？",
+  "Managed residues removed": "受管残留已清理",
+  "Remove selected residues": "清理所选残留"
 }

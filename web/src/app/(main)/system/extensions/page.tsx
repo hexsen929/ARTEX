@@ -30,6 +30,13 @@ export default function Page() {
   const [query, setQuery] = React.useState("");
   const [hits, setHits] = React.useState<SkillHit[]>([]);
   const [category, setCategory] = React.useState("");
+  const [cleanup, setCleanup] = React.useState<{
+    items: { key: string; label: string; hint: string; count: number; bytes: number }[];
+    scan_token: string;
+    total_count: number;
+    total_bytes: number;
+  } | null>(null);
+  const [selectedCleanup, setSelectedCleanup] = React.useState<string[]>([]);
   const load = React.useCallback(async () => {
     const [e, p, a] = await Promise.all([
       http<{ items: Expert[] }>("/expert-templates"),
@@ -290,6 +297,76 @@ export default function Page() {
               </Button>
             </div>
           ))}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("Managed residue cleanup")}</CardTitle>
+          <CardDescription>
+            {t(
+              "Scan orphan task and conversation files, then explicitly select categories. Active records, symlinks, changed files and open files are retained.",
+            )}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              void action(async () => {
+                setCleanup(await http("/maintenance/cleanup"));
+                setSelectedCleanup([]);
+              })
+            }
+          >
+            {t("Scan managed residues")}
+          </Button>
+          {cleanup && (
+            <>
+              <p className="text-sm">
+                {t("{count} cleanup candidates", { count: cleanup.total_count })} ·{" "}
+                {cleanup.total_bytes.toLocaleString()} B
+              </p>
+              {cleanup.items.map((row) => (
+                <label key={row.key} className="flex items-start gap-3 rounded-md border p-3">
+                  <input
+                    type="checkbox"
+                    disabled={busy || row.count === 0}
+                    checked={selectedCleanup.includes(row.key)}
+                    onChange={(event) =>
+                      setSelectedCleanup(
+                        event.target.checked
+                          ? [...selectedCleanup, row.key]
+                          : selectedCleanup.filter((key) => key !== row.key),
+                      )
+                    }
+                  />
+                  <span className="text-sm">
+                    {t(row.label)} · {row.count} · {row.bytes.toLocaleString()} B
+                    <span className="block text-muted-foreground text-xs">{t(row.hint)}</span>
+                  </span>
+                </label>
+              ))}
+              <Button
+                variant="destructive"
+                disabled={busy || selectedCleanup.length === 0}
+                onClick={() => {
+                  if (window.confirm(t("Delete the selected managed residues?")))
+                    void action(async () => {
+                      await send("/maintenance/cleanup", "POST", {
+                        keys: selectedCleanup,
+                        scan_token: cleanup.scan_token,
+                      });
+                      setCleanup(null);
+                      setSelectedCleanup([]);
+                      toast.success(t("Managed residues removed"));
+                    });
+                }}
+              >
+                {t("Remove selected residues")}
+              </Button>
+            </>
+          )}
         </CardContent>
       </Card>
     </div>
