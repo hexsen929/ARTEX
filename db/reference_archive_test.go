@@ -106,7 +106,7 @@ func TestReferenceArchiveRoundTripAndQueuedWriteFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.FormatVersion != 4 || snapshot.DataCounts["reference_docs"] != 1 {
+	if snapshot.FormatVersion != TaskArchiveFormatVersion || snapshot.DataCounts["reference_docs"] != 1 {
 		t.Fatal("reference snapshot incomplete", snapshot.DataCounts)
 	}
 	if err = d.CompleteTaskArchive(archive.ID, snapshot, "synthetic.archive", "synthetic-checksum", 1, 1); err != nil {

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -130,8 +131,15 @@ func (s *Store) StageFindingsExport(ctx context.Context, findings []*db.DBFindin
 			f.TrafficCount = len(list.Bindings)
 			f.EvidenceVersion = list.Version
 			f.ReportEvidenceVersion = list.ReportVersion
-			if err = tx.QueryRow(`SELECT report FROM findings WHERE id=$1`, f.ID).Scan(&f.Report); err != nil {
+			var reproduction []byte
+			if err = tx.QueryRow(`SELECT report,reproduction,verification_status,verification_note,poe_level FROM findings WHERE id=$1`, f.ID).Scan(&f.Report, &reproduction, &f.VerificationStatus, &f.VerificationNote, &f.PoELevel); err != nil {
 				return err
+			}
+			f.Reproduction = nil
+			if len(reproduction) > 0 && string(reproduction) != "null" {
+				if err := json.Unmarshal(reproduction, &f.Reproduction); err != nil {
+					return err
+				}
 			}
 			for _, b := range list.Bindings {
 				snapshots = append(snapshots, b.Snapshot)

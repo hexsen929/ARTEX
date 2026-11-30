@@ -8,6 +8,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -305,6 +306,9 @@ func (b *docxTextBudget) add(text string) error {
 // never changes records, contacts targets or retrieves Markdown-linked files.
 // Validation finishes before output is written, except for io.Writer failures.
 func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time.Time) error {
+	return writeDOCX(w, t, findings, generatedAt, "")
+}
+func writeDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time.Time, caseHeader string) error {
 	if w == nil {
 		return errors.New("report writer is required")
 	}
@@ -318,6 +322,9 @@ func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
 	seen := make(map[int64]bool, len(findings))
 	imageCount, imageBytes, bindingCount := 0, 0, 0
 	budget := docxTextBudget{}
+	if err := budget.add(caseHeader); err != nil {
+		return err
+	}
 	for _, item := range findings {
 		if item.Finding == nil || item.Finding.ID <= 0 || seen[item.Finding.ID] {
 			return errors.New("report records must have distinct positive IDs")
@@ -327,6 +334,15 @@ func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
 		f := item.Finding
 		for _, text := range []string{f.Name, f.VulnClass, f.Severity, f.Summary, f.Evidence, f.Report, f.Status, f.ReportState, f.VerificationStatus, f.VerificationNote, f.TaskDescription, f.Counterevidence, f.ConfidenceRationale} {
 			if err := budget.add(text); err != nil {
+				return err
+			}
+		}
+		if f.Reproduction != nil {
+			if err := f.Reproduction.Validate(); err != nil {
+				return err
+			}
+			raw, _ := json.Marshal(f.Reproduction)
+			if err := budget.add(string(raw)); err != nil {
 				return err
 			}
 		}
@@ -376,6 +392,9 @@ func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
 	d.paragraph("Normal", "This document exports saved records. Exporting it performs no new tests and does not change their verification or evidence status. Saved text is not translated.")
 	d.paragraph("Heading1", "Contents")
 	d.writeXML(`<w:p><w:fldSimple w:instr='TOC \o "1-2" \h \z \u'><w:r><w:t>Update this table of contents in Word</w:t></w:r></w:fldSimple></w:p>`)
+	if caseHeader != "" {
+		d.markdown(caseHeader)
+	}
 	d.markdown(text)
 	for _, item := range findings {
 		if len(item.Images) == 0 {

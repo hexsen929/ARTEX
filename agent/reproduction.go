@@ -1,0 +1,11 @@
+package agent
+
+func ReproductionSchema() map[string]any {
+	return map[string]any{"type": "object", "description": "Optional saved observations, not a new probe or verification claim. Reference only traffic already bound to this finding.", "properties": map[string]any{
+		"entry_point": str("Observed entry point"), "provenance": str("Source of these saved observations"),
+		"prerequisites": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 16},
+		"steps": map[string]any{"type": "array", "minItems": 1, "maxItems": 32, "items": obj(map[string]any{
+			"title": str("Observed action"), "request": str("Actual request or command"), "response": str("Actual response or output; mark truncation"), "expected": str("Expected observation"), "proves": str("Proof and limitations"), "traffic_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 8},
+		}, "title")},
+	}, "required": []string{"steps"}}
+}

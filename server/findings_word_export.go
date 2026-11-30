@@ -11,12 +11,16 @@ import (
 
 // Called after the normal export scope and evidence-version checks.
 func writeSavedFindingsWord(w http.ResponseWriter, records []*db.DBFinding, now time.Time) {
+	writeSavedFindingsWordTemplate(w, records, report.Template{Name: "Audit report"}, now)
+}
+
+func writeSavedFindingsWordTemplate(w http.ResponseWriter, records []*db.DBFinding, template report.Template, now time.Time) {
 	rows := make([]report.DocxFinding, len(records))
 	for i, f := range records {
 		rows[i] = report.DocxFinding{Finding: f}
 	}
 	var file bytes.Buffer
-	if err := report.WriteDOCX(&file, report.Template{Name: "Audit report"}, rows, now); err != nil {
+	if err := report.WriteDOCX(&file, template, rows, now); err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, "these saved records could not be exported to Word: "+err.Error())
 		return
 	}

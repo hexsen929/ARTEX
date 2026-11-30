@@ -804,6 +804,8 @@ func (s *Server) Handler() http.Handler {
 	s.registerReferenceRoutes(mux)
 	s.registerMemoryRoutes(mux)
 	s.registerCalendarRoutes(mux)
+	s.registerFindingReportRoutes(mux)
+	s.registerFindingCaseRoutes(mux)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
@@ -2607,7 +2609,11 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 
 	switch format {
 	case "docx":
-		writeSavedFindingsWord(w, fs, now)
+		template, ok := s.selectedReportTemplate(w, r)
+		if !ok {
+			return
+		}
+		writeSavedFindingsWordTemplate(w, fs, template, now)
 	case "md-single":
 		setDownload("text/markdown; charset=utf-8", "findings-"+stamp+".md")
 		_, _ = w.Write([]byte(report.FindingsMarkdown(fs, now)))
