@@ -75,6 +75,7 @@ export default function MCPPage() {
   const [pendingDelete, setPendingDelete] = React.useState<MCPServer | null>(null);
   const [deleting, setDeleting] = React.useState(false);
   const deleteTrigger = React.useRef<HTMLButtonElement | null>(null);
+  const deleteDialogGuard = React.useRef(false);
 
   const load = React.useCallback(async () => {
     const generation = ++loadGeneration.current;
@@ -479,7 +480,11 @@ export default function MCPPage() {
                     variant="outline"
                     aria-label={t('Delete MCP server "{name}"?', { name: s.name })}
                     title={t("Delete")}
-                    onClick={(event) => { deleteTrigger.current = event.currentTarget; setPendingDelete(s); }}
+                    onClick={(event) => {
+                      deleteDialogGuard.current = true;
+                      deleteTrigger.current = event.currentTarget;
+                      setPendingDelete(s);
+                    }}
                   >
                     <Trash2Icon className="text-destructive" />
                   </Button>
@@ -528,11 +533,11 @@ export default function MCPPage() {
         ))}
       </div>
 
-      <Sheet open={open} onOpenChange={(value) => { if (value || !pendingDelete) setOpen(value); }}>
+      <Sheet open={open} onOpenChange={(value) => { if (value || !deleteDialogGuard.current) setOpen(value); }}>
         <SheetContent
           side="right"
           className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
-          onInteractOutside={(event) => { if (pendingDelete) event.preventDefault(); }}
+          onInteractOutside={(event) => { if (deleteDialogGuard.current) event.preventDefault(); }}
         >
           <SheetHeader>
             <SheetTitle>{editing ? editing.name : t("Add MCP server")}</SheetTitle>
@@ -567,7 +572,11 @@ export default function MCPPage() {
           )}
           <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-background px-4 py-3">
             {editing ? (
-              <Button variant="destructive" onClick={(event) => { deleteTrigger.current = event.currentTarget; setPendingDelete(editing); }}>
+              <Button variant="destructive" onClick={(event) => {
+                deleteDialogGuard.current = true;
+                deleteTrigger.current = event.currentTarget;
+                setPendingDelete(editing);
+              }}>
                 <Trash2Icon /> {t("Delete")}
               </Button>
             ) : <span />}
@@ -584,6 +593,7 @@ export default function MCPPage() {
         <AlertDialogContent onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (deleteTrigger.current?.isConnected) deleteTrigger.current.focus();
+          requestAnimationFrame(() => { deleteDialogGuard.current = false; });
         }}>
           <AlertDialogHeader>
             <AlertDialogTitle>
