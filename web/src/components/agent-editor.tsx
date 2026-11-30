@@ -281,7 +281,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
 
   return (
     <Tabs defaultValue="prompt" className="flex min-h-0 flex-1 flex-col">
-      <TabsList className="mx-4 mt-2 w-fit">
+      <TabsList className="mx-4 mt-2 h-auto! max-w-[calc(100%-2rem)] flex-wrap justify-start gap-y-1">
         <TabsTrigger value="prompt">{t("Config & Prompt")}</TabsTrigger>
         <TabsTrigger value="wrapup">{t("Wrap-up Prompt")}</TabsTrigger>
         <TabsTrigger value="mcp">MCP</TabsTrigger>
@@ -300,7 +300,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                   <Label htmlFor="llm-profile" className="text-xs">{t("Default model (LLM profile)")}</Label>
                   <div className="flex flex-wrap items-center gap-3">
                     <Select value={llmProfileId || "__follow__"} onValueChange={(v) => setLlmProfileId(v === "__follow__" ? "" : v)}>
-                      <SelectTrigger id="llm-profile" className="h-8 w-72">
+                      <SelectTrigger id="llm-profile" className="h-8 w-full sm:w-72">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>

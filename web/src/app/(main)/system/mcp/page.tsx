@@ -530,7 +530,7 @@ export default function MCPPage() {
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent
           side="right"
-          className="w-full data-[side=right]:sm:max-w-lg"
+          className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
         >
           <SheetHeader>
             <SheetTitle>{editing ? editing.name : t("Add MCP server")}</SheetTitle>
