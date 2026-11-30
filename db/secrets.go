@@ -128,6 +128,18 @@ func secretSetting(key string) (secretColumn, bool) {
 type secretBox struct{ aead cipher.AEAD }
 
 var activeSecretBox atomic.Pointer[secretBox]
+var activeSecretMaster atomic.Pointer[[]byte]
+
+// SessionEncryptionKey returns a process-local sub-key derived from the same
+// ARTEX_SECRET_KEY/secret.key used for database secrets. It never returns the
+// master key and is nil until InitSecrets completes.
+func SessionEncryptionKey() []byte {
+	key := activeSecretMaster.Load()
+	if key == nil {
+		return nil
+	}
+	return deriveSubKey(*key, "artex-session-store-v1")
+}
 
 // trafficTraceDomain separates the rewrite-trace fingerprint key from the
 // secret key it is derived from.
@@ -311,6 +323,8 @@ func (d *DB) InitSecrets(keyDir string) error {
 		}
 		slog.Info("[secrets] at-rest encryption ready", "backfilled_plaintext_values", n)
 		activeSecretBox.Store(box)
+		keyCopy := append([]byte(nil), key...)
+		activeSecretMaster.Store(&keyCopy)
 		sub := deriveSubKey(key, trafficTraceDomain)
 		trafficTraceKey.Store(&sub)
 		return nil

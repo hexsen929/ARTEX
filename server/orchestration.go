@@ -42,6 +42,11 @@ func jsonResult(v any) (actool.Result, error) {
 //nolint:unused // used as the hostTools provider in wireAgentAugment
 func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
 	tools := append(s.m.HostTools(), s.orchestrationTools()...)
+	if s.stage != nil {
+		tools = append(tools, s.stageShareTool())
+	}
+	tools = append(tools, s.sessionTools()...)
+	tools = append(tools, s.tunnelTools()...)
 	tools = append(tools, s.pocHostTools()...)
 	tools = append(tools, s.referenceHostTools()...)
 	tools = append(tools, s.findingRetestTools()...)

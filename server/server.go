@@ -33,7 +33,10 @@ import (
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/report"
+	"github.com/Autumn-27/artex/session"
+	stagepkg "github.com/Autumn-27/artex/stage"
 	"github.com/Autumn-27/artex/traffic"
+	"github.com/Autumn-27/artex/tunnel"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
@@ -53,6 +56,16 @@ type Server struct {
 
 	skillDir string // root directory for skill subdirectories
 	jwtKey   []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
+	keyDir   string // private key directory used for stage path protection
+	dataDir  string // runtime data directory
+
+	// Managed foothold resources. These are additive to BaaRai's task/asset
+	// execution model: session/tunnel operations still enter the task deletion
+	// barrier before touching an external resource.
+	stage     *stagepkg.Manager
+	sessReg   *session.Registry
+	sessStore *db.SessionStore
+	tunnels   *tunnel.Manager
 
 	scrubSecrets bool // drop ARTEX_PG_DSN and the API keys from the environment once read (binary only)
 
@@ -211,7 +224,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
-	s := &Server{calendarStartedAt: time.Now(), m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
+	s := &Server{calendarStartedAt: time.Now(), m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, dataDir: dataDir, keyDir: keyDir, jwtKey: key, chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -225,6 +238,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.initSetupToken()
 	s.loadPasswordVersion()
 	s.initSideQuestions()
+	// Initialize managed foothold resources before wiring the runtime tool
+	// provider. Missing optional binaries degrade the tunnel subsystem without
+	// preventing the normal ARTEX server from starting.
+	s.initStage(dataDir)
+	s.initSessions()
+	s.initTunnels(dataDir)
 	// Circuit-breaker thresholds/cooldowns are hot parameters on the failure path; push the global retry policy to the Registry once at startup,
 	// and again on every policy save (saveLLMRetryPolicy).
 	s.applyRetryPolicy()
@@ -307,6 +326,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		seedPrompts(m.pg)            // seed built-in agent default prompt bodies into agent_prompts (only when empty)
 		warnBrokenSkills(s.skillDir) // surface skills whose frontmatter silently failed to parse
 		s.seedOrchestrationTools()   // seed P2 cross-task orchestration tools into the tools table (bindable per agent)
+		s.seedStageShareTool()
+		s.seedSessionTools()
+		s.seedTunnelTools()
 		s.seedReproductionSchema()
 		s.seedFindingCaseReviewTools()
 		s.startFindingCaseReviewWorker()
@@ -822,6 +844,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerCleanupRoutes(mux)
 	s.registerC2Routes(mux)
 	s.registerVPSRoutes(mux)
+	s.registerFootholdRoutes(mux)
 	mux.HandleFunc("POST /api/remote-conversations/{kind}/{id}", s.createRemoteConversation)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
@@ -1162,6 +1185,10 @@ func (s *Server) Handler() http.Handler {
 	api := cors(s.requireAuth(mux))
 	root := http.NewServeMux()
 	root.Handle("/api/", api)
+	// Stage downloads are bearer-token paths used by targets that cannot carry
+	// the console JWT. The stage manager enforces token entropy, TTL and rate
+	// limits; management endpoints stay behind requireAuth.
+	root.HandleFunc("GET /s/{token}/{name}", s.stageDownload)
 	webui := s.webuiHandler()
 	root.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// Document-only headers; the shared ones come from securityHeaders.

@@ -29,9 +29,38 @@ type Database struct {
 
 // Config is the on-disk config file shape.
 type Config struct {
-	Database       Database       `json:"database"`
-	SkillDir       string         `json:"skill_dir"`
-	TaskUserAgents TaskUserAgents `json:"task_user_agents,omitempty"`
+	Database        Database       `json:"database"`
+	SkillDir        string         `json:"skill_dir"`
+	TaskUserAgents  TaskUserAgents `json:"task_user_agents,omitempty"`
+	CallbackAddr    string         `json:"callback_addr,omitempty"`
+	TunnelPortRange string         `json:"tunnel_port_range,omitempty"`
+}
+
+// CallbackAddr resolves the optional platform callback host. Explicit
+// environment configuration wins over the JSON file; validation is performed
+// by ResolveCallbackAddr when a DB-backed operation needs it.
+func CallbackAddr() string {
+	if v := strings.TrimSpace(os.Getenv("ARTEX_CALLBACK_ADDR")); v != "" {
+		return v
+	}
+	c, err := Load()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(c.CallbackAddr)
+}
+
+// TunnelPortRange returns the configured tunnel listener pool, with a bounded
+// private default. The tunnel package performs the final syntax/range check.
+func TunnelPortRange() string {
+	if v := strings.TrimSpace(os.Getenv("ARTEX_TUNNEL_PORT_RANGE")); v != "" {
+		return v
+	}
+	c, err := Load()
+	if err == nil && strings.TrimSpace(c.TunnelPortRange) != "" {
+		return strings.TrimSpace(c.TunnelPortRange)
+	}
+	return "20000-21000"
 }
 
 // BaseDir is the directory that anchors all runtime artifacts (config.json and
