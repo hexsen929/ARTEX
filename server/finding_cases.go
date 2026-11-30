@@ -99,7 +99,7 @@ func (s *Server) listFindingCases(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, v)
 	}
-	stats, err := s.m.pg.DistinctFindingStats(filter.TaskID)
+	stats, err := s.m.pg.DistinctFindingStatsForFilter(filter)
 	if err != nil {
 		caseHTTPError(w, err)
 		return

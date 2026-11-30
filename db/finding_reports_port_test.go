@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 )
@@ -179,5 +180,46 @@ func TestFindingCasesArchiveRoundTripWithHumanVeto(t *testing.T) {
 	}
 	if _, err = d.FindingCaseEvents(cid); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFindingCasesNativeCompanyFilterMatchesDistinctStatistics(t *testing.T) {
+	d, task, ids := caseTestDB(t)
+	var companyA, companyB int64
+	for _, pair := range []struct {
+		target *int64
+		name   string
+	}{{&companyA, "case company fixture A"}, {&companyB, "case company fixture B"}} {
+		if err := d.QueryRow(`INSERT INTO companies(name) VALUES($1) RETURNING id`, pair.name).Scan(pair.target); err != nil {
+			t.Fatal(err)
+		}
+		defer d.Exec(`DELETE FROM companies WHERE id=$1`, *pair.target)
+	}
+	assets := []int64{}
+	for i, company := range []int64{companyA, companyB, companyB} {
+		asset := seedTreeAsset(t, d, "ip", map[string]any{"ip": fmt.Sprintf("198.51.100.%d", 90+i), "company_id": company})
+		defer d.Exec(`DELETE FROM assets WHERE id=$1`, asset)
+		assets = append(assets, asset)
+		raw, _ := json.Marshal([]int64{asset})
+		if _, err := d.Exec(`UPDATE findings SET asset_ids=$2::jsonb WHERE id=$1`, ids[i], string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.MergeFindingCase(t.Context(), task.ID, ids[:2], "company fixture case", "same observed handler", "human"); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		company        int64
+		reports, total int
+	}{{companyA, 1, 1}, {companyB, 2, 2}} {
+		filter := FindingFilter{TaskID: fmt.Sprint(task.ID), Company: fmt.Sprint(test.company)}
+		_, count, err := d.ListFindingCases(filter, 1, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stats, err := d.DistinctFindingStatsForFilter(filter)
+		if err != nil || stats.Reports != test.reports || stats.Total != test.total || stats.Total != count {
+			t.Fatal("company-filtered list and counters diverged", stats, count, err)
+		}
 	}
 }
