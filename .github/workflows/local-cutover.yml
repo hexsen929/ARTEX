@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: c8d60d54d20eb66335497c1dc404831d69cc9097
+  CANDIDATE: f998cf5b0e6182b98c0b2b43a74090951e390eaf
 jobs:
   verify:
     runs-on: ubuntu-24.04
@@ -45,6 +45,10 @@ jobs:
           test -z "$(gofmt -l $(git ls-files '*.go'))"
           go build ./...
           go vet ./...
+      - name: Legacy upgrade and strict migration ledger preflight
+        env:
+          ARTEX_PG_DSN: postgres://artex:synthetic-test-password@localhost:5432/artexupgrade?sslmode=disable
+        run: go test -p 1 -count=1 -v ./db -run '^(TestLegacyCutoverPreservesExtensionDataAndAddsNativeColumns|TestOpenRecordsEmbeddedMigrations|TestOpenMigratesFreshDatabase|TestOpenAdoptsExistingTablesWithoutSchemaMigrations|TestEvidenceRewriteFlagMigrationAndRoundTrip)$'
       - name: Full isolated PostgreSQL regression
         run: |
           set -o pipefail
@@ -99,7 +103,7 @@ jobs:
           path: server/webui/dist
       - name: Build embedded macOS ARM64 installation package
         env:
-          ARTEX_BUILD_VERSION: 2.4.25-baarai.20261130.c8d60d54
+          ARTEX_BUILD_VERSION: 2.4.25-baarai.20261130.f998cf5b
           ARTEX_REVISION: ${{ env.CANDIDATE }}
           ARTEX_SKIP_FRONTEND: '1'
           ARTEX_SKIP_NPM_CI: '1'
