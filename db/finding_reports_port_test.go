@@ -190,9 +190,11 @@ func TestFindingCasesNativeCompanyFilterMatchesDistinctStatistics(t *testing.T) 
 		target *int64
 		name   string
 	}{{&companyA, "case company fixture A"}, {&companyB, "case company fixture B"}} {
-		if err := d.QueryRow(`INSERT INTO companies(name) VALUES($1) RETURNING id`, pair.name).Scan(pair.target); err != nil {
+		id, _, err := d.Companies().UpsertCompany(fmt.Sprintf("%s %d", pair.name, task.ID), "")
+		if err != nil {
 			t.Fatal(err)
 		}
+		*pair.target = id
 		defer d.Exec(`DELETE FROM companies WHERE id=$1`, *pair.target)
 	}
 	assets := []int64{}
