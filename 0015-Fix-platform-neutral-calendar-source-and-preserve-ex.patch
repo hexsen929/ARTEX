@@ -1,0 +1,87 @@
+From 64999cce25847e544d23db3a295f0a4de167c0b6 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:17:34 +0800
+Subject: [PATCH] Fix platform-neutral calendar source and preserve explicit
+ pause ownership
+
+
+diff --git a/db/tasks.go b/db/tasks.go
+index a5ecf1ef5edd12148955f1228a5df07692356f6e..f40a313c260cccaa2813b62f6eed8668590a6d22 100644
+--- a/db/tasks.go
++++ b/db/tasks.go
+@@ -472,7 +472,7 @@ func (d *DB) GetTask(id int64) (*Task, error) {
+ 
+ // SetPaused persists a task's paused flag.
+ func (d *DB) SetPaused(id int64, paused bool) error {
+-	_, err := d.Exec(`UPDATE tasks SET paused=$1 WHERE id=$2`, paused, id)
++	_, err := d.Exec(`UPDATE tasks SET paused=$1,calendar_paused=false,calendar_manual_until=NULL WHERE id=$2`, paused, id)
+ 	return err
+ }
+ 
+diff --git a/server/calendar_integration_test.go b/server/calendar_integration_test.go
+index b3497dca57990b4f688ef7473ced946e8864a482..c6f2e20b4958d384a6bc26f60775ffe9dae0c682 100644
+--- a/server/calendar_integration_test.go
++++ b/server/calendar_integration_test.go
+@@ -103,7 +103,7 @@ func TestCalendarNativePauseOwnershipManualOverrideAndWindowEnd(t *testing.T) {
+ 	}
+ 	id, _ := strconv.ParseInt(task.ID, 10, 64)
+ 	_, until, err := s.m.pg.CalendarTaskState(context.Background(), id)
+-	if err != nil || until == nil || until.Format(time.RFC3339) != "2026-11-30T23:00:00+08:00" {
++	if err != nil || until == nil || !until.Equal(calendarTestTime("2026-11-30T23:00:00+08:00")) {
+ 		t.Fatal("manual override deadline", until, err)
+ 	}
+ 	now.Set(calendarTestTime("2026-11-30T23:00:00+08:00"))
+@@ -236,3 +236,21 @@ func TestCalendarAPIAuthenticationVersionsAndRunThroughNativeAdmission(t *testin
+ 		t.Fatal(code, out)
+ 	}
+ }
++
++func TestCalendarRepeatedManualPauseRevokesAutomaticResume(t *testing.T) {
++	s, clock := calendarTestFixture(t)
++	task := calendarFixtureTask(t, s)
++	calendarFixturePlan(t, s, "18:00", "23:00", false, task)
++	calendarFixtureTick(s, clock.Now())
++	if !task.lifecycleSnapshot().Paused {
++		t.Fatal("task not calendar-paused")
++	}
++	if _, err := s.applyTaskControl(task, "pause"); err == nil {
++		t.Fatal("native already-paused response changed")
++	}
++	clock.Set(calendarTestTime("2026-11-30T18:00:05+08:00"))
++	calendarFixtureTick(s, clock.Now())
++	if !task.lifecycleSnapshot().Paused {
++		t.Fatal("calendar lifted an explicit repeated pause")
++	}
++}
+diff --git a/server/calendar_windows.go b/server/calendar_window.go
+similarity index 100%
+rename from server/calendar_windows.go
+rename to server/calendar_window.go
+diff --git a/server/task_control.go b/server/task_control.go
+index f2684038a63619c397160b8054deec5b2a6beca4..fc7df575ada44dfa72bc5ed8bb343244286f1507 100644
+--- a/server/task_control.go
++++ b/server/task_control.go
+@@ -7,6 +7,7 @@ import (
+ 	"fmt"
+ 	"log/slog"
+ 	"net/http"
++	"strconv"
+ 	"strings"
+ 
+ 	"github.com/Autumn-27/artex/agent"
+@@ -116,6 +117,12 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
+ 			return out, fmt.Errorf("cannot pause a task in a terminal state")
+ 		}
+ 		if lifecycle.Paused {
++			if pauseCause != calendarPauseCause {
++				id, _ := strconv.ParseInt(t.ID, 10, 64)
++				if _, err := s.m.pg.Exec(`UPDATE tasks SET calendar_paused=false,calendar_manual_until=NULL WHERE id=$1 AND paused AND calendar_paused`, id); err != nil {
++					return out, fmt.Errorf("calendar pause ownership could not be released")
++				}
++			}
+ 			return out, fmt.Errorf("task is already paused")
+ 		}
+ 		if pauseCause == calendarPauseCause {
+-- 
+2.54.0 (Apple Git-157)
+

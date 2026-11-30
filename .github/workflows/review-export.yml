@@ -63,6 +63,7 @@ jobs:
           expected.update({'TestReferenceScopeVersionsAndRetrieval','TestReferenceConfigUsesNativeSecretStorageAndDestinationAffinity','TestReferenceArchiveRoundTripAndQueuedWriteFence','TestReferenceAPIUploadVersionsAndScopedTools','TestReferenceEmbeddingUsesNativeEndpointGuard','TestReferenceNativePDFExtraction'})
           expected.update({'TestMemoryAPIAdmissionRolesExpiryAndRSIBudget','TestMemoryWorkerRunsOneBoundedNoToolsExtractionAndRejectsLateOutput','TestMemoryActualRetryRevalidatesBeforeSendingBody','TestMemoryNativePortRoleRevocationAndExpiry','TestMemoryTransientContextExcludedFromSideSnapshotCopy','TestMemoryRecordingKeepsUsageWithoutPersistingBodies'})
           expected.update({'TestCalendarStoreVersionArmingAndAtomicBindings','TestCalendarCannotBindArchivedOrDeletedTask','TestCalendarNativePauseOwnershipManualOverrideAndWindowEnd','TestCalendarQueueCannotPromoteAfterWindowCloses','TestCalendarUnionRestartMissedWindowAndTerminalProtection','TestCalendarAPIAuthenticationVersionsAndRunThroughNativeAdmission'})
+          expected.add('TestCalendarRepeatedManualPauseRevokesAutomaticResume')
           passed={r.get('Test') for r in results if r.get('Action')=='pass'}
           missing=expected-passed
           if missing: raise SystemExit('Required POC tests did not pass: '+str(sorted(missing)))
