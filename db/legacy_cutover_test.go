@@ -33,10 +33,15 @@ func TestLegacyCutoverPreservesExtensionDataAndAddsNativeColumns(t *testing.T) {
 	if err != nil {
 		SkipPGUnavailable(t, err)
 	}
-	t.Cleanup(func() { d.Close() })
+	t.Cleanup(func() {
+		if d != nil {
+			d.Close()
+		}
+	})
 	// Public synthetic fixture for the deployed legacy column shapes. Keep a
 	// real weekly rule, template body and running review through the conversion.
 	_, err = d.Exec(`
+ALTER TABLE task_schedules DROP CONSTRAINT IF EXISTS task_schedules_weekdays_check;
 ALTER TABLE task_schedules ALTER COLUMN weekdays DROP DEFAULT;
 ALTER TABLE task_schedules ALTER COLUMN weekdays TYPE TEXT USING weekdays::text;
 ALTER TABLE task_schedules ALTER COLUMN weekdays SET DEFAULT '';
