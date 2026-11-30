@@ -3214,5 +3214,13 @@
   "Delete this VPS host?": "Bu VPS sunucusu silinsin mi?",
   "Command on registered SSH host": "Kayıtlı SSH sunucusunda komut",
   "Execute on selected host": "Seçili sunucuda çalıştır",
-  "Start bound conversation": "Bağlı kaynak sohbetini başlat"
+  "Start bound conversation": "Bağlı kaynak sohbetini başlat",
+  "Delete MCP server \"{name}\"?": "\"{name}\" MCP sunucusu silinsin mi?",
+  "Deleting this MCP also removes its cached tools and agent visibility. This action cannot be undone.": "Bu MCP silindiğinde önbellekteki araçları ve ajan izinleri de kaldırılır. Bu işlem geri alınamaz.",
+  "{count} agents": "{count} ajan",
+  "No agents can use this MCP until visibility is granted.": "Görünürlük izni verilene kadar hiçbir ajan bu MCP’yi kullanamaz.",
+  "Could not load MCP servers and agents.": "MCP sunucuları ve ajanlar yüklenemedi.",
+  "Could not load agent visibility. Retry before changing permissions.": "Ajan izinleri yüklenemedi. İzinleri değiştirmeden önce yeniden deneyin.",
+  "Loading visibility…": "İzinler yükleniyor…",
+  "Allow {agent} to use {server}": "{agent} ajanının {server} kullanmasına izin ver"
 }

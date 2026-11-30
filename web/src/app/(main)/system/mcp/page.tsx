@@ -13,6 +13,16 @@ import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
   Sheet,
   SheetContent,
   SheetHeader,
@@ -50,6 +60,9 @@ export default function MCPPage() {
   const [servers, setServers] = React.useState<MCPServer[]>([]);
   const [agents, setAgents] = React.useState<Agent[]>([]);
   const [visibility, setVisibility] = React.useState<Record<number, string[]>>({});
+  const [visibilityErrors, setVisibilityErrors] = React.useState<Record<number, boolean>>({});
+  const [loadError, setLoadError] = React.useState(false);
+  const loadGeneration = React.useRef(0);
 
   const [open, setOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<MCPServer | null>(null); // null = add mode
@@ -59,21 +72,34 @@ export default function MCPPage() {
   const [tools, setTools] = React.useState<MCPTool[]>([]);
   const [toolsLoading, setToolsLoading] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
+  const [pendingDelete, setPendingDelete] = React.useState<MCPServer | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
 
-  const load = React.useCallback(() => {
-    api.agents().then(setAgents).catch(() => {});
-    api
-      .mcpServers()
-      .then((ss) => {
-        setServers(ss);
-        ss.forEach((s) =>
-          api
-            .resourceVisibility("mcp", s.id)
-            .then((ids) => setVisibility((v) => ({ ...v, [s.id]: ids })))
-            .catch(() => {}),
-        );
-      })
-      .catch(() => {});
+  const load = React.useCallback(async () => {
+    const generation = ++loadGeneration.current;
+    setLoadError(false);
+    setVisibility({});
+    setVisibilityErrors({});
+    try {
+      const [nextAgents, nextServers] = await Promise.all([api.agents(), api.mcpServers()]);
+      if (generation !== loadGeneration.current) return;
+      setAgents(nextAgents);
+      setServers(nextServers);
+      await Promise.all(nextServers.map(async (server) => {
+        try {
+          const ids = await api.resourceVisibility("mcp", server.id);
+          if (generation === loadGeneration.current) {
+            setVisibility((current) => ({ ...current, [server.id]: ids }));
+          }
+        } catch {
+          if (generation === loadGeneration.current) {
+            setVisibilityErrors((current) => ({ ...current, [server.id]: true }));
+          }
+        }
+      }));
+    } catch {
+      if (generation === loadGeneration.current) setLoadError(true);
+    }
   }, []);
   React.useEffect(() => {
     load();
@@ -204,14 +230,20 @@ export default function MCPPage() {
     }
   }
 
-  async function removeServer(s: MCPServer) {
+  async function removeServer() {
+    if (!pendingDelete || deleting) return;
+    const target = pendingDelete;
+    setDeleting(true);
     try {
-      await api.deleteMcpServer(s.id);
-      toast.success(t("Deleted: {name}", { name: s.name }));
-      setOpen(false);
+      await api.deleteMcpServer(target.id);
+      toast.success(t("Deleted: {name}", { name: target.name }));
+      if (editing?.id === target.id) setOpen(false);
+      setPendingDelete(null);
       load();
     } catch (e) {
       toast.error(t("Delete failed: {error}", { error: (e as Error).message }));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -386,7 +418,14 @@ export default function MCPPage() {
         <p className="text-muted-foreground text-sm">{t("External MCP tool servers · visibility granted per agent")}</p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {loadError && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive text-sm">
+          {t("Could not load MCP servers and agents.")}
+          <Button variant="outline" size="sm" onClick={() => void load()}>{t("Retry")}</Button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
         <button
           type="button"
           onClick={openAdd}
@@ -400,29 +439,35 @@ export default function MCPPage() {
           <Card
             key={s.id}
             onClick={() => openEdit(s)}
-            className="hover:border-primary/60 cursor-pointer gap-3 transition hover:shadow-sm"
+            className="hover:border-primary/60 min-w-0 cursor-pointer gap-3 transition hover:shadow-sm"
           >
             <CardHeader>
-              <div className="flex items-center gap-2">
-                <ServerIcon className="text-muted-foreground size-4 shrink-0" />
-                <CardTitle className="truncate text-base">{s.name}</CardTitle>
-                <Badge variant="outline" className="uppercase" lang="en">
-                  {s.transport}
-                </Badge>
+              <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+                <div className="flex min-w-0 flex-col gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <ServerIcon className="text-muted-foreground size-4 shrink-0" />
+                    <CardTitle className="min-w-0 flex-1 truncate text-base" title={s.name}>{s.name}</CardTitle>
+                  </div>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <Badge variant="outline" className="shrink-0 uppercase" lang="en">
+                      {s.transport}
+                    </Badge>
                 {s.last_connect_ok === false ? (
-                  <Badge variant="destructive" className="max-w-55 truncate font-normal" title={s.last_connect_err ?? t("connect failed")}>
+                  <Badge variant="destructive" className="min-w-0 max-w-full truncate font-normal" title={s.last_connect_err ?? t("connect failed")}>
                     {t("down: {error}", { error: s.last_connect_err ? s.last_connect_err.slice(0, 60) : t("connect failed") })}
                   </Badge>
                 ) : s.last_connect_ok === true ? (
-                  <Badge variant="secondary" className="font-normal">
+                  <Badge variant="secondary" className="max-w-full truncate font-normal">
                     {t("ok {time}", { time: s.last_connect_at ? new Date(s.last_connect_at).toLocaleTimeString(intlLocale) : "" })}
                   </Badge>
                 ) : (
-                  <Badge variant="outline" className="text-muted-foreground font-normal">
+                  <Badge variant="outline" className="max-w-full truncate text-muted-foreground font-normal">
                     {t("not connected yet")}
                   </Badge>
                 )}
-                <div className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
                   <Switch
                     checked={s.enabled}
                     onCheckedChange={() => toggleEnabled(s)}
@@ -431,8 +476,9 @@ export default function MCPPage() {
                   <Button
                     size="icon"
                     variant="outline"
-                    aria-label={t("Delete")}
-                    onClick={() => removeServer(s)}
+                    aria-label={t('Delete MCP server "{name}"?', { name: s.name })}
+                    title={t("Delete")}
+                    onClick={() => setPendingDelete(s)}
                   >
                     <Trash2Icon className="text-destructive" />
                   </Button>
@@ -444,15 +490,34 @@ export default function MCPPage() {
                 {s.tools && s.tools.length > 0 ? t("{count} tools", { count: s.tools.length }) : t("No tools discovered yet")}
               </p>
               <div className="grid gap-2" onClick={(e) => e.stopPropagation()}>
-                <span className="text-muted-foreground text-xs">{t("Visibility (granted per agent)")}</span>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <span className="text-muted-foreground text-xs">{t("Visibility (granted per agent)")}</span>
+                  {visibility[s.id] !== undefined && (
+                    <span className="text-muted-foreground text-xs">
+                      {t("{count} agents", { count: visibility[s.id].length })}
+                    </span>
+                  )}
+                </div>
+                {visibilityErrors[s.id] ? (
+                  <div role="alert" className="space-y-1 text-destructive text-xs">
+                    <p>{t("Could not load agent visibility. Retry before changing permissions.")}</p>
+                    <Button variant="outline" size="sm" onClick={() => void load()}>{t("Retry")}</Button>
+                  </div>
+                ) : visibility[s.id] === undefined ? (
+                  <p role="status" className="text-muted-foreground text-xs">{t("Loading visibility…")}</p>
+                ) : visibility[s.id].length === 0 && (
+                  <p className="text-muted-foreground text-xs">{t("No agents can use this MCP until visibility is granted.")}</p>
+                )}
                 <div className="flex flex-wrap gap-x-4 gap-y-2">
                   {agents.map((a) => (
-                    <label key={a.key} className="flex items-center gap-2 text-sm">
+                    <label key={a.key} className="flex min-w-0 items-center gap-2 text-sm">
                       <Checkbox
                         checked={(visibility[s.id] ?? []).includes(a.id)}
+                        disabled={visibility[s.id] === undefined}
+                        aria-label={t("Allow {agent} to use {server}", { agent: a.name, server: s.name })}
                         onCheckedChange={() => toggleVisibility(s.id, a.id, a.name)}
                       />
-                      {a.name}
+                      <span className="truncate">{a.name}</span>
                     </label>
                   ))}
                 </div>
@@ -488,28 +553,52 @@ export default function MCPPage() {
               </TabsList>
               <TabsContent value="config" className="min-h-0 flex-1 overflow-y-auto">
                 {renderForm()}
-                <div className="flex gap-2 pt-2 pb-6">
-                  <Button onClick={saveForm} disabled={saving}>
-                    {t("Save")}
-                  </Button>
-                </div>
               </TabsContent>
               <TabsContent value="tools" className="min-h-0 flex-1 overflow-y-auto">
                 {renderTools()}
               </TabsContent>
             </Tabs>
           ) : (
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4">
               {renderForm()}
-              <div className="pt-2 pb-6">
-                <Button onClick={saveForm} disabled={saving}>
-                  <PlusIcon /> {t("Add")}
-                </Button>
-              </div>
             </div>
           )}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-background px-4 py-3">
+            {editing ? (
+              <Button variant="destructive" onClick={() => setPendingDelete(editing)}>
+                <Trash2Icon /> {t("Delete")}
+              </Button>
+            ) : <span />}
+            {(!editing || tab === "config") && (
+              <Button onClick={saveForm} disabled={saving}>
+                {editing ? t("Save") : <><PlusIcon /> {t("Add")}</>}
+              </Button>
+            )}
+          </div>
         </SheetContent>
       </Sheet>
+
+      <AlertDialog open={!!pendingDelete} onOpenChange={(value) => { if (!value && !deleting) setPendingDelete(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {pendingDelete && t('Delete MCP server "{name}"?', { name: pendingDelete.name })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("Deleting this MCP also removes its cached tools and agent visibility. This action cannot be undone.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleting}
+              onClick={(event) => { event.preventDefault(); void removeServer(); }}
+            >
+              {deleting ? t("Deleting…") : t("Delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

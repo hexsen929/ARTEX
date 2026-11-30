@@ -3214,5 +3214,13 @@
   "Delete this VPS host?": "Xóa máy chủ VPS này?",
   "Command on registered SSH host": "Lệnh trên máy chủ SSH đã đăng ký",
   "Execute on selected host": "Chạy trên máy chủ đã chọn",
-  "Start bound conversation": "Bắt đầu trò chuyện gắn tài nguyên"
+  "Start bound conversation": "Bắt đầu trò chuyện gắn tài nguyên",
+  "Delete MCP server \"{name}\"?": "Xóa máy chủ MCP \"{name}\"?",
+  "Deleting this MCP also removes its cached tools and agent visibility. This action cannot be undone.": "Xóa MCP này cũng xóa bộ nhớ đệm công cụ và quyền truy cập của tác nhân. Không thể hoàn tác.",
+  "{count} agents": "{count} tác nhân",
+  "No agents can use this MCP until visibility is granted.": "Chưa tác nhân nào được phép sử dụng MCP này.",
+  "Could not load MCP servers and agents.": "Không thể tải máy chủ MCP và tác nhân.",
+  "Could not load agent visibility. Retry before changing permissions.": "Không thể tải quyền của tác nhân. Hãy thử lại trước khi thay đổi quyền.",
+  "Loading visibility…": "Đang tải quyền…",
+  "Allow {agent} to use {server}": "Cho phép {agent} sử dụng {server}"
 }

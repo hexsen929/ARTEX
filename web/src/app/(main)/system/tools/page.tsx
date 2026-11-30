@@ -328,10 +328,10 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="hover:border-primary/50 hover:bg-muted/40 focus-visible:ring-ring flex flex-col gap-2 rounded-lg border p-4 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
+      className="hover:border-primary/50 hover:bg-muted/40 focus-visible:ring-ring flex min-w-0 max-w-full flex-col gap-2 overflow-hidden rounded-lg border p-4 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-sm font-medium">{tool.key}</span>
+        <span className="min-w-0 break-all font-mono text-sm font-medium">{tool.key}</span>
         {tool.system ? (
           <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
             {t("System")}
@@ -359,7 +359,7 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
           {t("{count} calls", { count: tool.calls ?? 0 })}
         </Badge>
       </div>
-      <p className="text-muted-foreground line-clamp-1 h-4 text-xs">
+      <p className="text-muted-foreground line-clamp-1 h-4 w-full min-w-0 text-xs">
         {tool.description || t("(no description)")}
       </p>
       <div className="mt-auto flex flex-wrap gap-1 pt-1">
@@ -367,7 +367,7 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
           <span className="text-muted-foreground text-[10px]">{t("(no agents bound)")}</span>
         )}
         {tool.agents.map((a) => (
-          <Badge key={a} variant="outline" className="px-1.5 py-0 text-[10px]">
+          <Badge key={a} variant="outline" className="max-w-full truncate px-1.5 py-0 text-[10px]">
             {a}
           </Badge>
         ))}
@@ -470,7 +470,7 @@ export default function ToolsPage() {
         <TabsContent value="custom">
           <Card>
             <CardHeader>
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <CardTitle>{t("Custom tools")}</CardTitle>
                   <CardDescription>
@@ -510,7 +510,7 @@ export default function ToolsPage() {
       <Sheet open={!!selected} onOpenChange={(o) => !o && setSelectedKey(null)}>
         <SheetContent
           side="right"
-          className="gap-0 p-0 data-[side=right]:w-[30vw] data-[side=right]:sm:max-w-[30vw]"
+          className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
         >
           {selected && (
             <>
@@ -701,7 +701,7 @@ function CustomToolDialog({
     <Sheet open={!!edit} onOpenChange={(o) => !o && onClose()}>
       <SheetContent
         side="right"
-        className="flex flex-col gap-0 p-0 data-[side=right]:w-[45vw] data-[side=right]:sm:max-w-[45vw] data-[side=right]:min-w-[480px]"
+        className="flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-3xl"
       >
         <SheetHeader className="px-4">
           <SheetTitle>{isNew ? t("Create custom tool") : t("Edit {key}", { key: tool?.key ?? "" })}</SheetTitle>
