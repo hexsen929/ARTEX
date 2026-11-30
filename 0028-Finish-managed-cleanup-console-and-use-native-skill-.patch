@@ -1,0 +1,193 @@
+From 6492b7aa83bbf7feaafeace46bf3fee96708c315 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 16:09:57 +0800
+Subject: [PATCH] Finish managed cleanup console and use native skill-name
+ fixtures
+
+---
+ server/expert_extensions_test.go              |  6 +-
+ web/src/app/(main)/system/extensions/page.tsx | 77 +++++++++++++++++++
+ web/src/i18n/locales/tr.json                  |  9 ++-
+ web/src/i18n/locales/vi.json                  |  9 ++-
+ web/src/i18n/locales/zh-CN.json               |  9 ++-
+ 5 files changed, 104 insertions(+), 6 deletions(-)
+
+diff --git a/server/expert_extensions_test.go b/server/expert_extensions_test.go
+index e74a2ecf..5a1db571 100644
+--- a/server/expert_extensions_test.go
++++ b/server/expert_extensions_test.go
+@@ -60,11 +60,11 @@ func TestExpertTemplateConflictsAndNativePromptPresetVersions(t *testing.T) {
+ }
+ func TestSkillSearchConfinedIndexAndCategoryPersistence(t *testing.T) {
+ 	s, token, _ := pocTestServer(t)
+-	path := filepath.Join(s.skillDir, "fixture_skill")
++	path := filepath.Join(s.skillDir, "fixture-skill")
+ 	if err := os.MkdirAll(path, 0700); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if err := os.WriteFile(filepath.Join(path, "SKILL.md"), []byte("---\nname: fixture_skill\ndescription: synthetic reference\n---\nEvidence SEARCH_FIXTURE_MARKER"), 0600); err != nil {
++	if err := os.WriteFile(filepath.Join(path, "SKILL.md"), []byte("---\nname: fixture-skill\ndescription: synthetic reference\n---\nEvidence SEARCH_FIXTURE_MARKER"), 0600); err != nil {
+ 		t.Fatal(err)
+ 	}
+ 	outside := filepath.Join(t.TempDir(), "outside.md")
+@@ -86,7 +86,7 @@ func TestSkillSearchConfinedIndexAndCategoryPersistence(t *testing.T) {
+ 	if err != nil || len(hits) != 0 {
+ 		t.Fatal("external file indexed", hits, err)
+ 	}
+-	w := reportPortRequest(t, s, token, http.MethodPut, "/api/skills/fixture_skill/category", map[string]string{"category": "manual-fixture"})
++	w := reportPortRequest(t, s, token, http.MethodPut, "/api/skills/fixture-skill/category", map[string]string{"category": "manual-fixture"})
+ 	if w.Code != 200 {
+ 		t.Fatal(w.Code, w.Body.String())
+ 	}
+diff --git a/web/src/app/(main)/system/extensions/page.tsx b/web/src/app/(main)/system/extensions/page.tsx
+index 6b653575..4156c478 100644
+--- a/web/src/app/(main)/system/extensions/page.tsx
++++ b/web/src/app/(main)/system/extensions/page.tsx
+@@ -30,6 +30,13 @@ export default function Page() {
+   const [query, setQuery] = React.useState("");
+   const [hits, setHits] = React.useState<SkillHit[]>([]);
+   const [category, setCategory] = React.useState("");
++  const [cleanup, setCleanup] = React.useState<{
++    items: { key: string; label: string; hint: string; count: number; bytes: number }[];
++    scan_token: string;
++    total_count: number;
++    total_bytes: number;
++  } | null>(null);
++  const [selectedCleanup, setSelectedCleanup] = React.useState<string[]>([]);
+   const load = React.useCallback(async () => {
+     const [e, p, a] = await Promise.all([
+       http<{ items: Expert[] }>("/expert-templates"),
+@@ -292,6 +299,76 @@ export default function Page() {
+           ))}
+         </CardContent>
+       </Card>
++      <Card>
++        <CardHeader>
++          <CardTitle>{t("Managed residue cleanup")}</CardTitle>
++          <CardDescription>
++            {t(
++              "Scan orphan task and conversation files, then explicitly select categories. Active records, symlinks, changed files and open files are retained.",
++            )}
++          </CardDescription>
++        </CardHeader>
++        <CardContent className="space-y-3">
++          <Button
++            variant="outline"
++            disabled={busy}
++            onClick={() =>
++              void action(async () => {
++                setCleanup(await http("/maintenance/cleanup"));
++                setSelectedCleanup([]);
++              })
++            }
++          >
++            {t("Scan managed residues")}
++          </Button>
++          {cleanup && (
++            <>
++              <p className="text-sm">
++                {t("{count} cleanup candidates", { count: cleanup.total_count })} ·{" "}
++                {cleanup.total_bytes.toLocaleString()} B
++              </p>
++              {cleanup.items.map((row) => (
++                <label key={row.key} className="flex items-start gap-3 rounded-md border p-3">
++                  <input
++                    type="checkbox"
++                    disabled={busy || row.count === 0}
++                    checked={selectedCleanup.includes(row.key)}
++                    onChange={(event) =>
++                      setSelectedCleanup(
++                        event.target.checked
++                          ? [...selectedCleanup, row.key]
++                          : selectedCleanup.filter((key) => key !== row.key),
++                      )
++                    }
++                  />
++                  <span className="text-sm">
++                    {t(row.label)} · {row.count} · {row.bytes.toLocaleString()} B
++                    <span className="block text-muted-foreground text-xs">{t(row.hint)}</span>
++                  </span>
++                </label>
++              ))}
++              <Button
++                variant="destructive"
++                disabled={busy || selectedCleanup.length === 0}
++                onClick={() => {
++                  if (window.confirm(t("Delete the selected managed residues?")))
++                    void action(async () => {
++                      await send("/maintenance/cleanup", "POST", {
++                        keys: selectedCleanup,
++                        scan_token: cleanup.scan_token,
++                      });
++                      setCleanup(null);
++                      setSelectedCleanup([]);
++                      toast.success(t("Managed residues removed"));
++                    });
++                }}
++              >
++                {t("Remove selected residues")}
++              </Button>
++            </>
++          )}
++        </CardContent>
++      </Card>
+     </div>
+   );
+ }
+diff --git a/web/src/i18n/locales/tr.json b/web/src/i18n/locales/tr.json
+index d6916e9f..9fe170bb 100644
+--- a/web/src/i18n/locales/tr.json
++++ b/web/src/i18n/locales/tr.json
+@@ -3168,5 +3168,12 @@
+   "Indexed {count} skill documents": "{count} beceri belgesi dizinlendi",
+   "Reindex skills": "Becerileri yeniden dizinle",
+   "Manual skill category": "Manuel beceri kategorisi",
+-  "Set category": "Kategoriyi ayarla"
++  "Set category": "Kategoriyi ayarla",
++  "Managed residue cleanup": "Yönetilen artık temizliği",
++  "Scan orphan task and conversation files, then explicitly select categories. Active records, symlinks, changed files and open files are retained.": "Sahipsiz görev ve konuşma dosyalarını tarayıp kategorileri seçin. Etkin kayıtlar, bağlantılar, değişen ve açık dosyalar korunur.",
++  "Scan managed residues": "Yönetilen artıkları tara",
++  "{count} cleanup candidates": "{count} temizlik adayı",
++  "Delete the selected managed residues?": "Seçili yönetilen artıklar silinsin mi?",
++  "Managed residues removed": "Yönetilen artıklar kaldırıldı",
++  "Remove selected residues": "Seçili artıkları kaldır"
+ }
+diff --git a/web/src/i18n/locales/vi.json b/web/src/i18n/locales/vi.json
+index dddc79e9..97ed9569 100644
+--- a/web/src/i18n/locales/vi.json
++++ b/web/src/i18n/locales/vi.json
+@@ -3168,5 +3168,12 @@
+   "Indexed {count} skill documents": "Đã lập chỉ mục {count} tài liệu kỹ năng",
+   "Reindex skills": "Lập lại chỉ mục kỹ năng",
+   "Manual skill category": "Phân loại kỹ năng thủ công",
+-  "Set category": "Đặt phân loại"
++  "Set category": "Đặt phân loại",
++  "Managed residue cleanup": "Dọn tệp dư được quản lý",
++  "Scan orphan task and conversation files, then explicitly select categories. Active records, symlinks, changed files and open files are retained.": "Quét tệp tác vụ và hội thoại không còn chủ sở hữu rồi chọn danh mục. Giữ bản ghi đang dùng, liên kết, tệp thay đổi và tệp đang mở.",
++  "Scan managed residues": "Quét tệp dư được quản lý",
++  "{count} cleanup candidates": "{count} mục có thể dọn",
++  "Delete the selected managed residues?": "Xóa các tệp dư đã chọn?",
++  "Managed residues removed": "Đã dọn tệp dư được quản lý",
++  "Remove selected residues": "Xóa tệp dư đã chọn"
+ }
+diff --git a/web/src/i18n/locales/zh-CN.json b/web/src/i18n/locales/zh-CN.json
+index 435bb7ae..7e203cbe 100644
+--- a/web/src/i18n/locales/zh-CN.json
++++ b/web/src/i18n/locales/zh-CN.json
+@@ -3168,5 +3168,12 @@
+   "Indexed {count} skill documents": "已索引 {count} 份技能文档",
+   "Reindex skills": "重建技能索引",
+   "Manual skill category": "手动技能分类",
+-  "Set category": "设置分类"
++  "Set category": "设置分类",
++  "Managed residue cleanup": "受管残留清理",
++  "Scan orphan task and conversation files, then explicitly select categories. Active records, symlinks, changed files and open files are retained.": "扫描无所属的任务与会话文件后选择类别；保留活动记录、符号链接、变化文件和打开的文件。",
++  "Scan managed residues": "扫描受管残留",
++  "{count} cleanup candidates": "{count} 个可清理条目",
++  "Delete the selected managed residues?": "删除所选受管残留？",
++  "Managed residues removed": "受管残留已清理",
++  "Remove selected residues": "清理所选残留"
+ }
+-- 
+2.54.0 (Apple Git-157)
+
