@@ -95,7 +95,10 @@ type Server struct {
 	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
 	// scheduler tick and an HTTP settings change / task creation can't both count
 	// free slots off the same snapshot and over-promote past the limit.
-	concMu sync.Mutex
+	concMu            sync.Mutex
+	calendarMu        sync.Mutex
+	calendarStartedAt time.Time
+	calendarNow       func() time.Time
 
 	readyPG readyCache
 
@@ -206,7 +209,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
+	s := &Server{calendarStartedAt: time.Now(), m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -800,6 +803,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerPOCLibraryRoutes(mux)
 	s.registerReferenceRoutes(mux)
 	s.registerMemoryRoutes(mux)
+	s.registerCalendarRoutes(mux)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)

@@ -7,6 +7,7 @@ import {
   Brain,
   Bug,
   ClipboardList,
+  CalendarClock,
   FolderOpen,
   FolderSync,
   Globe,
@@ -84,6 +85,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "workspace", title: t("Workspace"), url: "/function/workspace", icon: FolderOpen },
       { id: "references", title: t("Reference library"), url: "/function/references", icon: BookOpen },
       { id: "memories", title: t("Experience and memory"), url: "/function/memories", icon: Brain },
+      { id: "schedules", title: t("Calendar task plans"), url: "/function/schedules", icon: CalendarClock },
     ],
   },
   {

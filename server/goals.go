@@ -125,7 +125,7 @@ func (s *Server) admitPausedTask(t *Task) (queued bool, err error) {
 	return s.admitTaskWhen(t, "resume", true)
 }
 
-func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued bool, err error) {
+func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool, calendar ...bool) (queued bool, err error) {
 	if t == nil {
 		return false, fmt.Errorf("task not found")
 	}
@@ -155,6 +155,22 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 		}
 		mode = s.resumeAdmissionMode(t)
 	}
+	scheduled := len(calendar) > 0 && calendar[0]
+	if scheduled {
+		id, _ := strconv.ParseInt(t.ID, 10, 64)
+		managed, _, e := s.m.pg.CalendarTaskState(context.WithoutCancel(s.ctxOrBackground()), id)
+		if e != nil || !managed {
+			return false, fmt.Errorf("task pause is not owned by a calendar")
+		}
+	}
+	manualCalendarResume := requirePaused && !scheduled
+	if len(calendar) > 1 && calendar[1] {
+		manualCalendarResume = true
+	}
+	calendarUntil, gateErr := s.calendarAdmission(t, manualCalendarResume)
+	if gateErr != nil {
+		return false, gateErr
+	}
 	wasTerminal := isTerminalStatus(lifecycle.Status)
 	wasPaused := lifecycle.Paused || s.engine.IsPaused(t.ID)
 	wasQueued := lifecycle.Queued
@@ -169,7 +185,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 	// status: a concurrent terminal transition must win instead of being silently
 	// reported as a successful follow-up admission.
 	if !wasTerminal && !wasPaused && !wasQueued && s.engine.Started(t.ID) && (!enabled || ready) {
-		if err := s.m.ApplyTaskAdmission(t.ID, lifecycle.Status, lifecycle.Status, false, "resume", false); err != nil {
+		if err := s.m.ApplyTaskAdmission(t.ID, lifecycle.Status, lifecycle.Status, false, "resume", false, calendarUntil); err != nil {
 			return false, err
 		}
 		s.startAdmittedTask(t, "resume")
@@ -203,7 +219,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 	if wasTerminal {
 		status = "running"
 	}
-	if err := s.m.ApplyTaskAdmission(t.ID, lifecycle.Status, status, shouldQueue, mode, wasQueued); err != nil {
+	if err := s.m.ApplyTaskAdmission(t.ID, lifecycle.Status, status, shouldQueue, mode, wasQueued, calendarUntil); err != nil {
 		if !engineWasPaused && !wasPaused && !wasQueued {
 			s.engine.Resume(t)
 		}
@@ -342,6 +358,9 @@ func (s *Server) reconcileConcurrency() {
 		}
 		task := entry.task
 		lifecycle := task.lifecycleSnapshot()
+		if _, err := s.calendarAdmission(task, false); err != nil {
+			continue
+		}
 		// Keep FIFO order, but do not consume a concurrency slot for a task
 		// whose explicit chain/global provider is unavailable. It will be retried
 		// after the user configures or resets its LLM chain.

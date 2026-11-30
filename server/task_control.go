@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -117,13 +118,21 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
 		if lifecycle.Paused {
 			return out, fmt.Errorf("task is already paused")
 		}
+		if pauseCause == calendarPauseCause {
+			if _, err := s.calendarAdmission(t, false); !errors.Is(err, errCalendarClosed) {
+				if err != nil {
+					return out, err
+				}
+				return out, fmt.Errorf("calendar window is open")
+			}
+		}
 		wasQueued := lifecycle.Queued
 		wasEnginePaused := s.engine.IsPaused(t.ID)
 		if pauseCause == nil {
 			pauseCause = agent.AbortPausedByUser
 		}
 		s.engine.Pause(t.ID, pauseCause)
-		if err := s.m.ApplyTaskPause(t.ID); err != nil {
+		if err := s.m.ApplyTaskPause(t.ID, pauseCause == calendarPauseCause); err != nil {
 			if !wasEnginePaused && !wasQueued {
 				s.engine.Resume(t)
 			}
