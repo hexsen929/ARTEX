@@ -49,7 +49,7 @@ jobs:
           ARTEX_REQUIRE_POPPLER: '1'
         run: |
           set -o pipefail
-          go test -p 1 -count=1 -json ./memcontext ./memory ./llmguard ./sidequestion ./references ./docrefs ./kb ./db ./agent ./llmrec ./report ./evidence ./server | tee ../poc-go-results.jsonl
+          go test -p 1 -count=1 -json ./memcontext ./memory ./llmguard ./sidequestion ./references ./docrefs ./kb ./c2 ./db ./agent ./llmrec ./report ./evidence ./server | tee ../poc-go-results.jsonl
       - name: Compile macOS ARM64 application from the same source tree
         working-directory: candidate
         env:
@@ -75,6 +75,7 @@ jobs:
           expected.add('TestFindingReportsCaseDOCXRetainsOriginalQualityAndSteps')
           expected.add('TestReportFindingOptionalReproductionPreservesNativeRegistration')
           expected.add('TestFindingCasesNativeCompanyFilterMatchesDistinctStatistics')
+          expected.update({'TestControlC2NativeSecretsAuthenticationAndAtMostOnceDelivery','TestOperatorEnvelopeAuthenticationAndBounds','TestOperatorFramingHandlesPartialWrites','TestOperatorPayloadCryptoAndExactlyOnceCommand'})
           expected.update({'TestManagedCleanupOwnershipSymlinksAndSnapshotChanges','TestManagedCleanupOpenFileRejectionAndExplicitDeletion'})
           expected.update({'TestExpertTemplateConflictsAndNativePromptPresetVersions','TestSkillSearchConfinedIndexAndCategoryPersistence'})
           expected.update({'TestRestrictedChatAssemblesOnlyNativeBoundSelectionTools','TestFindingCaseReviewQueueSelectionVersionsAndStop','TestFindingCaseReviewExactSelectionReadsAndSealedConclusion','TestFindingCaseReviewCannotExpandIntoUnselectedFolder'})
@@ -123,7 +124,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lsof
       - name: POC storage and runtime integration on PostgreSQL 18
         working-directory: candidate
-        run: go test -p 1 -count=1 -v ./docrefs ./db ./agent ./server -run '^(TestManagedCleanup|TestExpert|TestSkillSearch|TestRestrictedChat|TestFindingCase|TestFindingReport|TestReportTemplate|TestReproduction|TestCalendar|TestRuntimeSchedule|TestEvaluateSchedule|TestMemory|TestReference|TestPOC|TestOperatorKnowledge)'
+        run: go test -p 1 -count=1 -v ./docrefs ./db ./agent ./server -run '^(TestControl|TestManagedCleanup|TestExpert|TestSkillSearch|TestRestrictedChat|TestFindingCase|TestFindingReport|TestReportTemplate|TestReproduction|TestCalendar|TestRuntimeSchedule|TestEvaluateSchedule|TestMemory|TestReference|TestPOC|TestOperatorKnowledge)'
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
