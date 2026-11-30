@@ -1,0 +1,1887 @@
+From fb167fc5716a8142ac3f09c9b82dd46f0a494cc2 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 12:19:23 +0800
+Subject: [PATCH] Connect report and case management UI and fix migration
+ replay and suggestion routes
+
+---
+ db/migrations/0024_finding_reports.sql        |   4 +-
+ db/migrations/0025_finding_cases.sql          |  17 +-
+ server/finding_cases.go                       |   2 +-
+ server/finding_reports_port_test.go           |   4 +
+ server/report_templates.go                    |  27 ++
+ server/server.go                              |   1 +
+ .../(main)/function/findings/detail/page.tsx  |  10 +
+ web/src/app/(main)/function/findings/page.tsx |  23 +-
+ web/src/app/(main)/function/reports/page.tsx  |  36 ++
+ web/src/components/finding-case-manager.tsx   | 441 ++++++++++++++++++
+ .../finding-reproduction-editor.tsx           | 237 ++++++++++
+ .../components/report-template-manager.tsx    | 237 ++++++++++
+ web/src/i18n/locales/tr.json                  |  78 +++-
+ web/src/i18n/locales/vi.json                  |  78 +++-
+ web/src/i18n/locales/zh-CN.json               |  78 +++-
+ web/src/lib/api.ts                            |  85 +++-
+ web/src/lib/report-api.ts                     |  82 ++++
+ web/src/lib/report-types.ts                   |  76 +++
+ web/src/lib/types.ts                          |   2 +-
+ web/src/navigation/sidebar/sidebar-items.ts   |   1 +
+ 20 files changed, 1469 insertions(+), 50 deletions(-)
+ create mode 100644 web/src/app/(main)/function/reports/page.tsx
+ create mode 100644 web/src/components/finding-case-manager.tsx
+ create mode 100644 web/src/components/finding-reproduction-editor.tsx
+ create mode 100644 web/src/components/report-template-manager.tsx
+ create mode 100644 web/src/lib/report-api.ts
+ create mode 100644 web/src/lib/report-types.ts
+
+diff --git a/db/migrations/0024_finding_reports.sql b/db/migrations/0024_finding_reports.sql
+index fa7c99f3..96b3dc94 100644
+--- a/db/migrations/0024_finding_reports.sql
++++ b/db/migrations/0024_finding_reports.sql
+@@ -1,7 +1,7 @@
+ -- Compatible additions to BaaRai's finding/evidence model. These do not grant
+ -- verification, change approvals, or replace the base schema or report body.
+-ALTER TABLE findings ADD COLUMN reproduction JSONB;
+-CREATE TABLE report_templates (
++ALTER TABLE findings ADD COLUMN IF NOT EXISTS reproduction JSONB;
++CREATE TABLE IF NOT EXISTS report_templates (
+     id BIGSERIAL PRIMARY KEY,
+     version BIGINT NOT NULL DEFAULT 1 CHECK (version > 0),
+     body JSONB NOT NULL CHECK (jsonb_typeof(body) = 'object'),
+diff --git a/db/migrations/0025_finding_cases.sql b/db/migrations/0025_finding_cases.sql
+index 1d349bd3..d0ba30c2 100644
+--- a/db/migrations/0025_finding_cases.sql
++++ b/db/migrations/0025_finding_cases.sql
+@@ -1,5 +1,5 @@
+ -- A case collects repeated observations of one defect without rewriting findings.
+-CREATE TABLE finding_cases (
++CREATE TABLE IF NOT EXISTS finding_cases (
+     id BIGSERIAL PRIMARY KEY,
+     task_id BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
+     origin_task_id BIGINT NOT NULL,
+@@ -13,13 +13,13 @@ CREATE TABLE finding_cases (
+     active BOOLEAN NOT NULL DEFAULT true,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ );
+-CREATE TABLE finding_case_members (
++CREATE TABLE IF NOT EXISTS finding_case_members (
+     finding_id BIGINT PRIMARY KEY REFERENCES findings(id) ON DELETE CASCADE,
+     case_id BIGINT NOT NULL REFERENCES finding_cases(id) ON DELETE CASCADE,
+     joined_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ );
+-CREATE INDEX idx_finding_case_members_case ON finding_case_members(case_id);
+-CREATE TABLE finding_case_events (
++CREATE INDEX IF NOT EXISTS idx_finding_case_members_case ON finding_case_members(case_id);
++CREATE TABLE IF NOT EXISTS finding_case_events (
+     id BIGSERIAL PRIMARY KEY,
+     case_id BIGINT NOT NULL REFERENCES finding_cases(id) ON DELETE CASCADE,
+     action TEXT NOT NULL,
+@@ -28,7 +28,7 @@ CREATE TABLE finding_case_events (
+     finding_ids JSONB NOT NULL DEFAULT '[]',
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ );
+-CREATE TABLE finding_case_suggestions (
++CREATE TABLE IF NOT EXISTS finding_case_suggestions (
+     id BIGSERIAL PRIMARY KEY,
+     task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+     left_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+@@ -37,15 +37,14 @@ CREATE TABLE finding_case_suggestions (
+     reason TEXT NOT NULL,
+     state TEXT NOT NULL DEFAULT 'pending',
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+-    UNIQUE(left_id,right_id),
+     CHECK(left_id < right_id)
+ );
+-CREATE TABLE finding_case_suggestion_members (
++CREATE TABLE IF NOT EXISTS finding_case_suggestion_members (
+     suggestion_id BIGINT NOT NULL REFERENCES finding_case_suggestions(id) ON DELETE CASCADE,
+     finding_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+     PRIMARY KEY (suggestion_id, finding_id)
+ );
+-CREATE INDEX idx_finding_case_suggestion_members_finding
++CREATE INDEX IF NOT EXISTS idx_finding_case_suggestion_members_finding
+     ON finding_case_suggestion_members(finding_id);
+ -- Anchors have cascading foreign keys.  Re-anchor a group before an anchor
+ -- finding is deleted so a 3+ member suggestion survives the cascade.
+@@ -82,7 +81,7 @@ CREATE TRIGGER finding_case_suggestion_reanchor
+ BEFORE DELETE ON findings FOR EACH ROW
+ EXECUTE FUNCTION finding_case_suggestion_reanchor();
+ -- Rejected/detached pairs are a durable human veto, also checked on group unions.
+-CREATE TABLE finding_case_blocks (
++CREATE TABLE IF NOT EXISTS finding_case_blocks (
+     left_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+     right_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+     reason TEXT NOT NULL,
+diff --git a/server/finding_cases.go b/server/finding_cases.go
+index 937388cd..e68d460a 100644
+--- a/server/finding_cases.go
++++ b/server/finding_cases.go
+@@ -276,7 +276,7 @@ func (s *Server) registerFindingCaseRoutes(mux *http.ServeMux) {
+ 	mux.HandleFunc("POST /api/finding-cases/merge", s.mergeFindingCase)
+ 	mux.HandleFunc("GET /api/finding-cases/suggestions", s.caseSuggestions)
+ 	mux.HandleFunc("POST /api/finding-cases/suggestions", s.suggestFindingCase)
+-	mux.HandleFunc("PUT /api/finding-cases/suggestions/{id}", s.resolveCaseSuggestion)
++	mux.HandleFunc("POST /api/finding-cases/suggestions/{id}/resolve", s.resolveCaseSuggestion)
+ 	mux.HandleFunc("GET /api/finding-cases/{id}", s.getFindingCase)
+ 	mux.HandleFunc("GET /api/finding-cases/{id}/members", s.getFindingCaseMembers)
+ 	mux.HandleFunc("DELETE /api/finding-cases/{id}/members/{fid}", s.removeFindingCaseMember)
+diff --git a/server/finding_reports_port_test.go b/server/finding_reports_port_test.go
+index 7c2eac51..f442bd93 100644
+--- a/server/finding_reports_port_test.go
++++ b/server/finding_reports_port_test.go
+@@ -27,6 +27,10 @@ func reportPortRequest(t *testing.T, s *Server, token, method, path string, valu
+ }
+ func TestFindingReportsTemplateAPIAndNativeEvidenceSemantics(t *testing.T) {
+ 	s, token, prefix := pocTestServer(t)
++	tool, err := s.m.pg.GetTool("report_finding")
++	if err != nil || tool == nil || !bytes.Contains(tool.Schema, []byte(`"reproduction"`)) {
++		t.Fatal("native report tool schema lost saved steps", err)
++	}
+ 	if w := reportPortRequest(t, s, "", http.MethodGet, "/api/report-templates", nil); w.Code != 401 {
+ 		t.Fatal("anonymous template access", w.Code)
+ 	}
+diff --git a/server/report_templates.go b/server/report_templates.go
+index 3eb2d992..12a1e7fa 100644
+--- a/server/report_templates.go
++++ b/server/report_templates.go
+@@ -7,6 +7,7 @@ import (
+ 	"net/http"
+ 	"strconv"
+ 
++	"github.com/Autumn-27/artex/agent"
+ 	"github.com/Autumn-27/artex/db"
+ 	"github.com/Autumn-27/artex/report"
+ )
+@@ -150,3 +151,29 @@ func (s *Server) saveFindingReproduction(w http.ResponseWriter, r *http.Request)
+ 	}
+ 	writeJSON(w, 200, findingFromDB(f, s.resolveAssetIDs(f.AssetIDs)))
+ }
++
++// Extend only the missing optional field of a built-in tool. Operator edits,
++// descriptions, defaults, enabled state and role bindings remain authoritative.
++func (s *Server) seedReproductionSchema() {
++	row, err := s.m.pg.GetTool("report_finding")
++	if err != nil || row == nil || !row.System {
++		return
++	}
++	var schema map[string]any
++	if json.Unmarshal(row.Schema, &schema) != nil {
++		return
++	}
++	props, ok := schema["properties"].(map[string]any)
++	if !ok {
++		return
++	}
++	if _, exists := props["reproduction"]; exists {
++		return
++	}
++	props["reproduction"] = agent.ReproductionSchema()
++	raw, err := json.Marshal(schema)
++	if err != nil {
++		return
++	}
++	_, _ = s.m.pg.Exec(`UPDATE tools SET schema=$2::jsonb WHERE key=$1 AND system AND schema=$3::jsonb`, "report_finding", string(raw), string(row.Schema))
++}
+diff --git a/server/server.go b/server/server.go
+index 6789fadb..bb66521b 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -305,6 +305,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
+ 		seedPrompts(m.pg)            // seed built-in agent default prompt bodies into agent_prompts (only when empty)
+ 		warnBrokenSkills(s.skillDir) // surface skills whose frontmatter silently failed to parse
+ 		s.seedOrchestrationTools()   // seed P2 cross-task orchestration tools into the tools table (bindable per agent)
++		s.seedReproductionSchema()
+ 		if err := s.seedFindingRetester(); err != nil {
+ 			log.Printf("[retester] seed: %v", err)
+ 		}
+diff --git a/web/src/app/(main)/function/findings/detail/page.tsx b/web/src/app/(main)/function/findings/detail/page.tsx
+index ac22d2d7..2c000fa7 100644
+--- a/web/src/app/(main)/function/findings/detail/page.tsx
++++ b/web/src/app/(main)/function/findings/detail/page.tsx
+@@ -13,6 +13,7 @@ import { toast } from "sonner";
+ 
+ import { CopyButton } from "@/components/copy-button";
+ import { FindingRetestPanel } from "@/components/finding-retest-panel";
++import { FindingReproductionEditor } from "@/components/finding-reproduction-editor";
+ import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
+ import { Markdown } from "@/components/markdown";
+ import { StatusBadge } from "@/components/status-badge";
+@@ -244,6 +245,15 @@ function FindingDetailInner() {
+                 readOnly={finding.inherited}
+                 onChanged={load}
+               />
++              <FindingReproductionEditor
++                key={id}
++                finding={finding}
++                contextTask={contextTaskId || undefined}
++                onSaved={(saved) => {
++                  setFinding(saved);
++                  load();
++                }}
++              />
+               {/* Below evidence: detailed report (rendered Markdown) */}
+               <Card>
+                 <CardHeader className="flex-row items-center justify-between">
+diff --git a/web/src/app/(main)/function/findings/page.tsx b/web/src/app/(main)/function/findings/page.tsx
+index 1a56c05b..a3884e6f 100644
+--- a/web/src/app/(main)/function/findings/page.tsx
++++ b/web/src/app/(main)/function/findings/page.tsx
+@@ -22,6 +22,8 @@ import {
+ } from "lucide-react";
+ import { toast } from "sonner";
+ 
++import { ReportTemplatePicker } from "@/components/report-template-manager";
++import type { ReportTemplate } from "@/lib/report-types";
+ import { FindingRetestDialog } from "@/components/finding-retest-dialog";
+ import { StatusBadge } from "@/components/status-badge";
+ import { TablePagination } from "@/components/table-pagination";
+@@ -240,7 +242,10 @@ export default function FindingsPage() {
+           sort?: unknown;
+         };
+         if (!new URLSearchParams(window.location.search).has("view")) {
+-          updateQuery({ view: FINDING_VIEWS.includes(parsed.view as FindingView) ? String(parsed.view) : "flat" }, "replace");
++          updateQuery(
++            { view: FINDING_VIEWS.includes(parsed.view as FindingView) ? String(parsed.view) : "flat" },
++            "replace",
++          );
+         }
+         if (parsed.severity === "all" || SEVERITIES.includes(parsed.severity as Severity)) {
+           setSeverity(parsed.severity as "all" | Severity);
+@@ -301,6 +306,7 @@ export default function FindingsPage() {
+   const [exportScope, setExportScope] = React.useState<"filtered" | "all" | "selected">("filtered");
+   const [exportFormat, setExportFormat] = React.useState<"md-single" | "md-zip" | "csv" | "json" | "docx">("md-single");
+   const [exporting, setExporting] = React.useState(false);
++  const [wordTemplate, setWordTemplate] = React.useState<ReportTemplate | null>(null);
+ 
+   const toggleSelected = React.useCallback((id: string, checked: boolean) => {
+     setSelectedIds((prev) => {
+@@ -333,6 +339,7 @@ export default function FindingsPage() {
+     try {
+       await api.exportFindings({
+         format: exportFormat,
++        template: wordTemplate,
+         scope: exportScope,
+         filters: {
+           severity,
+@@ -458,18 +465,7 @@ export default function FindingsPage() {
+       setAssetTree((current) => ({ ...current, loading: false }));
+       toast.error(t("Failed to load the asset tree: {error}", { error: (e as Error).message }));
+     }
+-  }, [
+-    company,
+-    filterFingerprint,
+-    reportState,
+-    severity,
+-    status,
+-    verificationStatus,
+-    vulnclass,
+-    task,
+-    query,
+-    sort,
+-  ]);
++  }, [company, filterFingerprint, reportState, severity, status, verificationStatus, vulnclass, task, query, sort]);
+ 
+   const refreshGroups = React.useCallback(async () => {
+     const requestFilter = filterFingerprint;
+@@ -1552,6 +1548,7 @@ export default function FindingsPage() {
+             </div>
+           </div>
+ 
++          {exportFormat === "docx" && <ReportTemplatePicker value={wordTemplate} onChange={setWordTemplate} />}
+           <DialogFooter>
+             <Button variant="outline" onClick={() => setExportOpen(false)} disabled={exporting}>
+               {t("Cancel")}
+diff --git a/web/src/app/(main)/function/reports/page.tsx b/web/src/app/(main)/function/reports/page.tsx
+new file mode 100644
+index 00000000..068191fe
+--- /dev/null
++++ b/web/src/app/(main)/function/reports/page.tsx
+@@ -0,0 +1,36 @@
++"use client";
++
++import * as React from "react";
++import { t } from "@/i18n";
++import { useQueryState } from "@/hooks/use-query-state";
++import { ReportTemplateManager } from "@/components/report-template-manager";
++import { FindingCaseManager } from "@/components/finding-case-manager";
++import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
++
++function ReportsPage() {
++  const [tab, setTab] = useQueryState("tab", "templates", ["templates", "cases"]);
++  return (
++    <div className="space-y-4 p-4 lg:p-6">
++      <h1 className="font-semibold text-2xl">{t("Reports and finding cases")}</h1>
++      <Tabs value={tab} onValueChange={setTab}>
++        <TabsList>
++          <TabsTrigger value="templates">{t("Word report templates")}</TabsTrigger>
++          <TabsTrigger value="cases">{t("Finding cases")}</TabsTrigger>
++        </TabsList>
++        <TabsContent value="templates">
++          <ReportTemplateManager />
++        </TabsContent>
++        <TabsContent value="cases">
++          <FindingCaseManager />
++        </TabsContent>
++      </Tabs>
++    </div>
++  );
++}
++export default function Page() {
++  return (
++    <React.Suspense fallback={<p className="p-6">{t("Loading...")}</p>}>
++      <ReportsPage />
++    </React.Suspense>
++  );
++}
+diff --git a/web/src/components/finding-case-manager.tsx b/web/src/components/finding-case-manager.tsx
+new file mode 100644
+index 00000000..9035ef4f
+--- /dev/null
++++ b/web/src/components/finding-case-manager.tsx
+@@ -0,0 +1,441 @@
++"use client";
++
++import * as React from "react";
++import Link from "next/link";
++import { toast } from "sonner";
++import { t, intlLocale } from "@/i18n";
++import { reportAPI } from "@/lib/report-api";
++import type { Finding } from "@/lib/types";
++import type {
++  FindingCase,
++  FindingCaseEvent,
++  FindingCasePage,
++  FindingCaseSuggestion,
++  ReportTemplate,
++} from "@/lib/report-types";
++import { Markdown } from "@/components/markdown";
++import { ReportTemplatePicker } from "@/components/report-template-manager";
++import { Button } from "@/components/ui/button";
++import { Badge } from "@/components/ui/badge";
++import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
++import { Input } from "@/components/ui/input";
++import { Label } from "@/components/ui/label";
++import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
++import { Textarea } from "@/components/ui/textarea";
++import { useQueryState } from "@/hooks/use-query-state";
++
++const failure = (err: unknown) => (err instanceof Error ? t(err.message) : t("Finding case operation failed"));
++
++export function FindingCaseManager() {
++  const [task, setTask] = useQueryState("task_id", "");
++  const [taskDraft, setTaskDraft] = React.useState(task);
++  const [query, setQuery] = React.useState("");
++  const [queryDraft, setQueryDraft] = React.useState("");
++  const [page, setPage] = React.useState(1);
++  const [list, setList] = React.useState<FindingCasePage | null>(null);
++  const [suggestions, setSuggestions] = React.useState<FindingCaseSuggestion[]>([]);
++  const [draft, setDraft] = React.useState<FindingCase | null>(null);
++  const [members, setMembers] = React.useState<Finding[]>([]);
++  const [events, setEvents] = React.useState<FindingCaseEvent[]>([]);
++  const [ids, setIDs] = React.useState("");
++  const [title, setTitle] = React.useState("");
++  const [reason, setReason] = React.useState("");
++  const [detachReason, setDetachReason] = React.useState("");
++  const [template, setTemplate] = React.useState<ReportTemplate | null>(null);
++  const [busy, setBusy] = React.useState(false);
++  const [error, setError] = React.useState("");
++  const sequence = React.useRef(0);
++  const load = React.useCallback(async () => {
++    const request = ++sequence.current;
++    try {
++      const [rows, pending] = await Promise.all([
++        reportAPI.cases(task, query, page),
++        task ? reportAPI.suggestions(task) : Promise.resolve([]),
++      ]);
++      if (sequence.current !== request) return;
++      setList(rows);
++      setSuggestions(pending);
++      setError("");
++    } catch (err) {
++      if (sequence.current === request) setError(failure(err));
++    }
++  }, [task, query, page]);
++  React.useEffect(() => {
++    void load();
++    return () => {
++      sequence.current++;
++    };
++  }, [load]);
++  async function open(id: string) {
++    const [detail, rows] = await Promise.all([reportAPI.case(id), reportAPI.members(id)]);
++    setDraft(detail.case);
++    setMembers(rows.items);
++    setEvents(detail.events);
++  }
++  async function action(run: () => Promise<void>) {
++    setBusy(true);
++    setError("");
++    try {
++      await run();
++      await load();
++    } catch (err) {
++      setError(failure(err));
++    } finally {
++      setBusy(false);
++    }
++  }
++  async function group(suggest: boolean) {
++    const selected = ids.split(/[\s,]+/).filter(Boolean);
++    if (!/^[1-9]\d*$/.test(task) || selected.length < 2 || selected.some((id) => !/^[1-9]\d*$/.test(id)))
++      throw new Error(t("Choose a source task and at least two valid finding IDs"));
++    const result = await reportAPI.merge(task, selected, title, reason, suggest);
++    if (result.case_id) await open(result.case_id);
++    toast.success(suggest ? t("Grouping suggestion saved") : t("Finding records grouped"));
++  }
++  return (
++    <div className="space-y-4">
++      {error && (
++        <p role="alert" className="rounded-md border border-destructive p-3 text-destructive text-sm">
++          {error}
++        </p>
++      )}
++      <Card>
++        <CardHeader>
++          <CardTitle>{t("Finding cases")}</CardTitle>
++          <CardDescription>
++            {t("Group repeated observations without changing original evidence, verification or severity.")}
++          </CardDescription>
++        </CardHeader>
++        <CardContent className="space-y-3">
++          <form
++            className="flex flex-wrap items-end gap-2"
++            onSubmit={(e) => {
++              e.preventDefault();
++              if (taskDraft && !/^[1-9]\d*$/.test(taskDraft)) {
++                setError(t("Invalid task ID"));
++                return;
++              }
++              setTask(taskDraft);
++              setQuery(queryDraft);
++              setPage(1);
++              setDraft(null);
++            }}
++          >
++            <div>
++              <Label htmlFor="case-task">{t("Source task ID")}</Label>
++              <Input
++                id="case-task"
++                value={taskDraft}
++                onChange={(e) => setTaskDraft(e.target.value)}
++                inputMode="numeric"
++              />
++            </div>
++            <div className="min-w-48 flex-1">
++              <Label htmlFor="case-query">{t("Search original findings")}</Label>
++              <Input id="case-query" value={queryDraft} onChange={(e) => setQueryDraft(e.target.value)} />
++            </div>
++            <Button type="submit" disabled={busy}>
++              {t("Apply")}
++            </Button>
++            <Button type="button" variant="outline" disabled={busy} onClick={() => void load()}>
++              {t("Refresh")}
++            </Button>
++          </form>
++          <div className="overflow-auto">
++            <table className="w-full text-left text-sm">
++              <thead>
++                <tr className="border-b">
++                  <th className="p-2">{t("Finding or case")}</th>
++                  <th className="p-2">{t("Original records")}</th>
++                  <th className="p-2">{t("Version")}</th>
++                  <th className="p-2">{t("Actions")}</th>
++                </tr>
++              </thead>
++              <tbody>
++                {list?.items.map((row) =>
++                  row.case ? (
++                    <tr key={`c:${row.case.id}`} className="border-b">
++                      <td className="p-2">
++                        {row.case.title}
++                        <span className="block text-muted-foreground text-xs">
++                          #{row.case.id} · {row.case.severity || t("Not assessed")}
++                        </span>
++                      </td>
++                      <td className="p-2">{row.case.count}</td>
++                      <td className="p-2">
++                        {row.case.version}
++                        {row.case.report_version !== row.case.version && (
++                          <Badge variant="outline" className="ml-2">
++                            {t("Report stale")}
++                          </Badge>
++                        )}
++                      </td>
++                      <td className="p-2">
++                        <Button
++                          variant="outline"
++                          size="sm"
++                          disabled={busy}
++                          onClick={() => void action(() => open(row.case!.id))}
++                        >
++                          {t("Open case")}
++                        </Button>
++                      </td>
++                    </tr>
++                  ) : row.finding ? (
++                    <tr key={`f:${row.finding.finding_id}`} className="border-b">
++                      <td className="p-2">
++                        <Link
++                          className="hover:underline"
++                          href={`/function/findings/detail?id=${row.finding.finding_id}`}
++                        >
++                          {row.finding.name || row.finding.vulnclass}
++                        </Link>
++                        <span className="block text-muted-foreground text-xs">
++                          #{row.finding.finding_id} · {row.finding.verification_status}
++                        </span>
++                      </td>
++                      <td className="p-2">1</td>
++                      <td className="p-2">{row.finding.evidence_version}</td>
++                      <td className="p-2">—</td>
++                    </tr>
++                  ) : null,
++                )}
++              </tbody>
++            </table>
++          </div>
++          <div className="flex items-center justify-between gap-2">
++            <p className="text-muted-foreground text-sm">
++              {list &&
++                t("{count} groups or independent findings; {reports} original records match", {
++                  count: list.total,
++                  reports: list.matching_reports,
++                })}
++            </p>
++            <div className="flex gap-2">
++              <Button size="sm" variant="outline" disabled={busy || page <= 1} onClick={() => setPage(page - 1)}>
++                {t("Previous")}
++              </Button>
++              <Button
++                size="sm"
++                variant="outline"
++                disabled={busy || !list || page * list.page_size >= list.total}
++                onClick={() => setPage(page + 1)}
++              >
++                {t("Next")}
++              </Button>
++            </div>
++          </div>
++        </CardContent>
++      </Card>
++      <Card>
++        <CardHeader>
++          <CardTitle>{t("Group original findings")}</CardTitle>
++          <CardDescription>
++            {t("Select the source task above. Use finding record IDs, and give an evidence-based common root cause.")}
++          </CardDescription>
++        </CardHeader>
++        <CardContent>
++          <fieldset disabled={busy} className="space-y-3">
++            <Label htmlFor="case-ids">{t("Finding record IDs (comma separated)")}</Label>
++            <Input id="case-ids" value={ids} onChange={(e) => setIDs(e.target.value)} />
++            <Label htmlFor="case-title">{t("Case title")}</Label>
++            <Input id="case-title" maxLength={500} value={title} onChange={(e) => setTitle(e.target.value)} />
++            <Label htmlFor="case-reason">{t("Grouping reason")}</Label>
++            <Textarea id="case-reason" maxLength={8000} value={reason} onChange={(e) => setReason(e.target.value)} />
++            <div className="flex flex-wrap gap-2">
++              <Button
++                disabled={!task || !title.trim() || !reason.trim()}
++                onClick={() => void action(() => group(false))}
++              >
++                {t("Merge original records")}
++              </Button>
++              <Button
++                variant="outline"
++                disabled={!task || !title.trim() || !reason.trim()}
++                onClick={() => void action(() => group(true))}
++              >
++                {t("Suggest group for review")}
++              </Button>
++            </div>
++          </fieldset>
++        </CardContent>
++      </Card>
++      {suggestions.length > 0 && (
++        <Card>
++          <CardHeader>
++            <CardTitle>{t("Grouping suggestions")}</CardTitle>
++          </CardHeader>
++          <CardContent className="space-y-3">
++            {suggestions.map((row) => (
++              <div key={row.id} className="space-y-2 rounded-md border p-3">
++                <p className="font-medium">{row.title}</p>
++                <p className="text-sm">{row.reason}</p>
++                <p className="text-muted-foreground text-sm">{row.finding_ids.join(", ")}</p>
++                <div className="flex gap-2">
++                  <Button
++                    size="sm"
++                    disabled={busy}
++                    onClick={() =>
++                      void action(async () => {
++                        await reportAPI.resolve(row.id, true);
++                      })
++                    }
++                  >
++                    {t("Accept group")}
++                  </Button>
++                  <Button
++                    size="sm"
++                    variant="outline"
++                    disabled={busy}
++                    onClick={() =>
++                      void action(async () => {
++                        await reportAPI.resolve(row.id, false);
++                      })
++                    }
++                  >
++                    {t("Reject group")}
++                  </Button>
++                </div>
++              </div>
++            ))}
++          </CardContent>
++        </Card>
++      )}
++      {draft && (
++        <Card>
++          <CardHeader>
++            <CardTitle>{draft.title}</CardTitle>
++            <CardDescription>
++              {t("Case version {version}; unified report version {reportVersion}", {
++                version: draft.version,
++                reportVersion: draft.report_version,
++              })}
++            </CardDescription>
++          </CardHeader>
++          <CardContent className="space-y-4">
++            {(draft.version !== draft.report_version || !draft.report) && (
++              <p role="status" className="rounded-md border p-3 text-sm">
++                {t("The unified report is missing or stale. Review original records before using it.")}
++              </p>
++            )}
++            <p className="text-muted-foreground text-sm">{draft.reason}</p>
++            <div className="space-y-2">
++              {members.map((f) => (
++                <div
++                  key={f.finding_id}
++                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3"
++                >
++                  <div>
++                    <Link className="font-medium hover:underline" href={`/function/findings/detail?id=${f.finding_id}`}>
++                      #{f.finding_id} {f.name || f.vulnclass}
++                    </Link>
++                    <p className="text-muted-foreground text-xs">
++                      {f.severity} · {f.verification_status} · {t("Evidence version")} {f.evidence_version}
++                    </p>
++                  </div>
++                  <Button
++                    size="sm"
++                    variant="outline"
++                    disabled={busy || !detachReason.trim()}
++                    onClick={() =>
++                      void action(async () => {
++                        await reportAPI.detach(draft, f.finding_id!, detachReason);
++                        await open(draft.id);
++                      })
++                    }
++                  >
++                    {t("Detach original record")}
++                  </Button>
++                </div>
++              ))}
++            </div>
++            <Label htmlFor="case-detach">{t("Reason for detaching an original record")}</Label>
++            <Input id="case-detach" value={detachReason} onChange={(e) => setDetachReason(e.target.value)} />
++            <fieldset disabled={busy || !draft.active} className="space-y-3">
++              <Label htmlFor="case-report-title">{t("Case title")}</Label>
++              <Input
++                id="case-report-title"
++                value={draft.title}
++                onChange={(e) => setDraft({ ...draft, title: e.target.value })}
++              />
++              <Label htmlFor="case-report-severity">{t("Unified severity")}</Label>
++              <Select
++                value={draft.severity || "unassessed"}
++                onValueChange={(severity) => setDraft({ ...draft, severity })}
++              >
++                <SelectTrigger id="case-report-severity">
++                  <SelectValue />
++                </SelectTrigger>
++                <SelectContent>
++                  <SelectItem value="unassessed" disabled>
++                    {t("Not assessed")}
++                  </SelectItem>
++                  {["critical", "high", "medium", "low"].map((level) => (
++                    <SelectItem key={level} value={level}>
++                      {t(level)}
++                    </SelectItem>
++                  ))}
++                </SelectContent>
++              </Select>
++              <Label htmlFor="case-severity-reason">{t("Severity rationale")}</Label>
++              <Textarea
++                id="case-severity-reason"
++                value={draft.severity_reason}
++                onChange={(e) => setDraft({ ...draft, severity_reason: e.target.value })}
++              />
++              <Label htmlFor="case-report">{t("Unified case report")}</Label>
++              <Textarea
++                id="case-report"
++                className="min-h-64 font-mono text-sm"
++                value={draft.report ?? ""}
++                onChange={(e) => setDraft({ ...draft, report: e.target.value })}
++              />
++              <Button
++                disabled={!draft.report?.trim() || !draft.severity || !draft.severity_reason.trim()}
++                onClick={() =>
++                  void action(async () => {
++                    await reportAPI.saveCaseReport(draft);
++                    await open(draft.id);
++                  })
++                }
++              >
++                {t("Save unified report")}
++              </Button>
++            </fieldset>
++            {draft.report && <Markdown text={draft.report} />}
++            <ReportTemplatePicker value={template} onChange={setTemplate} />
++            <div className="flex flex-wrap gap-2">
++              <Button
++                disabled={busy || !draft.active}
++                onClick={() => void action(() => reportAPI.exportCase(draft, "docx", template))}
++              >
++                {t("Export case to Word")}
++              </Button>
++              <Button
++                variant="outline"
++                disabled={busy || !draft.active}
++                onClick={() => void action(() => reportAPI.exportCase(draft, "md"))}
++              >
++                {t("Export case to Markdown")}
++              </Button>
++              <Button variant="outline" disabled={busy} onClick={() => void action(() => open(draft.id))}>
++                {t("Reload saved case")}
++              </Button>
++            </div>
++            <div className="space-y-2">
++              <h3 className="font-medium">{t("Case history")}</h3>
++              {events.map((event) => (
++                <div key={event.id} className="border-b py-2 text-sm">
++                  <p>
++                    {event.action} · {event.actor} · {new Date(event.created_at).toLocaleString(intlLocale)}
++                  </p>
++                  <p className="text-muted-foreground">{event.reason}</p>
++                </div>
++              ))}
++            </div>
++          </CardContent>
++        </Card>
++      )}
++    </div>
++  );
++}
+diff --git a/web/src/components/finding-reproduction-editor.tsx b/web/src/components/finding-reproduction-editor.tsx
+new file mode 100644
+index 00000000..f66f611d
+--- /dev/null
++++ b/web/src/components/finding-reproduction-editor.tsx
+@@ -0,0 +1,237 @@
++"use client";
++
++import * as React from "react";
++import { t } from "@/i18n";
++import { reportAPI } from "@/lib/report-api";
++import type { Finding } from "@/lib/types";
++import type { ReproductionStep, StructuredReproduction } from "@/lib/report-types";
++import { Button } from "@/components/ui/button";
++import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
++import { Input } from "@/components/ui/input";
++import { Label } from "@/components/ui/label";
++import { Textarea } from "@/components/ui/textarea";
++
++const step = (): ReproductionStep => ({
++  title: "",
++  request: "",
++  response: "",
++  expected: "",
++  proves: "",
++  traffic_ids: [],
++});
++const empty = (): StructuredReproduction => ({ entry_point: "", prerequisites: [], steps: [step()], provenance: "" });
++const fields = [
++  ["title", "Observed action"],
++  ["request", "Request or command"],
++  ["response", "Response or output"],
++  ["expected", "Expected observation"],
++  ["proves", "Proof and limitations"],
++  ["traffic_ids", "Bound traffic IDs (comma separated)"],
++] as const;
++
++export function FindingReproductionEditor({
++  finding,
++  contextTask,
++  onSaved,
++}: {
++  finding: Finding;
++  contextTask?: string;
++  onSaved: (finding: Finding) => void;
++}) {
++  const [draft, setDraft] = React.useState<StructuredReproduction>(() =>
++    structuredClone(finding.reproduction ?? empty()),
++  );
++  const [editing, setEditing] = React.useState(false);
++  const [busy, setBusy] = React.useState(false);
++  const [error, setError] = React.useState("");
++  const previousVersion = React.useRef(finding.evidence_version);
++  React.useEffect(() => {
++    if (previousVersion.current !== finding.evidence_version) {
++      previousVersion.current = finding.evidence_version;
++      if (editing) setError(t("Evidence changed while editing. Reload the saved steps before saving again."));
++      else setDraft(structuredClone(finding.reproduction ?? empty()));
++    }
++  }, [finding.evidence_version, finding.reproduction, editing]);
++  const editVersion = React.useRef(finding.evidence_version);
++  async function save() {
++    setBusy(true);
++    setError("");
++    try {
++      const saved = await reportAPI.saveReproduction(
++        { ...finding, evidence_version: editVersion.current },
++        draft,
++        contextTask,
++      );
++      setEditing(false);
++      setDraft(structuredClone(saved.reproduction ?? empty()));
++      onSaved(saved);
++    } catch (err) {
++      setError(err instanceof Error ? t(err.message) : t("Failed to save reproduction"));
++    } finally {
++      setBusy(false);
++    }
++  }
++  function update(index: number, key: keyof ReproductionStep, value: string) {
++    setDraft((d) => ({
++      ...d,
++      steps: d.steps.map((s, i) =>
++        i === index
++          ? {
++              ...s,
++              [key]:
++                key === "traffic_ids"
++                  ? value
++                      .split(",")
++                      .map((v) => v.trim())
++                      .filter(Boolean)
++                  : value,
++            }
++          : s,
++      ),
++    }));
++  }
++  return (
++    <Card>
++      <CardHeader>
++        <CardTitle>{t("Structured reproduction")}</CardTitle>
++        <CardDescription>
++          {t(
++            "Record observed actions and existing evidence. Saving steps does not verify the finding or run commands.",
++          )}
++        </CardDescription>
++      </CardHeader>
++      <CardContent className="space-y-3">
++        {error && (
++          <p role="alert" className="text-destructive text-sm">
++            {error}
++          </p>
++        )}
++        {!editing ? (
++          <>
++            {finding.reproduction ? (
++              <>
++                <p className="break-words text-sm">{finding.reproduction.entry_point}</p>
++                {finding.reproduction.prerequisites?.map((value, i) => (
++                  <p key={i} className="text-muted-foreground text-sm">
++                    {value}
++                  </p>
++                ))}
++                {finding.reproduction.steps.map((s, i) => (
++                  <div key={i} className="space-y-2 rounded-md border p-3">
++                    <p className="font-medium">
++                      {i + 1}. {s.title}
++                    </p>
++                    {fields
++                      .filter(([key]) => key !== "title")
++                      .map(([key, label]) => {
++                        const value = key === "traffic_ids" ? s.traffic_ids?.join(", ") : s[key];
++                        return value ? (
++                          <div key={key}>
++                            <p className="text-muted-foreground text-xs">{t(label)}</p>
++                            <pre className="whitespace-pre-wrap break-words text-sm">{value}</pre>
++                          </div>
++                        ) : null;
++                      })}
++                  </div>
++                ))}
++                <p className="text-muted-foreground text-sm">{finding.reproduction.provenance}</p>
++              </>
++            ) : (
++              <p className="text-muted-foreground text-sm">{t("No structured reproduction saved")}</p>
++            )}
++            {!finding.inherited && (
++              <Button
++                variant="outline"
++                onClick={() => {
++                  editVersion.current = finding.evidence_version;
++                  setDraft(structuredClone(finding.reproduction ?? empty()));
++                  setError("");
++                  setEditing(true);
++                }}
++              >
++                {t("Edit saved steps")}
++              </Button>
++            )}
++          </>
++        ) : (
++          <fieldset disabled={busy} className="space-y-3">
++            <Label htmlFor="repro-entry">{t("Entry point")}</Label>
++            <Input
++              id="repro-entry"
++              maxLength={2000}
++              value={draft.entry_point}
++              onChange={(e) => setDraft({ ...draft, entry_point: e.target.value })}
++            />
++            <Label htmlFor="repro-preconditions">{t("Prerequisites (one per line)")}</Label>
++            <Textarea
++              id="repro-preconditions"
++              value={draft.prerequisites.join("\n")}
++              onChange={(e) => setDraft({ ...draft, prerequisites: e.target.value.split("\n").filter(Boolean) })}
++            />
++            {draft.steps.map((s, i) => (
++              <div key={i} className="space-y-2 rounded-md border p-3">
++                <p className="font-medium">{t("Step {number}", { number: i + 1 })}</p>
++                {fields.map(([key, label]) => (
++                  <div key={key}>
++                    <Label htmlFor={`repro-${i}-${key}`}>{t(label)}</Label>
++                    <Textarea
++                      id={`repro-${i}-${key}`}
++                      value={key === "traffic_ids" ? (s.traffic_ids?.join(", ") ?? "") : s[key]}
++                      onChange={(e) => update(i, key, e.target.value)}
++                    />
++                  </div>
++                ))}
++                <Button
++                  size="sm"
++                  variant="ghost"
++                  disabled={draft.steps.length <= 1}
++                  onClick={() => setDraft({ ...draft, steps: draft.steps.filter((_, n) => n !== i) })}
++                >
++                  {t("Remove step")}
++                </Button>
++              </div>
++            ))}
++            <Button
++              variant="outline"
++              disabled={draft.steps.length >= 32}
++              onClick={() => setDraft({ ...draft, steps: [...draft.steps, step()] })}
++            >
++              {t("Add step")}
++            </Button>
++            <Label htmlFor="repro-source">{t("Observation source")}</Label>
++            <Textarea
++              id="repro-source"
++              maxLength={4000}
++              value={draft.provenance}
++              onChange={(e) => setDraft({ ...draft, provenance: e.target.value })}
++            />
++            <div className="flex flex-wrap gap-2">
++              <Button disabled={draft.steps.some((s) => !s.title.trim())} onClick={() => void save()}>
++                {t("Save")}
++              </Button>
++              <Button
++                variant="outline"
++                onClick={() => {
++                  setEditing(false);
++                  setError("");
++                }}
++              >
++                {t("Cancel")}
++              </Button>
++              <Button
++                variant="ghost"
++                onClick={() => {
++                  editVersion.current = finding.evidence_version;
++                  setDraft(structuredClone(finding.reproduction ?? empty()));
++                  setError("");
++                }}
++              >
++                {t("Reload saved steps")}
++              </Button>
++            </div>
++          </fieldset>
++        )}
++      </CardContent>
++    </Card>
++  );
++}
+diff --git a/web/src/components/report-template-manager.tsx b/web/src/components/report-template-manager.tsx
+new file mode 100644
+index 00000000..d7757071
+--- /dev/null
++++ b/web/src/components/report-template-manager.tsx
+@@ -0,0 +1,237 @@
++"use client";
++
++import * as React from "react";
++import { toast } from "sonner";
++import { t } from "@/i18n";
++import { reportAPI } from "@/lib/report-api";
++import type { ReportTemplate } from "@/lib/report-types";
++import { Button } from "@/components/ui/button";
++import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
++import { Input } from "@/components/ui/input";
++import { Label } from "@/components/ui/label";
++import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
++
++const empty = (): ReportTemplate => ({
++  id: 0,
++  version: 0,
++  name: "",
++  title: "",
++  company: "",
++  client: "",
++  project: "",
++  personnel: "",
++  locale: "en",
++  footer: "",
++  logo: "",
++});
++const fields = [
++  ["name", "Template name"],
++  ["title", "Report title"],
++  ["company", "Prepared by"],
++  ["client", "Client"],
++  ["project", "Project"],
++  ["personnel", "Personnel"],
++  ["footer", "Footer text"],
++] as const;
++
++export function ReportTemplateManager() {
++  const [items, setItems] = React.useState<ReportTemplate[]>([]);
++  const [draft, setDraft] = React.useState<ReportTemplate>(empty);
++  const [busy, setBusy] = React.useState(false);
++  const [error, setError] = React.useState("");
++  const load = React.useCallback(async () => {
++    try {
++      setItems(await reportAPI.templates());
++      setError("");
++    } catch (err) {
++      setError(err instanceof Error ? t(err.message) : t("Failed to load report templates"));
++    }
++  }, []);
++  React.useEffect(() => {
++    void load();
++  }, [load]);
++  async function action(run: () => Promise<void>) {
++    setBusy(true);
++    setError("");
++    try {
++      await run();
++      await load();
++    } catch (err) {
++      setError(err instanceof Error ? t(err.message) : t("Report template operation failed"));
++    } finally {
++      setBusy(false);
++    }
++  }
++  async function logo(file?: File) {
++    if (!file) return;
++    if (file.size > 256 * 1024 || !["image/png", "image/jpeg"].includes(file.type)) {
++      setError(t("Logo must be a PNG or JPEG no larger than 256 KiB"));
++      return;
++    }
++    const bytes = new Uint8Array(await file.arrayBuffer());
++    let binary = "";
++    for (const byte of bytes) binary += String.fromCharCode(byte);
++    setDraft((row) => ({ ...row, logo: btoa(binary) }));
++  }
++  return (
++    <Card>
++      <CardHeader>
++        <CardTitle>{t("Word report templates")}</CardTitle>
++        <CardDescription>
++          {t("Save display metadata and a logo for Word exports. Template changes use version checks.")}
++        </CardDescription>
++      </CardHeader>
++      <CardContent className="space-y-4">
++        {error && (
++          <p role="alert" className="text-destructive text-sm">
++            {error}
++          </p>
++        )}
++        <div className="flex flex-wrap gap-2">
++          <Button disabled={busy} variant="outline" onClick={() => setDraft(empty())}>
++            {t("New template")}
++          </Button>
++          {items.map((row) => (
++            <Button
++              key={row.id}
++              disabled={busy}
++              variant={row.id === draft.id ? "default" : "outline"}
++              onClick={() => {
++                setDraft(row);
++                setError("");
++              }}
++            >
++              {row.name} · {row.version}
++            </Button>
++          ))}
++        </div>
++        <fieldset disabled={busy} className="space-y-3">
++          <div className="grid gap-3 md:grid-cols-2">
++            {fields.map(([key, label]) => (
++              <div key={key}>
++                <Label htmlFor={`report-template-${key}`}>{t(label)}</Label>
++                <Input
++                  id={`report-template-${key}`}
++                  value={draft[key]}
++                  onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
++                />
++              </div>
++            ))}
++          </div>
++          <Label htmlFor="report-template-locale">{t("Report locale")}</Label>
++          <Select value={draft.locale || "en"} onValueChange={(locale) => setDraft({ ...draft, locale })}>
++            <SelectTrigger id="report-template-locale">
++              <SelectValue />
++            </SelectTrigger>
++            <SelectContent>
++              <SelectItem value="en">English</SelectItem>
++              <SelectItem value="zh-CN">简体中文</SelectItem>
++              <SelectItem value="tr">Türkçe</SelectItem>
++              <SelectItem value="vi">Tiếng Việt</SelectItem>
++            </SelectContent>
++          </Select>
++          <Label htmlFor="report-template-logo">{t("Report logo")}</Label>
++          <Input
++            id="report-template-logo"
++            type="file"
++            accept="image/png,image/jpeg"
++            onChange={(e) => {
++              void logo(e.target.files?.[0]).catch((err) => setError(String(err)));
++              e.target.value = "";
++            }}
++          />
++          {draft.logo && (
++            <div className="flex items-center gap-3">
++              <img
++                alt={t("Report logo")}
++                className="max-h-20 max-w-64 object-contain"
++                src={`data:image/${draft.logo.startsWith("/9j/") ? "jpeg" : "png"};base64,${draft.logo}`}
++              />
++              <Button variant="ghost" onClick={() => setDraft({ ...draft, logo: "" })}>
++                {t("Remove logo")}
++              </Button>
++            </div>
++          )}
++          <div className="flex gap-2">
++            <Button
++              disabled={!draft.name.trim()}
++              onClick={() =>
++                void action(async () => {
++                  setDraft(await reportAPI.saveTemplate(draft));
++                  toast.success(t("Report template saved"));
++                })
++              }
++            >
++              {t("Save")}
++            </Button>
++            {draft.id > 0 && (
++              <Button
++                variant="destructive"
++                onClick={() => {
++                  if (window.confirm(t("Delete this report template?")))
++                    void action(async () => {
++                      await reportAPI.deleteTemplate(draft);
++                      setDraft(empty());
++                    });
++                }}
++              >
++                {t("Delete")}
++              </Button>
++            )}
++          </div>
++        </fieldset>
++      </CardContent>
++    </Card>
++  );
++}
++
++export function ReportTemplatePicker({
++  value,
++  onChange,
++}: {
++  value: ReportTemplate | null;
++  onChange: (row: ReportTemplate | null) => void;
++}) {
++  const [items, setItems] = React.useState<ReportTemplate[]>([]);
++  const [error, setError] = React.useState("");
++  React.useEffect(() => {
++    let active = true;
++    reportAPI
++      .templates()
++      .then((rows) => {
++        if (active) setItems(rows);
++      })
++      .catch((err) => {
++        if (active) setError(err instanceof Error ? t(err.message) : t("Failed to load report templates"));
++      });
++    return () => {
++      active = false;
++    };
++  }, []);
++  return (
++    <div className="space-y-2">
++      <Label htmlFor="word-template-choice">{t("Word report template")}</Label>
++      <Select
++        value={value ? `${value.id}:${value.version}` : "default"}
++        onValueChange={(key) => onChange(items.find((row) => `${row.id}:${row.version}` === key) ?? null)}
++      >
++        <SelectTrigger id="word-template-choice">
++          <SelectValue />
++        </SelectTrigger>
++        <SelectContent>
++          <SelectItem value="default">{t("Default report template")}</SelectItem>
++          {items.map((row) => (
++            <SelectItem key={row.id} value={`${row.id}:${row.version}`}>
++              {row.name} · {row.version}
++            </SelectItem>
++          ))}
++        </SelectContent>
++      </Select>
++      {error && (
++        <p role="alert" className="text-destructive text-sm">
++          {error}
++        </p>
++      )}
++    </div>
++  );
++}
+diff --git a/web/src/i18n/locales/tr.json b/web/src/i18n/locales/tr.json
+index faa82191..dd4369b4 100644
+--- a/web/src/i18n/locales/tr.json
++++ b/web/src/i18n/locales/tr.json
+@@ -3057,5 +3057,81 @@
+   "History": "Geçmiş",
+   "Action": "Eylem",
+   "Result": "Sonuç",
+-  "Timezone": "Saat dilimi"
++  "Timezone": "Saat dilimi",
++  "Structured reproduction": "Yapılandırılmış yeniden üretim",
++  "Record observed actions and existing evidence. Saving steps does not verify the finding or run commands.": "Gözlenen işlemleri ve mevcut kanıtları kaydedin. Adımları kaydetmek bulguyu doğrulamaz veya komut çalıştırmaz.",
++  "Evidence changed while editing. Reload the saved steps before saving again.": "Düzenleme sırasında kanıt değişti. Kaydetmeden önce kayıtlı adımları yeniden yükleyin.",
++  "Failed to save reproduction": "Yeniden üretim kaydedilemedi",
++  "No structured reproduction saved": "Kayıtlı yapılandırılmış yeniden üretim yok",
++  "Edit saved steps": "Kayıtlı adımları düzenle",
++  "Entry point": "Giriş noktası",
++  "Prerequisites (one per line)": "Ön koşullar (her satıra bir tane)",
++  "Observed action": "Gözlenen işlem",
++  "Request or command": "İstek veya komut",
++  "Response or output": "Yanıt veya çıktı",
++  "Expected observation": "Beklenen gözlem",
++  "Proof and limitations": "Kanıt ve sınırlamalar",
++  "Bound traffic IDs (comma separated)": "Bağlı trafik kimlikleri (virgülle ayrılmış)",
++  "Step {number}": "Adım {number}",
++  "Remove step": "Adımı kaldır",
++  "Add step": "Adım ekle",
++  "Observation source": "Gözlem kaynağı",
++  "Reload saved steps": "Kayıtlı adımları yeniden yükle",
++  "Word report templates": "Word rapor şablonları",
++  "Save display metadata and a logo for Word exports. Template changes use version checks.": "Word dışa aktarmaları için bilgileri ve logoyu kaydedin. Şablon değişiklikleri sürüm denetimi kullanır.",
++  "Report title": "Rapor başlığı",
++  "Prepared by": "Hazırlayan",
++  "Client": "Müşteri",
++  "Project": "Proje",
++  "Personnel": "Personel",
++  "Footer text": "Alt bilgi metni",
++  "New template": "Yeni şablon",
++  "Report locale": "Rapor dili",
++  "Report logo": "Rapor logosu",
++  "Remove logo": "Logoyu kaldır",
++  "Logo must be a PNG or JPEG no larger than 256 KiB": "Logo, en fazla 256 KiB boyutunda PNG veya JPEG olmalıdır",
++  "Report template saved": "Rapor şablonu kaydedildi",
++  "Delete this report template?": "Bu rapor şablonu silinsin mi?",
++  "Word report template": "Word rapor şablonu",
++  "Default report template": "Varsayılan rapor şablonu",
++  "Failed to load report templates": "Rapor şablonları yüklenemedi",
++  "Report template operation failed": "Rapor şablonu işlemi başarısız",
++  "Finding case operation failed": "Bulgu grubu işlemi başarısız",
++  "Case export failed": "Grup dışa aktarılamadı",
++  "Reports and finding cases": "Raporlar ve bulgu grupları",
++  "Finding cases": "Bulgu grupları",
++  "Group repeated observations without changing original evidence, verification or severity.": "Tekrarlanan gözlemleri özgün kanıt, doğrulama veya önem derecesini değiştirmeden gruplayın.",
++  "Source task ID": "Kaynak görev kimliği",
++  "Search original findings": "Özgün bulguları ara",
++  "Finding or case": "Bulgu veya grup",
++  "Original records": "Özgün kayıtlar",
++  "Report stale": "Rapor güncel değil",
++  "Open case": "Grubu aç",
++  "{count} groups or independent findings; {reports} original records match": "{count} grup veya bağımsız bulgu; {reports} özgün kayıt eşleşti",
++  "Group original findings": "Özgün bulguları grupla",
++  "Select the source task above. Use finding record IDs, and give an evidence-based common root cause.": "Yukarıda kaynak görevi seçin. Bulgu kaydı kimliklerini kullanın ve kanıta dayalı ortak kök nedeni belirtin.",
++  "Finding record IDs (comma separated)": "Bulgu kaydı kimlikleri (virgülle ayrılmış)",
++  "Case title": "Grup başlığı",
++  "Grouping reason": "Gruplama gerekçesi",
++  "Merge original records": "Özgün kayıtları birleştir",
++  "Suggest group for review": "İnceleme için grup öner",
++  "Choose a source task and at least two valid finding IDs": "Bir kaynak görev ve en az iki geçerli bulgu kimliği seçin",
++  "Grouping suggestion saved": "Gruplama önerisi kaydedildi",
++  "Finding records grouped": "Bulgu kayıtları gruplandı",
++  "Grouping suggestions": "Gruplama önerileri",
++  "Accept group": "Grubu kabul et",
++  "Reject group": "Grubu reddet",
++  "Case version {version}; unified report version {reportVersion}": "Grup sürümü {version}; birleşik rapor sürümü {reportVersion}",
++  "The unified report is missing or stale. Review original records before using it.": "Birleşik rapor eksik veya güncel değil. Kullanmadan önce özgün kayıtları inceleyin.",
++  "Detach original record": "Özgün kaydı ayır",
++  "Reason for detaching an original record": "Özgün kaydı ayırma gerekçesi",
++  "Unified severity": "Birleşik önem derecesi",
++  "Severity rationale": "Önem derecesi gerekçesi",
++  "Unified case report": "Birleşik grup raporu",
++  "Save unified report": "Birleşik raporu kaydet",
++  "Export case to Word": "Grubu Word olarak dışa aktar",
++  "Export case to Markdown": "Grubu Markdown olarak dışa aktar",
++  "Reload saved case": "Kayıtlı grubu yeniden yükle",
++  "Case history": "Grup geçmişi",
++  "Evidence version": "Kanıt sürümü"
+ }
+diff --git a/web/src/i18n/locales/vi.json b/web/src/i18n/locales/vi.json
+index 43d45f5e..830c084c 100644
+--- a/web/src/i18n/locales/vi.json
++++ b/web/src/i18n/locales/vi.json
+@@ -3057,5 +3057,81 @@
+   "History": "Lịch sử",
+   "Action": "Hành động",
+   "Result": "Kết quả",
+-  "Timezone": "Múi giờ"
++  "Timezone": "Múi giờ",
++  "Structured reproduction": "Tái hiện có cấu trúc",
++  "Record observed actions and existing evidence. Saving steps does not verify the finding or run commands.": "Ghi lại thao tác đã quan sát và bằng chứng có sẵn. Lưu các bước không xác minh phát hiện hay chạy lệnh.",
++  "Evidence changed while editing. Reload the saved steps before saving again.": "Bằng chứng đã thay đổi khi chỉnh sửa. Hãy tải lại các bước đã lưu trước khi lưu tiếp.",
++  "Failed to save reproduction": "Không lưu được các bước tái hiện",
++  "No structured reproduction saved": "Chưa lưu bước tái hiện có cấu trúc",
++  "Edit saved steps": "Sửa các bước đã lưu",
++  "Entry point": "Điểm vào",
++  "Prerequisites (one per line)": "Điều kiện tiên quyết (mỗi dòng một mục)",
++  "Observed action": "Thao tác đã quan sát",
++  "Request or command": "Yêu cầu hoặc lệnh",
++  "Response or output": "Phản hồi hoặc đầu ra",
++  "Expected observation": "Hiện tượng mong đợi",
++  "Proof and limitations": "Bằng chứng và giới hạn",
++  "Bound traffic IDs (comma separated)": "ID lưu lượng đã liên kết (phân cách bằng dấu phẩy)",
++  "Step {number}": "Bước {number}",
++  "Remove step": "Xóa bước",
++  "Add step": "Thêm bước",
++  "Observation source": "Nguồn quan sát",
++  "Reload saved steps": "Tải lại các bước đã lưu",
++  "Word report templates": "Mẫu báo cáo Word",
++  "Save display metadata and a logo for Word exports. Template changes use version checks.": "Lưu thông tin và biểu trưng để xuất Word. Thay đổi mẫu được kiểm tra phiên bản.",
++  "Report title": "Tiêu đề báo cáo",
++  "Prepared by": "Đơn vị thực hiện",
++  "Client": "Khách hàng",
++  "Project": "Dự án",
++  "Personnel": "Nhân sự",
++  "Footer text": "Nội dung chân trang",
++  "New template": "Mẫu mới",
++  "Report locale": "Ngôn ngữ báo cáo",
++  "Report logo": "Biểu trưng báo cáo",
++  "Remove logo": "Xóa biểu trưng",
++  "Logo must be a PNG or JPEG no larger than 256 KiB": "Biểu trưng phải là PNG hoặc JPEG không quá 256 KiB",
++  "Report template saved": "Đã lưu mẫu báo cáo",
++  "Delete this report template?": "Xóa mẫu báo cáo này?",
++  "Word report template": "Mẫu báo cáo Word",
++  "Default report template": "Mẫu báo cáo mặc định",
++  "Failed to load report templates": "Không tải được mẫu báo cáo",
++  "Report template operation failed": "Thao tác mẫu báo cáo thất bại",
++  "Finding case operation failed": "Thao tác nhóm phát hiện thất bại",
++  "Case export failed": "Xuất nhóm thất bại",
++  "Reports and finding cases": "Báo cáo và nhóm phát hiện",
++  "Finding cases": "Nhóm phát hiện",
++  "Group repeated observations without changing original evidence, verification or severity.": "Nhóm các quan sát lặp lại, giữ nguyên bằng chứng, xác minh và mức độ gốc.",
++  "Source task ID": "ID tác vụ nguồn",
++  "Search original findings": "Tìm phát hiện gốc",
++  "Finding or case": "Phát hiện hoặc nhóm",
++  "Original records": "Bản ghi gốc",
++  "Report stale": "Báo cáo đã cũ",
++  "Open case": "Mở nhóm",
++  "{count} groups or independent findings; {reports} original records match": "{count} nhóm hoặc phát hiện độc lập; khớp {reports} bản ghi gốc",
++  "Group original findings": "Nhóm các phát hiện gốc",
++  "Select the source task above. Use finding record IDs, and give an evidence-based common root cause.": "Chọn tác vụ nguồn ở trên. Dùng ID bản ghi phát hiện và nêu nguyên nhân chung dựa trên bằng chứng.",
++  "Finding record IDs (comma separated)": "ID bản ghi phát hiện (phân cách bằng dấu phẩy)",
++  "Case title": "Tiêu đề nhóm",
++  "Grouping reason": "Lý do nhóm",
++  "Merge original records": "Gộp bản ghi gốc",
++  "Suggest group for review": "Đề xuất nhóm để xem xét",
++  "Choose a source task and at least two valid finding IDs": "Chọn tác vụ nguồn và ít nhất hai ID phát hiện hợp lệ",
++  "Grouping suggestion saved": "Đã lưu đề xuất nhóm",
++  "Finding records grouped": "Đã nhóm các bản ghi phát hiện",
++  "Grouping suggestions": "Đề xuất nhóm",
++  "Accept group": "Chấp nhận nhóm",
++  "Reject group": "Từ chối nhóm",
++  "Case version {version}; unified report version {reportVersion}": "Phiên bản nhóm {version}; phiên bản báo cáo tổng hợp {reportVersion}",
++  "The unified report is missing or stale. Review original records before using it.": "Báo cáo tổng hợp chưa có hoặc đã cũ. Hãy xem bản ghi gốc trước khi sử dụng.",
++  "Detach original record": "Tách bản ghi gốc",
++  "Reason for detaching an original record": "Lý do tách bản ghi gốc",
++  "Unified severity": "Mức độ tổng hợp",
++  "Severity rationale": "Cơ sở đánh giá mức độ",
++  "Unified case report": "Báo cáo nhóm tổng hợp",
++  "Save unified report": "Lưu báo cáo tổng hợp",
++  "Export case to Word": "Xuất nhóm sang Word",
++  "Export case to Markdown": "Xuất nhóm sang Markdown",
++  "Reload saved case": "Tải lại nhóm đã lưu",
++  "Case history": "Lịch sử nhóm",
++  "Evidence version": "Phiên bản bằng chứng"
+ }
+diff --git a/web/src/i18n/locales/zh-CN.json b/web/src/i18n/locales/zh-CN.json
+index 703bd728..cdc7ebf9 100644
+--- a/web/src/i18n/locales/zh-CN.json
++++ b/web/src/i18n/locales/zh-CN.json
+@@ -3057,5 +3057,81 @@
+   "History": "历史",
+   "Action": "动作",
+   "Result": "结果",
+-  "Timezone": "时区"
++  "Timezone": "时区",
++  "Structured reproduction": "结构化复现",
++  "Record observed actions and existing evidence. Saving steps does not verify the finding or run commands.": "记录已观察到的操作和已有证据；保存不会确认漏洞或执行命令。",
++  "Evidence changed while editing. Reload the saved steps before saving again.": "编辑期间证据已变化，请先重新加载已保存步骤。",
++  "Failed to save reproduction": "保存复现步骤失败",
++  "No structured reproduction saved": "尚未保存结构化复现",
++  "Edit saved steps": "编辑已保存步骤",
++  "Entry point": "复现入口",
++  "Prerequisites (one per line)": "前置条件（每行一条）",
++  "Observed action": "已观察操作",
++  "Request or command": "请求或命令",
++  "Response or output": "响应或输出",
++  "Expected observation": "预期现象",
++  "Proof and limitations": "证明内容与局限",
++  "Bound traffic IDs (comma separated)": "已绑定流量 ID（逗号分隔）",
++  "Step {number}": "步骤 {number}",
++  "Remove step": "移除步骤",
++  "Add step": "添加步骤",
++  "Observation source": "观察来源",
++  "Reload saved steps": "重新加载已保存步骤",
++  "Word report templates": "Word 报告模板",
++  "Save display metadata and a logo for Word exports. Template changes use version checks.": "保存 Word 导出的封面信息与标志；修改模板时校验版本。",
++  "Report title": "报告标题",
++  "Prepared by": "编制单位",
++  "Client": "委托单位",
++  "Project": "项目",
++  "Personnel": "项目人员",
++  "Footer text": "页脚文字",
++  "New template": "新建模板",
++  "Report locale": "报告语言",
++  "Report logo": "报告标志",
++  "Remove logo": "移除标志",
++  "Logo must be a PNG or JPEG no larger than 256 KiB": "标志须为不超过 256 KiB 的 PNG 或 JPEG 图片",
++  "Report template saved": "报告模板已保存",
++  "Delete this report template?": "删除此报告模板？",
++  "Word report template": "Word 报告模板",
++  "Default report template": "默认报告模板",
++  "Failed to load report templates": "加载报告模板失败",
++  "Report template operation failed": "报告模板操作失败",
++  "Finding case operation failed": "发现案例操作失败",
++  "Case export failed": "导出案例失败",
++  "Reports and finding cases": "报告与发现案例",
++  "Finding cases": "发现案例",
++  "Group repeated observations without changing original evidence, verification or severity.": "归并重复观察，保留原始证据、验证状态和评级。",
++  "Source task ID": "来源任务 ID",
++  "Search original findings": "搜索原始上报",
++  "Finding or case": "发现或案例",
++  "Original records": "原始上报",
++  "Report stale": "报告已过期",
++  "Open case": "打开案例",
++  "{count} groups or independent findings; {reports} original records match": "{count} 个案例或独立发现；匹配 {reports} 条原始上报",
++  "Group original findings": "归并原始上报",
++  "Select the source task above. Use finding record IDs, and give an evidence-based common root cause.": "先选择来源任务，填写独立发现记录 ID，并给出基于证据的共同根因。",
++  "Finding record IDs (comma separated)": "发现记录 ID（逗号分隔）",
++  "Case title": "案例标题",
++  "Grouping reason": "归并理由",
++  "Merge original records": "归并原始上报",
++  "Suggest group for review": "提交疑似分组",
++  "Choose a source task and at least two valid finding IDs": "请选择来源任务，并填写至少两个有效发现 ID",
++  "Grouping suggestion saved": "分组建议已保存",
++  "Finding records grouped": "发现记录已归并",
++  "Grouping suggestions": "分组建议",
++  "Accept group": "确认分组",
++  "Reject group": "否决分组",
++  "Case version {version}; unified report version {reportVersion}": "案例版本 {version}；统一报告版本 {reportVersion}",
++  "The unified report is missing or stale. Review original records before using it.": "统一报告尚未生成或已过期，使用前请核对原始上报。",
++  "Detach original record": "移出原始上报",
++  "Reason for detaching an original record": "移出原始上报的理由",
++  "Unified severity": "统一评级",
++  "Severity rationale": "评级依据",
++  "Unified case report": "统一案例报告",
++  "Save unified report": "保存统一报告",
++  "Export case to Word": "导出案例为 Word",
++  "Export case to Markdown": "导出案例为 Markdown",
++  "Reload saved case": "重新加载已保存案例",
++  "Case history": "案例历史",
++  "Evidence version": "证据版本"
+ }
+diff --git a/web/src/lib/api.ts b/web/src/lib/api.ts
+index b73e7bfa..eaaf099a 100644
+--- a/web/src/lib/api.ts
++++ b/web/src/lib/api.ts
+@@ -285,34 +285,55 @@ function interceptPageQuery(page: number, size: number, filter: InterceptApprova
+ }
+ 
+ export const api = {
+-  references: (task = 0, all = false) => get<{items: ReferenceDocument[]}>(`/references?task_id=${task}&all=${all}`),
++  references: (task = 0, all = false) => get<{ items: ReferenceDocument[] }>(`/references?task_id=${task}&all=${all}`),
+   referenceInfo: () => get<ReferenceInfo>("/references/config"),
+   referenceGet: (id: number) => get<ReferenceDocument>(`/references/${id}`),
+-  referenceSave: (doc: ReferenceDocument) => doc.id > 0 ? put<ReferenceDocument>(`/references/${doc.id}`, doc) : post<ReferenceDocument>("/references", doc),
+-  referenceDelete: (id: number, version: number) => del<{deleted: boolean}>(`/references/${id}?version=${version}`),
+-  referenceSearch: (task: number, query: string, topK = 5) => post<ReferenceResult>("/references/search", {task_id: task, query, top_k: topK}),
+-  referenceIndex: (id: number, version: number, epoch: number) => post<{indexed: boolean}>(`/references/${id}/index`, {version, epoch}),
+-  referenceSaveConfig: (config: Pick<ReferenceConfig,"enabled"|"base_url"|"model"|"dimension"|"epoch"> & {api_key?: string}) => put<ReferenceConfig>("/references/config", config),
++  referenceSave: (doc: ReferenceDocument) =>
++    doc.id > 0 ? put<ReferenceDocument>(`/references/${doc.id}`, doc) : post<ReferenceDocument>("/references", doc),
++  referenceDelete: (id: number, version: number) => del<{ deleted: boolean }>(`/references/${id}?version=${version}`),
++  referenceSearch: (task: number, query: string, topK = 5) =>
++    post<ReferenceResult>("/references/search", { task_id: task, query, top_k: topK }),
++  referenceIndex: (id: number, version: number, epoch: number) =>
++    post<{ indexed: boolean }>(`/references/${id}/index`, { version, epoch }),
++  referenceSaveConfig: (
++    config: Pick<ReferenceConfig, "enabled" | "base_url" | "model" | "dimension" | "epoch"> & { api_key?: string },
++  ) => put<ReferenceConfig>("/references/config", config),
+   uploadReference: async (file: File, taskID: number): Promise<ReferenceDocument> => {
+-    const form = new FormData(); form.append("file", file); form.append("task_id", String(taskID));
+-    const token = getToken(); const response = await fetch("/api/references/upload", {method:"POST", headers:{...(token ? {Authorization:`Bearer ${token}`} : {})}, body:form});
+-    if (!response.ok) { let message=t("Reference upload failed"); try {const body=await response.json();if(typeof body.error==="string")message=body.error;}catch {} throw new ApiError(message,response.status); }
++    const form = new FormData();
++    form.append("file", file);
++    form.append("task_id", String(taskID));
++    const token = getToken();
++    const response = await fetch("/api/references/upload", {
++      method: "POST",
++      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
++      body: form,
++    });
++    if (!response.ok) {
++      let message = t("Reference upload failed");
++      try {
++        const body = await response.json();
++        if (typeof body.error === "string") message = body.error;
++      } catch {}
++      throw new ApiError(message, response.status);
++    }
+     return response.json();
+   },
+ 
+   pocStatus: () => get<POCStatus>("/kb/status"),
+   pocSearch: (query: POCQuery = {}) => {
+     const params = new URLSearchParams();
+-    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
++    for (const [key, value] of Object.entries(query))
++      if (value !== undefined && value !== "") params.set(key, String(value));
+     return get<POCResult>(`/kb/search?${params}`);
+   },
+   pocGet: (code: string) => get<POCEntry>(`/kb/entry?code=${encodeURIComponent(code)}`),
+-  pocSave: (entry: POCEntry) => post<{id: number; code: string; created: boolean}>("/kb/entry", entry),
+-  pocDelete: (code: string) => del<{deleted: number}>(`/kb/entry?code=${encodeURIComponent(code)}`),
+-  pocImport: (entries?: POCEntry[]) => post<{imported: number}>("/kb/import", entries === undefined ? {} : {entries}),
++  pocSave: (entry: POCEntry) => post<{ id: number; code: string; created: boolean }>("/kb/entry", entry),
++  pocDelete: (code: string) => del<{ deleted: number }>(`/kb/entry?code=${encodeURIComponent(code)}`),
++  pocImport: (entries?: POCEntry[]) =>
++    post<{ imported: number }>("/kb/import", entries === undefined ? {} : { entries }),
+   pocConfig: () => get<POCConfig>("/kb/config"),
+   pocSaveConfig: (config: Partial<Pick<POCConfig, "preflight" | "backfill">>) => put<POCConfig>("/kb/config", config),
+-  pocCapture: (taskID: string) => post<{captured: number}>(`/tasks/${encodeURIComponent(taskID)}/kb-capture`),
++  pocCapture: (taskID: string) => post<{ captured: number }>(`/tasks/${encodeURIComponent(taskID)}/kb-capture`),
+ 
+   // Backend application version (injected via ldflags at release, default "dev").
+   // build.commit fills in the source revision for local builds, so the top bar
+@@ -427,7 +448,13 @@ export const api = {
+   controlTask: (id: string, action: "pause" | "resume") =>
+     post<{ id: string; paused: boolean; queued: boolean; status: string }>(`/tasks/${id}/control`, { action }),
+   extendTask: (id: string, seconds: number) =>
+-    post<{ id: string; added_seconds: number; timeout_seconds: number; deadline_at: number; remaining_seconds: number }>(`/tasks/${id}/extend`, { seconds }),
++    post<{
++      id: string;
++      added_seconds: number;
++      timeout_seconds: number;
++      deadline_at: number;
++      remaining_seconds: number;
++    }>(`/tasks/${id}/extend`, { seconds }),
+   // ---- shared browser (Function → Browser) ----
+   browserStatus: () => get<SharedBrowserStatus>("/browser/status").then((s) => ({ ...s, tabs: arr(s.tabs) })),
+   browserStart: () => post<SharedBrowserStatus>("/browser/start"),
+@@ -693,8 +720,13 @@ export const api = {
+     scope: "filtered" | "all" | "selected";
+     filters?: Omit<FindingQuery, "page" | "pageSize">;
+     ids?: string[];
++    template?: { id: number; version: number } | null;
+   }) => {
+     const p = new URLSearchParams({ format: opts.format, scope: opts.scope });
++    if (opts.format === "docx" && opts.template) {
++      p.set("template_id", String(opts.template.id));
++      p.set("template_version", String(opts.template.version));
++    }
+     if (opts.scope === "selected") {
+       p.set("ids", (opts.ids ?? []).join(","));
+     } else if (opts.scope === "filtered" && opts.filters) {
+@@ -811,7 +843,13 @@ export const api = {
+   // Save a vulnerability's name/class/severity in one call (inline edit in the findings list); only present fields are sent.
+   updateFinding: (
+     id: string,
+-    fields: { name?: string; vulnclass?: string; severity?: Severity; status?: FindingStatus; report_state?: FindingReportState },
++    fields: {
++      name?: string;
++      vulnclass?: string;
++      severity?: Severity;
++      status?: FindingStatus;
++      report_state?: FindingReportState;
++    },
+   ) => patch<Finding>(`/exploration/findings/${id}`, fields),
+   // Delete a vulnerability: removes the findings record + the source exploration node (gone from the findings list, the task findings tab, and the exploration graph together).
+   deleteFinding: (id: string) => del<{ deleted: boolean; id: number }>(`/exploration/findings/${id}`),
+@@ -1082,8 +1120,7 @@ export const api = {
+   // Channels are multi-instance resources (several bots of the same kind, each with its own
+   // filter rules), so they form their own group instead of the flat settings key/value store.
+   notifyMeta: () => get<NotificationMeta>(`/notify/meta`),
+-  notifyChannels: () =>
+-    get<{ channels: NotificationChannel[] }>(`/notify/channels`).then((r) => arr(r.channels)),
++  notifyChannels: () => get<{ channels: NotificationChannel[] }>(`/notify/channels`).then((r) => arr(r.channels)),
+   notifyCreateChannel: (payload: {
+     name: string;
+     kind: string;
+@@ -1137,7 +1174,9 @@ export const api = {
+   ) => put<ChatBridge>(`/chat-bridges/${encodeURIComponent(kind)}`, payload),
+   // Asks the chat app which bot the stored token belongs to; sends no message.
+   chatBridgeTest: (kind: string) =>
+-    post<{ ok: boolean; bot: ChatBridgeIdentity; latency_ms: number }>(`/chat-bridges/${encodeURIComponent(kind)}/test`),
++    post<{ ok: boolean; bot: ChatBridgeIdentity; latency_ms: number }>(
++      `/chat-bridges/${encodeURIComponent(kind)}/test`,
++    ),
+   report: async (task?: string) => {
+     if (MOCK) return mockReport(task);
+     const token = getToken();
+@@ -1390,8 +1429,12 @@ export const api = {
+     t: Pick<Tool, "description" | "schema" | "agents" | "enabled" | "kind" | "exec" | "deferred">,
+   ) => put<{ ok: boolean }>(`/tools/custom/${key}`, t),
+   deleteCustomTool: (key: string) => del<{ deleted: string }>(`/tools/custom/${key}`),
+-  testCustomTool: (body: { key?: string; kind: string; exec: Record<string, unknown>; params: Record<string, unknown> }) =>
+-    post<{ output: string; is_error: boolean }>("/tools/custom/test", body),
++  testCustomTool: (body: {
++    key?: string;
++    kind: string;
++    exec: Record<string, unknown>;
++    params: Record<string, unknown>;
++  }) => post<{ output: string; is_error: boolean }>("/tools/custom/test", body),
+   detectPython: () => post<{ python_interpreter: string }>("/settings/python/detect", {}),
+ 
+   // ---- mcp ----
+diff --git a/web/src/lib/report-api.ts b/web/src/lib/report-api.ts
+new file mode 100644
+index 00000000..39144660
+--- /dev/null
++++ b/web/src/lib/report-api.ts
+@@ -0,0 +1,82 @@
++import { http } from "@/lib/api";
++import { auth } from "@/lib/auth";
++import { t } from "@/i18n";
++import type { Finding } from "@/lib/types";
++import type {
++  FindingCase,
++  FindingCaseEvent,
++  FindingCasePage,
++  FindingCaseSuggestion,
++  ReportTemplate,
++  StructuredReproduction,
++} from "@/lib/report-types";
++
++const put = <T>(path: string, data: unknown) => http<T>(path, { method: "PUT", body: JSON.stringify(data) });
++const post = <T>(path: string, data: unknown) => http<T>(path, { method: "POST", body: JSON.stringify(data) });
++
++export const reportAPI = {
++  templates: () => http<{ items: ReportTemplate[] }>("/report-templates").then((r) => r.items),
++  saveTemplate: (row: ReportTemplate) =>
++    row.id ? put<ReportTemplate>(`/report-templates/${row.id}`, row) : post<ReportTemplate>("/report-templates", row),
++  deleteTemplate: (row: ReportTemplate) =>
++    http(`/report-templates/${row.id}?version=${row.version}`, { method: "DELETE" }),
++  saveReproduction: (finding: Finding, reproduction: StructuredReproduction, contextTask?: string) =>
++    put<Finding>(
++      `/exploration/findings/${finding.finding_id ?? finding.id}/reproduction${contextTask ? `?context_task=${encodeURIComponent(contextTask)}` : ""}`,
++      { evidence_version: finding.evidence_version, reproduction },
++    ),
++  cases: (taskID: string, query: string, page: number) =>
++    http<FindingCasePage>(
++      `/finding-cases?${new URLSearchParams({ task_id: taskID, q: query, page: String(page), limit: "20" })}`,
++    ),
++  case: (id: string) => http<{ case: FindingCase; events: FindingCaseEvent[] }>(`/finding-cases/${id}`),
++  members: (id: string) => http<{ items: Finding[]; total: number }>(`/finding-cases/${id}/members?limit=100`),
++  merge: (taskID: string, ids: string[], title: string, reason: string, suggest: boolean) =>
++    post<{ case_id?: string; suggestion_id?: string }>(`/finding-cases/${suggest ? "suggestions" : "merge"}`, {
++      task_id: taskID,
++      finding_ids: ids,
++      title,
++      reason,
++    }),
++  saveCaseReport: (row: FindingCase) =>
++    put(`/finding-cases/${row.id}/report`, {
++      version: row.version,
++      title: row.title,
++      report: row.report ?? "",
++      severity: row.severity,
++      severity_reason: row.severity_reason,
++    }),
++  detach: (row: FindingCase, findingID: string, reason: string) =>
++    http(`/finding-cases/${row.id}/members/${findingID}`, { method: "DELETE", body: JSON.stringify({ reason }) }),
++  suggestions: (taskID: string) =>
++    http<FindingCaseSuggestion[]>(`/finding-cases/suggestions?task_id=${encodeURIComponent(taskID)}`),
++  resolve: (id: string, accept: boolean) => post(`/finding-cases/suggestions/${id}/resolve`, { accept, exclude_ids: [] }),
++  exportCase: async (row: FindingCase, format: "md" | "docx", template?: ReportTemplate | null) => {
++    const query = new URLSearchParams({ version: String(row.version), format });
++    if (template && format === "docx") {
++      query.set("template_id", String(template.id));
++      query.set("template_version", String(template.version));
++    }
++    const token = auth.getToken();
++    const response = await fetch(`/api/finding-cases/${row.id}/export?${query}`, {
++      headers: token ? { Authorization: `Bearer ${token}` } : {},
++    });
++    if (response.status === 401) {
++      auth.clearToken();
++      window.location.href = "/login";
++      throw new Error(t("Unauthorized"));
++    }
++    if (!response.ok) {
++      const error = (await response.json().catch(() => ({}))) as { error?: string };
++      throw new Error(t(error.error ?? "Case export failed"));
++    }
++    const url = URL.createObjectURL(await response.blob());
++    const a = document.createElement("a");
++    a.href = url;
++    a.download = `finding-case-${row.id}.${format}`;
++    document.body.appendChild(a);
++    a.click();
++    a.remove();
++    URL.revokeObjectURL(url);
++  },
++};
+diff --git a/web/src/lib/report-types.ts b/web/src/lib/report-types.ts
+new file mode 100644
+index 00000000..4bd33bfb
+--- /dev/null
++++ b/web/src/lib/report-types.ts
+@@ -0,0 +1,76 @@
++import type { Finding } from "@/lib/types";
++
++export interface ReportTemplate {
++  id: number;
++  version: number;
++  name: string;
++  title: string;
++  company: string;
++  client: string;
++  project: string;
++  personnel: string;
++  locale: string;
++  footer: string;
++  logo: string;
++}
++export interface StructuredReproduction {
++  entry_point: string;
++  prerequisites: string[];
++  steps: ReproductionStep[];
++  provenance: string;
++}
++export interface ReproductionStep {
++  title: string;
++  request: string;
++  response: string;
++  expected: string;
++  proves: string;
++  traffic_ids: string[];
++}
++export interface FindingCase {
++  id: string;
++  task_id?: string | null;
++  title: string;
++  reason: string;
++  severity: string;
++  severity_reason: string;
++  report?: string;
++  version: number;
++  report_version: number;
++  active: boolean;
++  count: number;
++  critical: number;
++  high: number;
++  medium: number;
++  low: number;
++  created_at: string;
++}
++export interface FindingCaseEvent {
++  id: string;
++  action: string;
++  actor: string;
++  reason: string;
++  finding_ids: number[];
++  created_at: string;
++}
++export interface FindingCaseRow {
++  case?: FindingCase;
++  finding?: Finding;
++  matched_ids: number[];
++}
++export interface FindingCasePage {
++  items: FindingCaseRow[];
++  total: number;
++  matching_reports: number;
++  page: number;
++  page_size: number;
++  stats: { total: number; reports: number };
++}
++export interface FindingCaseSuggestion {
++  id: string;
++  task_id: string;
++  finding_ids: string[];
++  title: string;
++  reason: string;
++  state: string;
++}
+diff --git a/web/src/lib/types.ts b/web/src/lib/types.ts
+index 10f71769..322be554 100644
+--- a/web/src/lib/types.ts
++++ b/web/src/lib/types.ts
+@@ -498,6 +498,7 @@ export interface FindingAsset {
+ }
+ 
+ export interface Finding {
++  reproduction?: import("@/lib/report-types").StructuredReproduction;
+   traffic_count?: number;
+   evidence_version?: number;
+   report_evidence_version?: number;
+@@ -1463,7 +1464,6 @@ export type TaskCredential = TaskCredentialInput & {
+   updated_at: string;
+ };
+ 
+-
+ export interface AssetInterceptRule {
+   id: number;
+   enabled: boolean;
+diff --git a/web/src/navigation/sidebar/sidebar-items.ts b/web/src/navigation/sidebar/sidebar-items.ts
+index 61035537..8c6e0e41 100644
+--- a/web/src/navigation/sidebar/sidebar-items.ts
++++ b/web/src/navigation/sidebar/sidebar-items.ts
+@@ -76,6 +76,7 @@ export const sidebarItems: NavGroup[] = [
+       { id: "chat", title: t("Chat"), url: "/chat", icon: MessageSquare },
+       { id: "tasks", title: t("Tasks"), url: "/function/tasks", icon: Target },
+       { id: "findings", title: t("Findings"), url: "/function/findings", icon: Bug },
++      { id: "reports", title: t("Reports and finding cases"), url: "/function/reports", icon: ClipboardList },
+       { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
+       { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe },
+       { id: "commands", title: t("Tool Execution"), url: "/function/commands", icon: Terminal },
+-- 
+2.54.0 (Apple Git-157)
+
