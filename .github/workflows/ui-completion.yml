@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: 1644026e137ee20f35bc426c8f989ad361491a0a
+  CANDIDATE: 63481cccdf40c8da157774771bc30088478c1d17
 jobs:
   web:
     runs-on: ubuntu-24.04
@@ -49,6 +49,22 @@ jobs:
     needs: web
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: artex
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: artextest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U artex"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ARTEX_PG_DSN: postgres://artex:testpass@localhost:5432/artextest?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -58,13 +74,15 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version-file: go.mod
+      - name: Verify skill permissions migration against PostgreSQL
+        run: go test -p 1 ./db
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: ui-completion-web-dist
           path: server/webui/dist
       - name: Build verified macOS ARM64 update
         env:
-          ARTEX_BUILD_VERSION: 2.4.25-baarai.ui.20261201.1644026e
+          ARTEX_BUILD_VERSION: 2.4.25-baarai.ui.20261201.63481ccc
           ARTEX_REVISION: ${{ env.CANDIDATE }}
           ARTEX_SKIP_FRONTEND: '1'
           ARTEX_SKIP_NPM_CI: '1'
