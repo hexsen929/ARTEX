@@ -3133,5 +3133,12 @@
   "Export case to Markdown": "导出案例为 Markdown",
   "Reload saved case": "重新加载已保存案例",
   "Case history": "案例历史",
-  "Evidence version": "证据版本"
+  "Evidence version": "证据版本",
+  "Invalid finding IDs": "发现记录 ID 无效",
+  "Saved finding review queued": "已加入已保存发现整理队列",
+  "Ask report agent to review selection": "让报告 Agent 整理所选记录",
+  "Saved finding reviews": "已保存发现整理",
+  "The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.": "报告 Agent 仅整理所选已保存记录；证据变化或缺少逐条结论时不能标记完成。",
+  "Review conversation": "整理会话",
+  "Stop review": "停止整理"
 }

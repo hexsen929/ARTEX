@@ -3133,5 +3133,12 @@
   "Export case to Markdown": "Grubu Markdown olarak dışa aktar",
   "Reload saved case": "Kayıtlı grubu yeniden yükle",
   "Case history": "Grup geçmişi",
-  "Evidence version": "Kanıt sürümü"
+  "Evidence version": "Kanıt sürümü",
+  "Invalid finding IDs": "Geçersiz bulgu kimlikleri",
+  "Saved finding review queued": "Kayıtlı bulgu incelemesi kuyruğa alındı",
+  "Ask report agent to review selection": "Rapor ajanıyla seçimi incele",
+  "Saved finding reviews": "Kayıtlı bulgu incelemeleri",
+  "The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.": "Rapor ajanı yalnızca seçilen kayıtları inceler. Kanıt değişirse veya kayıt kararları eksikse işlem tamamlanamaz.",
+  "Review conversation": "İnceleme konuşması",
+  "Stop review": "İncelemeyi durdur"
 }

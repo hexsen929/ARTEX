@@ -45,6 +45,7 @@ func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
 	tools = append(tools, s.pocHostTools()...)
 	tools = append(tools, s.referenceHostTools()...)
 	tools = append(tools, s.findingRetestTools()...)
+	tools = append(tools, s.findingCaseTools()...)
 	tools = append(tools, s.platformTools()...) // platform operation tools (create/edit skills/tools/MCP, for Auto)
 	custom, err := s.customTools()
 	if err != nil {

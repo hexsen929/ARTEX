@@ -32,7 +32,7 @@ func (a findingCaseRequest) ids() []int64 {
 }
 func caseHTTPError(w http.ResponseWriter, err error) {
 	code := 400
-	if errors.Is(err, db.ErrFindingCaseConflict) {
+	if errors.Is(err, db.ErrFindingCaseConflict) || errors.Is(err, db.ErrFindingCaseReviewBusy) || errors.Is(err, db.ErrFindingCaseReviewScope) {
 		code = 409
 	}
 	writeErr(w, code, err.Error())
@@ -272,6 +272,9 @@ func caseTaskContext(w http.ResponseWriter, r *http.Request, taskID int64) bool 
 	return true
 }
 func (s *Server) registerFindingCaseRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/finding-reviews", s.queueFindingCaseReview)
+	mux.HandleFunc("GET /api/finding-reviews", s.listFindingCaseReviews)
+	mux.HandleFunc("POST /api/finding-reviews/{id}/stop", s.stopFindingCaseReview)
 	mux.HandleFunc("GET /api/finding-cases", s.listFindingCases)
 	mux.HandleFunc("POST /api/finding-cases/merge", s.mergeFindingCase)
 	mux.HandleFunc("GET /api/finding-cases/suggestions", s.caseSuggestions)

@@ -8,6 +8,7 @@ import { reportAPI } from "@/lib/report-api";
 import type { Finding } from "@/lib/types";
 import type {
   FindingCase,
+  FindingCaseReview,
   FindingCaseEvent,
   FindingCasePage,
   FindingCaseSuggestion,
@@ -35,6 +36,7 @@ export function FindingCaseManager() {
   const [queryDraft, setQueryDraft] = React.useState("");
   const [page, setPage] = React.useState(1);
   const [list, setList] = React.useState<FindingCasePage | null>(null);
+  const [reviews,setReviews]=React.useState<FindingCaseReview[]>([]);
   const [suggestions, setSuggestions] = React.useState<FindingCaseSuggestion[]>([]);
   const [draft, setDraft] = React.useState<FindingCase | null>(null);
   const [members, setMembers] = React.useState<Finding[]>([]);
@@ -50,13 +52,15 @@ export function FindingCaseManager() {
   const load = React.useCallback(async () => {
     const request = ++sequence.current;
     try {
-      const [rows, pending] = await Promise.all([
+      const [rows, pending,reviewRows] = await Promise.all([
         reportAPI.cases(task, query, page, company),
         task ? reportAPI.suggestions(task) : Promise.resolve([]),
+        task ? reportAPI.reviews(task) : Promise.resolve([]),
       ]);
       if (sequence.current !== request) return;
       setList(rows);
       setSuggestions(pending);
+      setReviews(reviewRows);
       setError("");
     } catch (err) {
       if (sequence.current === request) setError(failure(err));
@@ -258,10 +262,12 @@ export function FindingCaseManager() {
               >
                 {t("Suggest group for review")}
               </Button>
+              <Button variant="outline" disabled={!task || !ids.trim()} onClick={()=>void action(async()=>{const selected=ids.split(/[\s,]+/).filter(Boolean);if(selected.some((id)=>!/^[1-9]\d*$/.test(id)))throw new Error(t("Invalid finding IDs"));await reportAPI.queueReview(task,selected);toast.success(t("Saved finding review queued"));})}>{t("Ask report agent to review selection")}</Button>
             </div>
           </fieldset>
         </CardContent>
       </Card>
+      {reviews.length>0 && <Card><CardHeader><CardTitle>{t("Saved finding reviews")}</CardTitle><CardDescription>{t("The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.")}</CardDescription></CardHeader><CardContent className="space-y-3">{reviews.map((row)=><div key={row.conversation_id} className="flex flex-wrap justify-between gap-2 rounded-md border p-3"><div><Link href={`/chat?c=${row.conversation_id}`} className="font-medium hover:underline">{t("Review conversation")} #{row.conversation_id}</Link><p className="text-sm">{t(row.state)} · {row.finding_ids.join(", ")}</p>{row.error && <p className="text-destructive text-sm">{row.error}</p>}</div>{["queued","running"].includes(row.state) && <Button size="sm" variant="outline" disabled={busy} onClick={()=>void action(async()=>{await reportAPI.stopReview(row.conversation_id);})}>{t("Stop review")}</Button>}</div>)}</CardContent></Card>}
       {suggestions.length > 0 && (
         <Card>
           <CardHeader>

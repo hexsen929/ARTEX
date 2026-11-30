@@ -36,6 +36,9 @@ func (d *DB) WithEvidenceTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, findingEvidenceLockKey); err != nil {
 		return err
 	}
+	if err = guardFindingReviewTx(ctx, tx); err != nil {
+		return err
+	}
 	if err = fn(tx); err != nil {
 		return err
 	}

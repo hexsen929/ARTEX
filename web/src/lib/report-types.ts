@@ -74,3 +74,13 @@ export interface FindingCaseSuggestion {
   reason: string;
   state: string;
 }
+
+export interface FindingCaseReview {
+  conversation_id: number;
+  task_id: string;
+  state: "queued" | "running" | "done" | "failed" | "stopped";
+  finding_ids: number[];
+  reviewed_ids: number[];
+  conclusion: unknown;
+  error: string;
+}

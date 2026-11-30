@@ -171,8 +171,9 @@ func sessionDirInside(workDir, sessionWorkDir string) bool {
 // worker lane.
 func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message string, maxTurns int, maxDuration time.Duration, webSearch bool, emit func(db.Activity)) (string, error) {
 	// gate the global web-search opts by this agent's own flag.
+	subset, restricted := chatToolSubset(ctx)
 	ws := c.webSearch
-	if !webSearch {
+	if !webSearch || restricted {
 		ws.Enabled = false
 	}
 
@@ -193,11 +194,32 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// agents (auto) receive only the orchestration/domain tools wired by
 	// AugmentTools / ToolResolve.
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
-	tools, def, cleanup := assembleChatTools(ctx, agentKey, c.workDir, c.proxyAddr, c.proxyCACert)
+	tools := []actool.CoreTool{}
+	def := DeferredInfo{}
+	cleanup := func() {}
+	if restricted {
+		tools = subset
+		if resolve := ToolResolve(); resolve != nil {
+			tools = resolve(ctx, agentKey, tools)
+		}
+		allowed := map[string]actool.CoreTool{}
+		for _, tool := range subset {
+			allowed[tool.Name()] = tool
+		}
+		filtered := []actool.CoreTool{}
+		for _, tool := range tools {
+			if _, ok := allowed[tool.Name()]; ok {
+				filtered = append(filtered, guardPanic(tool))
+			}
+		}
+		tools = filtered
+	} else {
+		tools, def, cleanup = assembleChatTools(ctx, agentKey, c.workDir, c.proxyAddr, c.proxyCACert)
+	}
 	defer cleanup()
 
 	var bashEnv []string
-	if !isOrchestrationChatAgent(agentKey) {
+	if !restricted && !isOrchestrationChatAgent(agentKey) {
 		bashEnv = proxyEnv(c.proxyAddr, c.proxyCACert) // Bash subcommands go through the proxy + trust the CA by default
 	}
 

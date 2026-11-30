@@ -175,6 +175,7 @@ type Server struct {
 	// channel coalesces enqueue bursts; the database remains the source of truth.
 	archiveWake     chan struct{}
 	archiveWG       sync.WaitGroup
+	reviewWG        sync.WaitGroup
 	memoryWake      chan struct{}
 	memoryWG        sync.WaitGroup
 	archiveStore    *archivestore.Store
@@ -306,6 +307,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		warnBrokenSkills(s.skillDir) // surface skills whose frontmatter silently failed to parse
 		s.seedOrchestrationTools()   // seed P2 cross-task orchestration tools into the tools table (bindable per agent)
 		s.seedReproductionSchema()
+		s.seedFindingCaseReviewTools()
+		s.startFindingCaseReviewWorker()
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
@@ -415,6 +418,7 @@ func (s *Server) Wait(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
 		s.archiveWG.Wait()
+		s.reviewWG.Wait()
 		s.memoryWG.Wait()
 		close(done)
 	}()

@@ -266,6 +266,13 @@ WHERE t.id=$1 AND t.deleted_at IS NULL FOR UPDATE OF t`, taskID).Scan(
 	if queued {
 		return nil, ErrTaskArchiveQueued
 	}
+	var reviewing bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_case_review_runs WHERE task_id=$1 AND state IN ('queued','running'))`, taskID).Scan(&reviewing); err != nil {
+		return nil, err
+	}
+	if reviewing {
+		return nil, ErrFindingCaseReviewBusy
+	}
 	if !paused && !IsTerminal(status) {
 		return nil, ErrTaskArchiveIneligible
 	}

@@ -3133,5 +3133,12 @@
   "Export case to Markdown": "Xuất nhóm sang Markdown",
   "Reload saved case": "Tải lại nhóm đã lưu",
   "Case history": "Lịch sử nhóm",
-  "Evidence version": "Phiên bản bằng chứng"
+  "Evidence version": "Phiên bản bằng chứng",
+  "Invalid finding IDs": "ID phát hiện không hợp lệ",
+  "Saved finding review queued": "Đã xếp hàng xem xét phát hiện đã lưu",
+  "Ask report agent to review selection": "Nhờ tác nhân báo cáo xem xét mục đã chọn",
+  "Saved finding reviews": "Xem xét phát hiện đã lưu",
+  "The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.": "Tác nhân báo cáo chỉ xem xét bản ghi đã chọn. Bằng chứng thay đổi hoặc thiếu kết luận từng bản ghi sẽ ngăn hoàn tất.",
+  "Review conversation": "Hội thoại xem xét",
+  "Stop review": "Dừng xem xét"
 }
