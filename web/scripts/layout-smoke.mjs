@@ -80,9 +80,17 @@ async function visit(path) {
   await page.getByRole("button", { name: "Toggle Sidebar", exact: true }).first().waitFor();
 }
 async function withinViewport(locator, label, minWidth = 0) {
-  const box = await locator.boundingBox();
   const viewport = page.viewportSize();
-  assert.ok(box && box.x >= -1 && box.x + box.width <= viewport.width + 1 && box.width >= minWidth, `${label} fits ${viewport.width}px: ${JSON.stringify(box)}`);
+  // Drawers animate in from the edge. Check their settled geometry instead of
+  // sampling the first frame of the opening transition.
+  let box;
+  const deadline = Date.now() + 5000;
+  do {
+    box = await locator.boundingBox();
+    if (box && box.x >= -1 && box.x + box.width <= viewport.width + 1 && box.width >= minWidth) return;
+    await new Promise((done) => setTimeout(done, 25));
+  } while (Date.now() < deadline);
+  assert.fail(`${label} fits ${viewport.width}px: ${JSON.stringify(box)}`);
 }
 try {
   await page.setViewportSize({ width: 390, height: 844 });
