@@ -531,13 +531,15 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	// Only the first turn executes a historical retest. Follow-up conversation
 	// turns may explain the sealed result; the result tool refuses to overwrite it.
 	finishStatus, finishReason := "failed", "conversation failed to start"
-	reviewCtx, finishReview, reviewErr := s.prepareFindingCaseReviewTurn(ctx, c)
-	if reviewErr != nil {
-		return
-	}
-	ctx = reviewCtx
-	if finishReview != nil {
-		defer func() { finishReview(finishStatus, finishReason) }()
+	if c.AgentKey == "reporter" {
+		reviewCtx, finishReview, reviewErr := s.prepareFindingCaseReviewTurn(ctx, c)
+		if reviewErr != nil {
+			return
+		}
+		ctx = reviewCtx
+		if finishReview != nil {
+			defer func() { finishReview(finishStatus, finishReason) }()
+		}
 	}
 	if c.AgentKey == db.FindingRetestAgentKey {
 		// Read without the run cancellation so an immediate stop still seals pending.

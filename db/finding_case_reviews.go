@@ -188,3 +188,24 @@ func guardFindingReviewTx(ctx context.Context, tx *sql.Tx) error {
 	}
 	return validateFindingReviewTx(ctx, tx, row, true)
 }
+
+func checkReviewSelectedFindingsTx(ctx context.Context, tx *sql.Tx, ids []int64) error {
+	conv, _ := ctx.Value(findingReviewScopeKey{}).(int64)
+	if conv == 0 {
+		return nil
+	}
+	var raw []byte
+	if err := tx.QueryRow(`SELECT finding_ids FROM finding_case_review_runs WHERE conversation_id=$1`, conv).Scan(&raw); err != nil {
+		return err
+	}
+	var selected []int64
+	if json.Unmarshal(raw, &selected) != nil {
+		return ErrFindingCaseReviewScope
+	}
+	for _, id := range ids {
+		if !slices.Contains(selected, id) {
+			return ErrFindingCaseReviewScope
+		}
+	}
+	return nil
+}

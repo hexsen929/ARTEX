@@ -389,6 +389,12 @@ func (s *Server) startFindingCaseReviewWorker() {
 	}()
 }
 func (s *Server) runNextFindingCaseReview() {
+	var claimed int64
+	defer func() {
+		if recover() != nil && claimed > 0 {
+			_ = s.m.pg.FinishFindingCaseReview(context.Background(), claimed, "failed", "Review failed unexpectedly")
+		}
+	}()
 	if s.ctx.Err() != nil {
 		return
 	}
@@ -404,6 +410,7 @@ func (s *Server) runNextFindingCaseReview() {
 	if err != nil || row == nil {
 		return
 	}
+	claimed = row.ConversationID
 	c, err := s.m.pg.GetConversation(row.ConversationID)
 	if err != nil || c == nil {
 		_ = s.m.pg.FinishFindingCaseReview(context.Background(), row.ConversationID, "failed", "Conversation unavailable")

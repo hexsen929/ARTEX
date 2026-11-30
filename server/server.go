@@ -811,6 +811,8 @@ func (s *Server) Handler() http.Handler {
 	s.registerCalendarRoutes(mux)
 	s.registerFindingReportRoutes(mux)
 	s.registerFindingCaseRoutes(mux)
+	s.registerExpertExtensions(mux)
+	s.registerSkillSearchRoutes(mux)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)

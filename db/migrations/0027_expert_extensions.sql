@@ -1,0 +1,28 @@
+CREATE TABLE IF NOT EXISTS prompt_presets (
+ id BIGSERIAL PRIMARY KEY,
+ version BIGINT NOT NULL DEFAULT 1,
+ name TEXT NOT NULL,
+ body TEXT NOT NULL,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS skill_docs (
+ skill TEXT NOT NULL,
+ path TEXT NOT NULL,
+ kind TEXT NOT NULL,
+ content TEXT NOT NULL,
+ mtime BIGINT NOT NULL,
+ size BIGINT NOT NULL,
+ updated_at TIMESTAMPTZ NOT NULL,
+ PRIMARY KEY(skill,path)
+);
+CREATE TABLE IF NOT EXISTS skill_categories (
+ skill TEXT PRIMARY KEY,
+ category TEXT NOT NULL,
+ source TEXT NOT NULL,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS task_expert_conversations (
+ conversation_id BIGINT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+ task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ agent_key TEXT NOT NULL REFERENCES agents(key) ON DELETE CASCADE
+);

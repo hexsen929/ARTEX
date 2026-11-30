@@ -270,6 +270,9 @@ func (d *DB) mergeFindingCase(ctx context.Context, taskID int64, ids []int64, ti
 			ids = append(ids, id)
 		}
 		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		if err := checkReviewSelectedFindingsTx(ctx, tx, ids); err != nil {
+			return err
+		}
 		if len(ids) > 100 {
 			return errors.New("a finding case supports at most 100 records")
 		}
@@ -444,6 +447,27 @@ func (d *DB) UpdateFindingCaseReport(ctx context.Context, cid, version int64, ti
 		}
 		c, err := scanCase(tx.QueryRow(`SELECT `+caseColumns+` FROM finding_cases c WHERE id=$1 FOR UPDATE`, cid))
 		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(`SELECT finding_id FROM finding_case_members WHERE case_id=$1`, cid)
+		if err != nil {
+			return err
+		}
+		selected := []int64{}
+		for rows.Next() {
+			var id int64
+			if err = rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			selected = append(selected, id)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if err = checkReviewSelectedFindingsTx(ctx, tx, selected); err != nil {
 			return err
 		}
 		if !c.Active || c.Version != version {
