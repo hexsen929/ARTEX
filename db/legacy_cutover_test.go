@@ -61,9 +61,11 @@ ALTER TABLE finding_case_review_runs DROP COLUMN updated_at;`)
 	if err = d.QueryRow(`INSERT INTO report_templates(body) VALUES('{"title":"legacy template","body":"keep exact content"}') RETURNING id`).Scan(&templateID); err != nil {
 		t.Fatal(err)
 	}
-	if err = d.QueryRow(`INSERT INTO tasks(name,goal) VALUES('legacy task','synthetic upgrade fixture') RETURNING id`).Scan(&taskID); err != nil {
+	task, err := d.CreateTask("legacy task", "synthetic upgrade fixture", nil, 0, 0)
+	if err != nil {
 		t.Fatal(err)
 	}
+	taskID = task.ID
 	if err = d.QueryRow(`INSERT INTO conversations(agent_key,title) VALUES('pentest','legacy review') RETURNING id`).Scan(&conversationID); err != nil {
 		t.Fatal(err)
 	}
