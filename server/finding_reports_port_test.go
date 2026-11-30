@@ -98,7 +98,7 @@ func TestFindingReportsTemplateAPIAndNativeEvidenceSemantics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Saved report fixture", "Synthetic client", "GET /saved-only", "unverified"} {
+	for _, want := range []string{"Saved report fixture", "Synthetic client", "GET /saved-only", "Unverified"} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("export lost %q", want)
 		}
@@ -135,6 +135,18 @@ func TestFindingCasesAPIGroupingDoesNotReplaceNativeVerdicts(t *testing.T) {
 	w := reportPortRequest(t, s, token, http.MethodPost, "/api/finding-cases/merge?context_task=999999999", merge)
 	if w.Code != 403 {
 		t.Fatal("inherited context mutation", w.Code)
+	}
+	suggestion := reportPortRequest(t, s, token, http.MethodPost, "/api/finding-cases/suggestions", merge)
+	if suggestion.Code != 200 {
+		t.Fatal(suggestion.Code, suggestion.Body.String())
+	}
+	var suggested map[string]string
+	if err = json.Unmarshal(suggestion.Body.Bytes(), &suggested); err != nil {
+		t.Fatal(err)
+	}
+	resolved := reportPortRequest(t, s, token, http.MethodPost, "/api/finding-cases/suggestions/"+suggested["suggestion_id"]+"/resolve", map[string]any{"accept": true})
+	if resolved.Code != 200 {
+		t.Fatal(resolved.Code, resolved.Body.String())
 	}
 	w = reportPortRequest(t, s, token, http.MethodPost, "/api/finding-cases/merge", merge)
 	if w.Code != 200 {

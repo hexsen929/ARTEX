@@ -23,10 +23,12 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useQueryState } from "@/hooks/use-query-state";
+import { useActiveCompany } from "@/stores/company/company-store";
 
 const failure = (err: unknown) => (err instanceof Error ? t(err.message) : t("Finding case operation failed"));
 
 export function FindingCaseManager() {
+  const company = useActiveCompany();
   const [task, setTask] = useQueryState("task_id", "");
   const [taskDraft, setTaskDraft] = React.useState(task);
   const [query, setQuery] = React.useState("");
@@ -49,7 +51,7 @@ export function FindingCaseManager() {
     const request = ++sequence.current;
     try {
       const [rows, pending] = await Promise.all([
-        reportAPI.cases(task, query, page),
+        reportAPI.cases(task, query, page, company),
         task ? reportAPI.suggestions(task) : Promise.resolve([]),
       ]);
       if (sequence.current !== request) return;
@@ -59,7 +61,7 @@ export function FindingCaseManager() {
     } catch (err) {
       if (sequence.current === request) setError(failure(err));
     }
-  }, [task, query, page]);
+  }, [task, query, page, company]);
   React.useEffect(() => {
     void load();
     return () => {

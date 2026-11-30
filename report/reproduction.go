@@ -21,10 +21,18 @@ func reproductionMarkdown(r *db.Reproduction) string {
 		fmt.Fprintf(&b, "\n### Step %d: %s\n\n", i+1, s.Title)
 		for _, text := range []string{s.Request, s.Response} {
 			if text != "" {
-				fence := "```"
-				for strings.Contains(text, fence) {
-					fence += "`"
+				longest, run := 2, 0
+				for _, ch := range text {
+					if ch == '`' {
+						run++
+						if run > longest {
+							longest = run
+						}
+					} else {
+						run = 0
+					}
 				}
+				fence := strings.Repeat("`", longest+1)
 				fmt.Fprintf(&b, "%stext\n%s\n%s\n\n", fence, text, fence)
 			}
 		}

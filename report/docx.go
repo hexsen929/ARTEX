@@ -382,16 +382,13 @@ func writeDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
 			return err
 		}
 	}
-	title := nz(t.Title, "Saved security audit report")
-	if t.Locale == "zh-CN" {
-		title = nz(t.Title, "已保存安全审计报告")
-	}
-	d.paragraph("Title", title)
+	label := func(key string) string { return docxLabel(t.Locale, key) }
+	d.paragraph("Title", nz(t.Title, label("Saved security audit report")))
 	d.paragraph("Subtitle", t.Project)
-	d.table([][2]string{{"Prepared by", t.Company}, {"Client", t.Client}, {"Personnel", t.Personnel}, {"Generated", generatedAt.Format(time.RFC3339)}})
-	d.paragraph("Normal", "This document exports saved records. Exporting it performs no new tests and does not change their verification or evidence status. Saved text is not translated.")
-	d.paragraph("Heading1", "Contents")
-	d.writeXML(`<w:p><w:fldSimple w:instr='TOC \o "1-2" \h \z \u'><w:r><w:t>Update this table of contents in Word</w:t></w:r></w:fldSimple></w:p>`)
+	d.table([][2]string{{label("Prepared by"), t.Company}, {label("Client"), t.Client}, {label("Personnel"), t.Personnel}, {label("Generated"), generatedAt.Format(time.RFC3339)}})
+	d.paragraph("Normal", label("This document exports saved records. Exporting it performs no new tests and does not change their verification or evidence status. Saved text is not translated."))
+	d.paragraph("Heading1", label("Contents"))
+	d.writeXML(`<w:p><w:fldSimple w:instr='TOC \o "1-2" \h \z \u'><w:r><w:t>`, wordEscape(label("Update this table of contents in Word")), `</w:t></w:r></w:fldSimple></w:p>`)
 	if caseHeader != "" {
 		d.markdown(caseHeader)
 	}
@@ -400,7 +397,7 @@ func writeDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
 		if len(item.Images) == 0 {
 			continue
 		}
-		d.paragraph("Heading2", fmt.Sprintf("Saved images — record #%d", item.Finding.ID))
+		d.paragraph("Heading2", fmt.Sprintf(label("Saved images — record #%d"), item.Finding.ID))
 		for _, img := range item.Images {
 			if err := d.picture(img); err != nil {
 				return err

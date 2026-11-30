@@ -25,9 +25,9 @@ export const reportAPI = {
       `/exploration/findings/${finding.finding_id ?? finding.id}/reproduction${contextTask ? `?context_task=${encodeURIComponent(contextTask)}` : ""}`,
       { evidence_version: finding.evidence_version, reproduction },
     ),
-  cases: (taskID: string, query: string, page: number) =>
+  cases: (taskID: string, query: string, page: number, company = "") =>
     http<FindingCasePage>(
-      `/finding-cases?${new URLSearchParams({ task_id: taskID, q: query, page: String(page), limit: "20" })}`,
+      `/finding-cases?${new URLSearchParams({ task_id: taskID, q: query, page: String(page), limit: "20", company })}`,
     ),
   case: (id: string) => http<{ case: FindingCase; events: FindingCaseEvent[] }>(`/finding-cases/${id}`),
   members: (id: string) => http<{ items: Finding[]; total: number }>(`/finding-cases/${id}/members?limit=100`),
@@ -50,7 +50,8 @@ export const reportAPI = {
     http(`/finding-cases/${row.id}/members/${findingID}`, { method: "DELETE", body: JSON.stringify({ reason }) }),
   suggestions: (taskID: string) =>
     http<FindingCaseSuggestion[]>(`/finding-cases/suggestions?task_id=${encodeURIComponent(taskID)}`),
-  resolve: (id: string, accept: boolean) => post(`/finding-cases/suggestions/${id}/resolve`, { accept, exclude_ids: [] }),
+  resolve: (id: string, accept: boolean) =>
+    post(`/finding-cases/suggestions/${id}/resolve`, { accept, exclude_ids: [] }),
   exportCase: async (row: FindingCase, format: "md" | "docx", template?: ReportTemplate | null) => {
     const query = new URLSearchParams({ version: String(row.version), format });
     if (template && format === "docx") {
