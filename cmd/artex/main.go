@@ -24,6 +24,7 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/server"
+	"github.com/Autumn-27/artex/selfupdate"
 )
 
 // configSnapshot is the single startup log line describing the effective
@@ -87,6 +88,13 @@ func main() {
 	// Started as the Bash shim or as an MCP drop command: drop the identity and exec
 	// the real program. It returns only for an ordinary start.
 	server.RunExecShimIfRequested(os.Args)
+	// A staged binary is verified and swapped before any listener, database, or
+	// child process is created. ExitRestart is handled by start.sh.
+	if action, state := selfupdate.Bootstrap(); action == selfupdate.Restart {
+		os.Exit(selfupdate.ExitRestart)
+	} else {
+		server.SetBootUpdateState(state)
+	}
 	// Before any listener or child exists: keep the secrets out of /proc/<pid>/environ.
 	server.SealProcessEnv()
 	os.Exit(run())
@@ -242,9 +250,19 @@ func run() int {
 			log.Fatalf("serve: %v", err)
 		}
 	}()
+	// Keep the marker until the upgraded process has served long enough to prove
+	// that initialization and the listener are healthy.
+	settle := time.AfterFunc(selfupdate.SettleDelay, selfupdate.Settle)
+	defer settle.Stop()
 
 	// Wait for a stop signal.
-	<-ctx.Done()
+	restart := false
+	select {
+	case <-ctx.Done():
+	case <-server.RestartRequested():
+		restart = true
+		shutdown(agent.AbortShutdown)
+	}
 
 	slog.Info("shutting down")
 	// Close the listener before draining. Otherwise a request accepted during
@@ -267,6 +285,9 @@ func run() int {
 	srv.FlushLLMHealth()
 	if httpErr != nil || drainErr != nil {
 		return 1
+	}
+	if restart {
+		return selfupdate.ExitRestart
 	}
 	return 0
 }

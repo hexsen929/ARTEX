@@ -18,6 +18,7 @@ BIN=./artex
 [ -x "$BIN" ] || { echo "[artex] executable $BIN not found" >&2; exit 1; }
 
 MAX_DELAY=60
+RESTART_CODE=75
 
 child=0
 stopping=0
@@ -44,7 +45,7 @@ while :; do
 	# wait must be called once more to get its real exit code.
 	wait "$child"
 	code=$?
-	if [ "$code" -gt 128 ]; then
+	if [ "$code" -gt 128 ] && kill -0 "$child" 2>/dev/null; then
 		wait "$child"
 		code=$?
 	fi
@@ -59,6 +60,10 @@ while :; do
 		0)
 			echo "[artex] exited normally"
 			exit 0
+			;;
+		"$RESTART_CODE")
+			echo "[artex] restart requested"
+		delay=1
 			;;
 		*)
 			echo "[artex] abnormal exit (code=$code), restarting in ${delay}s" >&2
