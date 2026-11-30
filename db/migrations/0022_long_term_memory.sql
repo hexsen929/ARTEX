@@ -636,4 +636,3 @@ END; $$;
 DROP TRIGGER IF EXISTS trg_memory_stage_fact_inserted ON exploration_nodes;
 CREATE TRIGGER trg_memory_stage_fact_inserted AFTER INSERT ON exploration_nodes
   FOR EACH ROW EXECUTE PROCEDURE memory_stage_fact_inserted();
-

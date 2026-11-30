@@ -140,7 +140,11 @@ func TestMemoryRecoveryMigrationPreservesPendingAndTerminalJobs(t *testing.T) {
 	if _, err := tx.Exec(`ALTER TABLE memory_jobs DROP COLUMN lease_admitted, DROP COLUMN output_truncations`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(schemaSQL); err != nil {
+	ddl, readErr := embeddedMigrationFiles.ReadFile("migrations/0022_long_term_memory.sql")
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if _, err := tx.Exec(string(ddl)); err != nil {
 		t.Fatalf("upgrade old memory schema: %v", err)
 	}
 	for _, tc := range []struct {
@@ -161,7 +165,7 @@ func TestMemoryRecoveryMigrationPreservesPendingAndTerminalJobs(t *testing.T) {
 	if _, err := tx.Exec(`UPDATE memory_jobs SET output_truncations=2,lease_admitted=false WHERE id=$1`, pending.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(schemaSQL); err != nil {
+	if _, err := tx.Exec(string(ddl)); err != nil {
 		t.Fatalf("reapply memory schema: %v", err)
 	}
 	var truncations int

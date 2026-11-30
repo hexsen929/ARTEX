@@ -54,7 +54,7 @@ func TestMemoryPrivateErrorsPreserveClassificationWithoutVendorBody(t *testing.T
 		{"structured_quota", &memoryCodeFixtureError{code: "insufficient_quota", status: 0, body: memoryErrorCanary}},
 		{"structured_rate", &memoryCodeFixtureError{code: "rate_limit_error", status: 0, body: memoryErrorCanary}},
 		{"unsafe_code", &memoryCodeFixtureError{code: memoryErrorCanary, status: 0, body: memoryErrorCanary}},
-		{"response_event", &responsesStreamError{event: "response.failed", code: memoryErrorCanary, message: memoryErrorCanary, cause: errors.New(memoryErrorCanary)}},
+		{"response_event", &memoryCodeFixtureError{code: memoryErrorCanary, body: memoryErrorCanary, cause: errors.New(memoryErrorCanary)}},
 		{"stale", fmt.Errorf("%s: %w", memoryErrorCanary, &memcontext.StaleError{})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

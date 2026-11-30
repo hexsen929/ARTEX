@@ -1321,6 +1321,9 @@ func TestMemoryArchiveCompletionGenerationDefaultsAndPreservation(t *testing.T) 
 			if _, err := d.RestoreTaskArchive(archive.ID, snapshot, 0); err != nil {
 				t.Fatal(err)
 			}
+			if err := d.CompleteTaskArchiveRestore(archive.ID); err != nil {
+				t.Fatal(err)
+			}
 			if err := d.QueryRow(`SELECT memory_completion_generation FROM tasks WHERE id=$1`, taskID).Scan(&taskGeneration); err != nil {
 				t.Fatal(err)
 			}
