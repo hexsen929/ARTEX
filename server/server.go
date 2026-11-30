@@ -172,6 +172,8 @@ type Server struct {
 	// channel coalesces enqueue bursts; the database remains the source of truth.
 	archiveWake     chan struct{}
 	archiveWG       sync.WaitGroup
+	memoryWake      chan struct{}
+	memoryWG        sync.WaitGroup
 	archiveStore    *archivestore.Store
 	archiveStoreErr error
 	side            *sideQuestionState
@@ -292,6 +294,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		}
 		s.initPOCLibrary()
 		s.initReferenceLibrary()
+		s.wireMemoryRecall()
+		s.startMemoryWorker()
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.execPriv, s.browser, s.pocReferences) // wire visible skills/MCP + traffic/orchestration host tools into the agent toolset
 		domainReg := s.buildDomainReg()
 		wireTools(m.pg, domainReg)   // built-in tools table: filter per agent + override description/schema + inject defaults
@@ -407,6 +411,7 @@ func (s *Server) Wait(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
 		s.archiveWG.Wait()
+		s.memoryWG.Wait()
 		close(done)
 	}()
 	select {
@@ -794,6 +799,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerSharedBrowserRoutes(mux)
 	s.registerPOCLibraryRoutes(mux)
 	s.registerReferenceRoutes(mux)
+	s.registerMemoryRoutes(mux)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/memcontext"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -156,7 +157,7 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 	// llm_record setting. Lightweight usage metering always runs — it powers token
 	// stats and must be complete even for interrupted/failed runs, so it is NOT
 	// gated. Only body serialization + response accumulation are skipped when off.
-	recordBodies := r.enabled == nil || r.enabled()
+	recordBodies := !memcontext.MetadataOnly(ctx) && (r.enabled == nil || r.enabled())
 	collectContext := ContextTelemetryEnabled()
 	start := time.Now()
 	session := transcript.SessionIDFrom(ctx)
@@ -281,7 +282,7 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 // Complete implements the atomic completion path while preserving the same
 // usage metering, normalized body recording and raw wire capture as Stream.
 func (r *Recorder) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
-	recordBodies := r.enabled == nil || r.enabled()
+	recordBodies := !memcontext.MetadataOnly(ctx) && (r.enabled == nil || r.enabled())
 	collectContext := ContextTelemetryEnabled()
 	start := time.Now()
 	session := transcript.SessionIDFrom(ctx)

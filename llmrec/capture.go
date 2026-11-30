@@ -3,6 +3,7 @@ package llmrec
 import (
 	"context"
 	"fmt"
+	"github.com/Autumn-27/artex/memcontext"
 	"io"
 	"strings"
 	"sync"
@@ -56,6 +57,9 @@ func NewCapture(ctx context.Context) (context.Context, *Capture) {
 // off. Callers must tolerate nil — recording is a toggle, and non-recorded
 // providers dial through the same transport.
 func CaptureFrom(ctx context.Context) *Capture {
+	if memcontext.MetadataOnly(ctx) {
+		return nil
+	}
 	if ctx == nil {
 		return nil
 	}

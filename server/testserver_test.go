@@ -23,5 +23,6 @@ func stopTestServer(t *testing.T, s *Server, cancel context.CancelFunc) {
 		s.engine.StopTask(task.ID)
 	}
 	s.archiveWG.Wait()
+	s.memoryWG.Wait()
 	<-s.side.done
 }

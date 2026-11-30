@@ -322,6 +322,9 @@ WHERE current.id=$1 AND archived.id=$1`, expID, string(firstArchiveRow(raw)))
 }
 
 func restoreTaskStub(tx *sql.Tx, row map[string]any, taskID, remaining int64) error {
+	if row["memory_completion_generation"] == nil {
+		row["memory_completion_generation"] = 0
+	}
 	raw, err := json.Marshal(row)
 	if err != nil {
 		return err
@@ -336,6 +339,7 @@ func restoreTaskStub(tx *sql.Tx, row map[string]any, taskID, remaining int64) er
  deadline_at=CASE WHEN archived.paused AND $3>0 THEN now()+make_interval(secs=>$3::double precision)
                   ELSE archived.deadline_at END,
  deleted_at=NULL,archived_at=NULL,completed_at=archived.completed_at,
+ memory_completion_generation=COALESCE(archived.memory_completion_generation,0),
  created_at=archived.created_at,updated_at=archived.updated_at
 FROM json_populate_record(NULL::tasks,$2::json) archived
 WHERE current.id=$1 AND archived.id=$1`, taskID, string(raw), remaining)
@@ -379,6 +383,7 @@ var archiveDefaults = map[string]map[string]string{
 	"side_question_sessions": {"memory": `{}`},
 	"side_question_requests": {"context_info": `{}`},
 	"findings":               {"report_state": `"none"`},
+	"exploration_nodes":      {"memory_completion_generation": `0`},
 }
 
 // fillArchiveDefaults restores the default of a column an older archive
