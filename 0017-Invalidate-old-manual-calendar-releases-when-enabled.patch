@@ -1,0 +1,89 @@
+From 4f60f5ee74729516bb65bc9d58bfad5067c1fefe Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:22:12 +0800
+Subject: [PATCH] Invalidate old manual calendar releases when enabled window
+ rules are replaced
+
+
+diff --git a/db/schedules.go b/db/schedules.go
+index 6c0e5c47bad781c23615b0d7c10e64fb23e12312..83646e109c280a4a2df7f4d1e2269c76e036bee5 100644
+--- a/db/schedules.go
++++ b/db/schedules.go
+@@ -196,6 +196,11 @@ func (d *DB) SaveTaskSchedule(ctx context.Context, id int64, in TaskScheduleInpu
+ 		return nil, err
+ 	}
+ 	for _, taskID := range in.TaskIDs {
++		if in.Enabled {
++			if _, err = tx.ExecContext(ctx, `UPDATE tasks SET calendar_manual_until=NULL WHERE id=$1 AND calendar_manual_until IS NOT NULL`, taskID); err != nil {
++				return nil, err
++			}
++		}
+ 		if _, err = tx.ExecContext(ctx, `INSERT INTO task_schedule_tasks(schedule_id,task_id) VALUES($1,$2)`, item.ID, taskID); err != nil {
+ 			return nil, err
+ 		}
+diff --git a/db/schedules_test.go b/db/schedules_test.go
+index d54b9b483c4a22ca750e972393c5ef0be96e9946..2b482f5809d72cb3f25dc08314f9246b73a040b6 100644
+--- a/db/schedules_test.go
++++ b/db/schedules_test.go
+@@ -131,3 +131,25 @@ func TestCalendarCannotBindArchivedOrDeletedTask(t *testing.T) {
+ 		t.Fatal(count, err)
+ 	}
+ }
++
++func TestCalendarEnabledEditRevokesPreviousManualRelease(t *testing.T) {
++	d, task := calendarDB(t)
++	input := calendarInput(task.ID)
++	item, err := d.SaveTaskSchedule(t.Context(), 0, input)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM task_schedules WHERE id=$1`, item.ID) })
++	if _, err = d.Exec(`UPDATE tasks SET calendar_manual_until='9999-12-31'::timestamptz WHERE id=$1`, task.ID); err != nil {
++		t.Fatal(err)
++	}
++	input.Version = item.Version
++	input.EndTime = "20:00"
++	if _, err = d.SaveTaskSchedule(t.Context(), item.ID, input); err != nil {
++		t.Fatal(err)
++	}
++	_, until, err := d.CalendarTaskState(t.Context(), task.ID)
++	if err != nil || until != nil {
++		t.Fatal("old manual release survived the new enabled calendar", until, err)
++	}
++}
+diff --git a/packaging/local-capabilities/calendar.md b/packaging/local-capabilities/calendar.md
+index 64a083b62598f8b97c0ddb8517704cca34cad820..3694f72b1fa9df5139175fb9d0482e547404e68e 100644
+--- a/packaging/local-capabilities/calendar.md
++++ b/packaging/local-capabilities/calendar.md
+@@ -9,7 +9,9 @@ supported. Nothing is scheduled by copying this module: new plans start disabled
+ Versioned migration 0023 adds plans, bindings, bounded history and two task-owned
+ pause/override fields. Saving/deleting requires the current version; binding
+ validation is transactional and refuses archived/deleting tasks. Runtime window
+-transitions do not change the configuration version or edit timestamp. Deleting
++transitions do not change the configuration version or edit timestamp. Saving
++an enabled configuration clears earlier per-task manual releases so old open-ended
++overrides cannot outlive the new calendar rules. Deleting
+ or disabling a plan releases future automatic control and does not itself run,
+ resume or stop tasks; tasks left paused remain paused until explicitly resumed.
+ 
+diff --git a/server/calendar_runtime.go b/server/calendar_runtime.go
+index 5f422939720dc70a2778cca832fad6c93af7de75..5de051a61a34dd9223e72c339923e4330a50ddda 100644
+--- a/server/calendar_runtime.go
++++ b/server/calendar_runtime.go
+@@ -115,9 +115,12 @@ func (sc *Scheduler) fireTaskSchedulesAt(now time.Time) {
+ 			continue
+ 		}
+ 		for _, id := range item.TaskIDs {
+-			managedPlans[id] = item
++			if !open[id] {
++				managedPlans[id] = item
++			}
+ 			if window.active {
+ 				open[id] = true
++				managedPlans[id] = item
+ 			}
+ 		}
+ 	}
+-- 
+2.54.0 (Apple Git-157)
+
