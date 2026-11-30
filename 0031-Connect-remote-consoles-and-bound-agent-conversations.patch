@@ -1,0 +1,1440 @@
+From ecca696e42df05b47751437db1ac72abbf748582 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 20:11:44 +0800
+Subject: [PATCH] Connect remote consoles and bound agent conversations with
+ resource and task revocation
+
+---
+ db/migrate_test.go                           |   3 +-
+ db/migrations/0030_remote_conversations.sql  |  11 +
+ server/control_c2.go                         |  37 +-
+ server/control_c2_approval.go                |   2 +-
+ server/conversations.go                      |   9 +
+ server/remote_conversations.go               | 282 ++++++++
+ server/remote_conversations_test.go          |  96 +++
+ server/server.go                             |   2 +
+ web/src/app/(main)/function/control/page.tsx | 691 +++++++++++++++++++
+ web/src/i18n/locales/tr.json                 |  41 +-
+ web/src/i18n/locales/vi.json                 |  41 +-
+ web/src/i18n/locales/zh-CN.json              |  41 +-
+ web/src/navigation/sidebar/sidebar-items.ts  |   1 +
+ 13 files changed, 1248 insertions(+), 9 deletions(-)
+ create mode 100644 db/migrations/0030_remote_conversations.sql
+ create mode 100644 server/remote_conversations.go
+ create mode 100644 server/remote_conversations_test.go
+ create mode 100644 web/src/app/(main)/function/control/page.tsx
+
+diff --git a/db/migrate_test.go b/db/migrate_test.go
+index 72127e24..37cf0d28 100644
+--- a/db/migrate_test.go
++++ b/db/migrate_test.go
+@@ -155,7 +155,8 @@ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
+ 		{26, "0026_finding_case_reviews.sql"},
+ 		{27, "0027_expert_extensions.sql"},
+ 		{28, "0028_control_channels.sql"},
+-		{29, "0029_vps_hosts.sql"}}
++		{29, "0029_vps_hosts.sql"},
++		{30, "0030_remote_conversations.sql"}}
+ 	if len(applied) != len(want) {
+ 		t.Fatalf("schema_migrations = %+v, want versions 1 to %d", applied, len(want))
+ 	}
+diff --git a/db/migrations/0030_remote_conversations.sql b/db/migrations/0030_remote_conversations.sql
+new file mode 100644
+index 00000000..ddf29929
+--- /dev/null
++++ b/db/migrations/0030_remote_conversations.sql
+@@ -0,0 +1,11 @@
++-- Keep the task identity after deletion so a bound conversation cannot become global.
++CREATE TABLE IF NOT EXISTS remote_conversations (
++ conversation_id BIGINT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
++ task_id BIGINT,
++ agent_key TEXT NOT NULL,
++ kind TEXT NOT NULL CHECK (kind IN ('c2','vps','webshell')),
++ resource_revision BIGINT NOT NULL DEFAULT 0,
++ resource_id BIGINT NOT NULL
++);
++CREATE INDEX IF NOT EXISTS remote_conversation_task ON remote_conversations(task_id);
++ALTER TABLE c2_tasks ADD COLUMN IF NOT EXISTS owner_task_id BIGINT REFERENCES tasks(id) ON DELETE CASCADE;
+diff --git a/server/control_c2.go b/server/control_c2.go
+index 184d61ca..2f4a4a67 100644
+--- a/server/control_c2.go
++++ b/server/control_c2.go
+@@ -11,6 +11,7 @@ import (
+ 	"encoding/json"
+ 	"fmt"
+ 	"github.com/Autumn-27/artex/c2"
++	"github.com/Autumn-27/artex/db"
+ 	"io"
+ 	"net"
+ 	"net/http"
+@@ -518,7 +519,7 @@ func (s *Server) claimOperatorC2Tasks(ctx context.Context, sid int64) ([]map[str
+ 		return nil, err
+ 	}
+ 	defer tx.Rollback()
+-	rows, err := tx.QueryContext(ctx, `SELECT id,task_type,payload FROM c2_tasks WHERE session_id=$1 AND status='queued' ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 4`, sid)
++	rows, err := tx.QueryContext(ctx, `SELECT id,task_type,payload FROM c2_tasks WHERE session_id=$1 AND status='queued' AND (owner_task_id IS NULL OR EXISTS(SELECT 1 FROM tasks owner WHERE owner.id=owner_task_id AND owner.deleted_at IS NULL AND NOT owner.paused AND owner.status NOT IN ('done','failed','timeout') AND NOT EXISTS(SELECT 1 FROM task_archives a WHERE a.task_id=owner.id AND a.state!='archive_failed'))) ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 4`, sid)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -545,12 +546,36 @@ func (s *Server) claimOperatorC2Tasks(ctx context.Context, sid int64) ([]map[str
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	deliver := []map[string]any{}
+ 	for _, t := range tasks {
++		var owner *int64
++		if err = tx.QueryRowContext(ctx, "SELECT owner_task_id FROM c2_tasks WHERE id=$1", t["id"]).Scan(&owner); err != nil {
++			return nil, err
++		}
++		if owner != nil {
++			var paused bool
++			var status string
++			var deleted any
++			if err = tx.QueryRowContext(ctx, "SELECT paused,status,deleted_at FROM tasks WHERE id=$1 FOR SHARE", *owner).Scan(&paused, &status, &deleted); err != nil {
++				return nil, err
++			}
++			if paused || deleted != nil || db.IsTerminal(status) {
++				continue
++			}
++			var archived bool
++			if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM task_archives WHERE task_id=$1 AND state!='archive_failed')", *owner).Scan(&archived); err != nil {
++				return nil, err
++			}
++			if archived {
++				continue
++			}
++		}
++		deliver = append(deliver, t)
+ 		if _, err = tx.ExecContext(ctx, "UPDATE c2_tasks SET status='sent',sent_at=now() WHERE id=$1", t["id"]); err != nil {
+ 			return nil, err
+ 		}
+ 	}
+-	return tasks, tx.Commit()
++	return deliver, tx.Commit()
+ }
+ func (s *Server) c2SaveDownload(ctx context.Context, sid, tid int64, remote, b64 string) error {
+ 	b, err := base64.StdEncoding.DecodeString(b64)
+@@ -700,12 +725,16 @@ func (s *Server) queueOperatorC2Task(ctx context.Context, sid int64, b json.RawM
+ 	}
+ 	payload, _ := json.Marshal(map[string]any{"command": v.Command, "arg": v.Arg, "path": v.Path, "data": v.Data})
+ 	status, approval := "queued", ""
+-	if c2.TaskNeedsApproval(v.Type) {
++	if source == "ai" || c2.TaskNeedsApproval(v.Type) {
+ 		status = "awaiting_approval"
+ 		approval = "pending"
+ 	}
+ 	var id int64
+-	err := s.m.pg.QueryRowContext(ctx, `INSERT INTO c2_tasks(session_id,task_type,payload,status,source,approval_status) VALUES($1,$2,$3::jsonb,$4,$5,$6) RETURNING id`, sid, v.Type, payload, status, source, approval).Scan(&id)
++	var owner any
++	if binding, ok := ctx.Value(remoteBindingContextKey{}).(*remoteConversation); ok && binding.TaskID.Valid {
++		owner = binding.TaskID.Int64
++	}
++	err := s.m.pg.QueryRowContext(ctx, `INSERT INTO c2_tasks(session_id,task_type,payload,status,source,approval_status,owner_task_id) VALUES($1,$2,$3::jsonb,$4,$5,$6,$7) RETURNING id`, sid, v.Type, payload, status, source, approval, owner).Scan(&id)
+ 	return id, status, err
+ }
+ func (s *Server) operatorC2Task(w http.ResponseWriter, r *http.Request) {
+diff --git a/server/control_c2_approval.go b/server/control_c2_approval.go
+index 8004c870..163c99f3 100644
+--- a/server/control_c2_approval.go
++++ b/server/control_c2_approval.go
+@@ -39,7 +39,7 @@ func (s *Server) awaitOperatorC2Approval(parent context.Context, taskID, session
+ 			body = map[string]any{}
+ 		}
+ 		raw, _ := json.Marshal(map[string]any{"c2_task_id": taskID, "c2_listener_id": listenerID, "c2_session_id": sessionID, "task_type": kind, "payload": body})
+-		allowed = s.m.interceptor.HandleAsk(ctx, 0, intercept.Decision{Action: "ask", Message: fmt.Sprintf("C2 session #%d requests task %q and requires operator approval", sessionID, kind), TimeoutEnabled: true, TimeoutSeconds: 300, TimeoutAction: "deny"}, "c2_task:"+kind, raw)
++		allowed = s.m.interceptor.HandleAsk(ctx, intercept.ConvIDFromContext(parent), intercept.Decision{Action: "ask", Message: fmt.Sprintf("C2 session #%d requests task %q and requires operator approval", sessionID, kind), TimeoutEnabled: true, TimeoutSeconds: 300, TimeoutAction: "deny"}, "c2_task:"+kind, raw)
+ 		reason = "C2 approval rejected or cancelled"
+ 	}
+ 	status, approval := "blocked", "rejected"
+diff --git a/server/conversations.go b/server/conversations.go
+index b1af9fd5..7716d91a 100644
+--- a/server/conversations.go
++++ b/server/conversations.go
+@@ -573,6 +573,15 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
+ 			}
+ 		}
+ 	}
++	if c.AgentKey != db.FindingRetestAgentKey {
++		remoteCtx, cleanup, err := s.prepareRemoteConversationTurn(ctx, c)
++		if err != nil {
++			finishReason = err.Error()
++			return
++		}
++		ctx = remoteCtx
++		defer cleanup()
++	}
+ 	if ctx.Err() != nil {
+ 		return
+ 	}
+diff --git a/server/remote_conversations.go b/server/remote_conversations.go
+new file mode 100644
+index 00000000..e0065ea6
+--- /dev/null
++++ b/server/remote_conversations.go
+@@ -0,0 +1,282 @@
++package server
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"github.com/Autumn-27/artex/agent"
++	"github.com/Autumn-27/artex/db"
++	"github.com/Autumn-27/artex/intercept"
++	actool "github.com/Autumn-27/norma/tool"
++	"net/http"
++	"slices"
++	"strconv"
++	"time"
++)
++
++type remoteConversation struct {
++	ConversationID int64
++	TaskID         sql.NullInt64
++	AgentKey, Kind string
++	ResourceID     int64
++	Revision       int64
++}
++
++func (s *Server) remoteConversation(ctx context.Context, id int64) (*remoteConversation, error) {
++	row := &remoteConversation{}
++	err := s.m.pg.QueryRowContext(ctx, `SELECT conversation_id,task_id,agent_key,kind,resource_id,resource_revision FROM remote_conversations WHERE conversation_id=$1`, id).Scan(&row.ConversationID, &row.TaskID, &row.AgentKey, &row.Kind, &row.ResourceID, &row.Revision)
++	if errors.Is(err, sql.ErrNoRows) {
++		return nil, nil
++	}
++	return row, err
++}
++func (s *Server) validateRemoteConversation(ctx context.Context, row *remoteConversation) error {
++	role, err := s.m.pg.GetAgentByKey(row.AgentKey)
++	if err != nil {
++		return err
++	}
++	if role == nil || !role.Enabled {
++		return errors.New("remote role disabled or removed")
++	}
++	if row.TaskID.Valid {
++		var available bool
++		if err := s.m.pg.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t WHERE id=$1 AND deleted_at IS NULL AND NOT paused AND status NOT IN ('done','failed','timeout') AND NOT EXISTS(SELECT 1 FROM task_archives a WHERE a.task_id=t.id AND a.state!='archive_failed'))`, row.TaskID.Int64).Scan(&available); err != nil {
++			return err
++		}
++		if !available {
++			return errors.New("source task is paused, archived, terminal or removed")
++		}
++		tid := strconv.FormatInt(row.TaskID.Int64, 10)
++		task, ok := s.m.Task(tid)
++		if !ok || (s.engine != nil && s.engine.IsDeleting(tid)) {
++			return errors.New("source task unavailable")
++		}
++		lifecycle := task.lifecycleSnapshot()
++		if lifecycle.Paused || isTerminalStatus(lifecycle.Status) {
++			return errors.New("source task is paused or terminal")
++		}
++		tx, err := s.m.pg.BeginTx(ctx, nil)
++		if err != nil {
++			return err
++		}
++		defer tx.Rollback()
++		if err = db.LockTaskEvidenceTx(tx, row.TaskID.Int64); err != nil {
++			return err
++		}
++	}
++	var usable bool
++	switch row.Kind {
++	case "c2":
++		if err := s.m.pg.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM c2_sessions WHERE id=$1 AND status='active')`, row.ResourceID).Scan(&usable); err != nil {
++			return err
++		}
++	case "vps":
++		if err := s.m.pg.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM vps_hosts WHERE id=$1 AND enabled AND kind='ssh' AND ($2::bigint=0 OR version=$2))`, row.ResourceID, row.Revision).Scan(&usable); err != nil {
++			return err
++		}
++	default:
++		return errors.New("unknown remote resource kind")
++	}
++	if !usable {
++		return errors.New("bound remote resource unavailable")
++	}
++	return nil
++}
++func (s *Server) prepareRemoteConversationTurn(ctx context.Context, c *db.Conversation) (context.Context, func(), error) {
++	row, err := s.remoteConversation(ctx, c.ID)
++	if err != nil || row == nil {
++		return ctx, func() {}, err
++	}
++	if c.AgentKey != row.AgentKey {
++		return ctx, func() {}, errors.New("remote role binding changed")
++	}
++	if err = s.validateRemoteConversation(ctx, row); err != nil {
++		return ctx, func() {}, err
++	}
++	child, cancel := context.WithCancel(intercept.WithConvID(ctx, c.ID))
++	go func() {
++		ticker := time.NewTicker(250 * time.Millisecond)
++		defer ticker.Stop()
++		for {
++			select {
++			case <-child.Done():
++				return
++			case <-ticker.C:
++				if s.validateRemoteConversation(child, row) != nil {
++					cancel()
++					return
++				}
++			}
++		}
++	}()
++	tools := s.remoteConversationTools(row)
++	if row.TaskID.Valid {
++		child = intercept.WithTaskContext(child, strconv.FormatInt(row.TaskID.Int64, 10), row.AgentKey, nil)
++	}
++	return agent.WithChatToolSubset(child, tools), cancel, nil
++}
++func (s *Server) remoteConversationTools(row *remoteConversation) []actool.CoreTool {
++	valid := func(ctx context.Context, key string) error {
++		if err := s.validateRemoteConversation(ctx, row); err != nil {
++			return err
++		}
++		tool, err := s.m.pg.GetTool(key)
++		if err != nil {
++			return err
++		}
++		if tool == nil || !tool.Enabled || !slices.Contains(tool.Agents, row.AgentKey) {
++			return errors.New("remote tool binding revoked")
++		}
++		return nil
++	}
++	if row.Kind == "c2" {
++		execute := wrTool("c2_exec", "Queue a command only on the explicitly bound C2 session. Uses native approval for each remote operation.", objSchema(map[string]any{"command": strParam("Command for the bound session")}, "command"), func(ctx context.Context, raw json.RawMessage) (actool.Result, error) {
++			if err := valid(ctx, "c2_exec"); err != nil {
++				return actool.Errorf(err.Error()), nil
++			}
++			var input struct {
++				Command string `json:"command"`
++			}
++			if json.Unmarshal(raw, &input) != nil {
++				return actool.Errorf("invalid command"), nil
++			}
++			ctx = context.WithValue(ctx, remoteBindingContextKey{}, row)
++			payload, _ := json.Marshal(map[string]any{"type": "shell", "command": input.Command})
++			id, _, err := s.queueOperatorC2Task(ctx, row.ResourceID, payload, "ai")
++			if err != nil {
++				return actool.Errorf(err.Error()), nil
++			}
++
++			status, err := s.awaitOperatorC2Approval(ctx, id, row.ResourceID, "shell", payload)
++			if err != nil {
++				return actool.Errorf(err.Error()), nil
++			}
++			return jsonResult(map[string]any{"id": id, "status": status})
++		})
++		result := roTool("c2_task_result", "Read results only from the explicitly bound C2 session.", objSchema(map[string]any{"task_id": reviewIDParam("Optional C2 operation ID")}), func(ctx context.Context, raw json.RawMessage) (actool.Result, error) {
++			if err := valid(ctx, "c2_task_result"); err != nil {
++				return actool.Errorf(err.Error()), nil
++			}
++			var input struct {
++				ID int64 `json:"task_id"`
++			}
++			if json.Unmarshal(raw, &input) != nil {
++				return actool.Errorf("invalid operation ID"), nil
++			}
++			items, err := s.operatorSQLList(ctx, `SELECT jsonb_build_object('id',id,'task_type',task_type,'status',status,'result_text',left(result_text,65536),'error',left(error,4000)) FROM c2_tasks t WHERE session_id=$1 AND ($2::bigint=0 OR id=$2) ORDER BY id DESC LIMIT 20`, row.ResourceID, input.ID)
++			if err != nil {
++				return actool.Errorf(err.Error()), nil
++			}
++			return jsonResult(items)
++		})
++		return []actool.CoreTool{execute, result}
++	}
++	execute := wrTool("vps_exec", "Execute on the explicitly bound registered VPS. Destination and credentials come from the native encrypted host store.", objSchema(map[string]any{"command": strParam("Command for the registered VPS")}, "command"), func(ctx context.Context, raw json.RawMessage) (actool.Result, error) {
++		if err := valid(ctx, "vps_exec"); err != nil {
++			return actool.Errorf(err.Error()), nil
++		}
++		var input struct {
++			Command string `json:"command"`
++		}
++		if json.Unmarshal(raw, &input) != nil || input.Command == "" || len(input.Command) > 32<<10 {
++			return actool.Errorf("invalid command"), nil
++		}
++		if s.m.interceptor == nil || !s.m.interceptor.HandleAsk(ctx, row.ConversationID, intercept.Decision{Action: "ask", Message: "Execute command on the bound registered VPS", TimeoutEnabled: true, TimeoutSeconds: 300, TimeoutAction: "deny"}, "vps_exec", raw) {
++			return actool.Errorf("VPS operation not approved"), nil
++		}
++		if err := valid(ctx, "vps_exec"); err != nil {
++			return actool.Errorf(err.Error()), nil
++		}
++		out, err := s.runVPSCommand(ctx, row.ResourceID, input.Command)
++		if err != nil && out == nil {
++			return actool.Errorf(err.Error()), nil
++		}
++		return jsonResult(out)
++	})
++	return []actool.CoreTool{execute}
++}
++func (s *Server) createRemoteConversation(w http.ResponseWriter, r *http.Request) {
++	kind := r.PathValue("kind")
++	if kind != "c2" && kind != "vps" {
++		writeErr(w, 400, "Unknown remote resource kind")
++		return
++	}
++	id, err := pathID(r, "id")
++	if err != nil {
++		writeErr(w, 400, err.Error())
++		return
++	}
++	var input struct {
++		AgentKey  string `json:"agent_key"`
++		TaskID    int64  `json:"task_id"`
++		ProfileID *int64 `json:"llm_profile_id"`
++	}
++	if !reportDecode(w, r, &input) {
++		return
++	}
++	if input.AgentKey == "" {
++		input.AgentKey = "pentest"
++	}
++	role, err := s.m.pg.GetAgentByKey(input.AgentKey)
++	if err != nil || role == nil || !role.Enabled {
++		writeErr(w, 400, "Enabled role required")
++		return
++	}
++	row := &remoteConversation{AgentKey: input.AgentKey, Kind: kind, ResourceID: id}
++	if input.TaskID > 0 {
++		row.TaskID = sql.NullInt64{Int64: input.TaskID, Valid: true}
++	}
++	if kind == "vps" {
++		if err = s.m.pg.QueryRowContext(r.Context(), `SELECT version FROM vps_hosts WHERE id=$1`, id).Scan(&row.Revision); err != nil {
++			extensionError(w, err)
++			return
++		}
++	}
++	if err = s.validateRemoteConversation(r.Context(), row); err != nil {
++		writeErr(w, 409, err.Error())
++		return
++	}
++	tx, err := s.m.pg.BeginTx(r.Context(), nil)
++	if err != nil {
++		extensionError(w, err)
++		return
++	}
++	defer tx.Rollback()
++	if row.TaskID.Valid {
++		if err = db.LockTaskEvidenceTx(tx, row.TaskID.Int64); err != nil {
++			extensionError(w, err)
++			return
++		}
++	}
++	if err = tx.QueryRow(`INSERT INTO conversations(agent_key,title,llm_profile_id)VALUES($1,$2,$3)RETURNING id`, row.AgentKey, fmt.Sprintf("%s resource #%d", kind, id), input.ProfileID).Scan(&row.ConversationID); err != nil {
++		extensionError(w, err)
++		return
++	}
++	var owner any
++	if row.TaskID.Valid {
++		owner = row.TaskID.Int64
++	}
++	if _, err = tx.Exec(`INSERT INTO remote_conversations(conversation_id,task_id,agent_key,kind,resource_id,resource_revision)VALUES($1,$2,$3,$4,$5,$6)`, row.ConversationID, owner, row.AgentKey, kind, id, row.Revision); err != nil {
++		extensionError(w, err)
++		return
++	}
++	if err = tx.Commit(); err != nil {
++		extensionError(w, err)
++		return
++	}
++	writeJSON(w, 200, map[string]any{"conversation_id": row.ConversationID})
++}
++func (s *Server) seedRemoteConversationTools() {
++	// Default-bind only the dedicated remote tools; existing operator bindings
++	// remain untouched. Runtime calls additionally require the explicit resource.
++	for _, kind := range []string{"c2", "vps"} {
++		for _, tool := range s.remoteConversationTools(&remoteConversation{Kind: kind}) {
++			schema, _ := json.Marshal(tool.InputSchema())
++			_ = s.m.pg.SeedTool(tool.Name(), tool.Description(), schema, json.RawMessage(`["pentest"]`))
++		}
++	}
++}
++
++type remoteBindingContextKey struct{}
+diff --git a/server/remote_conversations_test.go b/server/remote_conversations_test.go
+new file mode 100644
+index 00000000..0e82a981
+--- /dev/null
++++ b/server/remote_conversations_test.go
+@@ -0,0 +1,96 @@
++package server
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"fmt"
++	"strconv"
++	"testing"
++)
++
++func TestRemoteConversationResourcePinningAndRevocation(t *testing.T) {
++	s, token, _ := pocTestServer(t)
++	w := reportPortRequest(t, s, token, "POST", "/api/vps", map[string]any{"kind": "ssh", "host": "remote.fixture.invalid", "port": 22, "user": "fixture", "enabled": true})
++	var host vpsHost
++	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &host) != nil {
++		t.Fatal(w.Code, w.Body.String())
++	}
++	defer s.m.pg.Exec(`DELETE FROM vps_hosts WHERE id=$1`, host.ID)
++	path := fmt.Sprintf("/api/remote-conversations/vps/%d", host.ID)
++	if w = reportPortRequest(t, s, "", "POST", path, map[string]any{}); w.Code != 401 {
++		t.Fatal("anonymous remote binding", w.Code)
++	}
++	w = reportPortRequest(t, s, token, "POST", path, map[string]any{"agent_key": "pentest"})
++	var created struct {
++		ID int64 `json:"conversation_id"`
++	}
++	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &created) != nil || created.ID == 0 {
++		t.Fatal(w.Code, w.Body.String())
++	}
++	defer s.m.pg.Exec(`DELETE FROM conversations WHERE id=$1`, created.ID)
++	row, err := s.remoteConversation(t.Context(), created.ID)
++	if err != nil || row == nil || row.Revision != host.Version {
++		t.Fatal(row, err)
++	}
++	if err = s.validateRemoteConversation(t.Context(), row); err != nil {
++		t.Fatal(err)
++	}
++	old, err := s.m.pg.GetTool("vps_exec")
++	if err != nil || old == nil {
++		t.Fatal(old, err)
++	}
++	defer s.m.pg.Exec(`UPDATE tools SET enabled=$2 WHERE key=$1`, old.Key, old.Enabled)
++	if _, err = s.m.pg.Exec(`UPDATE tools SET enabled=false WHERE key='vps_exec'`); err != nil {
++		t.Fatal(err)
++	}
++	tools := s.remoteConversationTools(row)
++	result, err := tools[0].Call(t.Context(), json.RawMessage(`{"command":"synthetic-not-executed"}`), nil)
++	if err != nil || !result.IsError {
++		t.Fatal("revoked native binding accepted", result, err)
++	}
++	if _, err = s.m.pg.Exec(`UPDATE vps_hosts SET version=version+1 WHERE id=$1`, host.ID); err != nil {
++		t.Fatal(err)
++	}
++	if err = s.validateRemoteConversation(t.Context(), row); err == nil {
++		t.Fatal("edited destination did not revoke pinned conversation")
++	}
++}
++
++func TestRemoteTaskDeletionCannotDowngradeToGlobalChat(t *testing.T) {
++	s, token, _ := pocTestServer(t)
++	task, err := s.m.CreateTask("remote binding fixture", "synthetic", nil, 0, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	tid, _ := strconv.ParseInt(task.ID, 10, 64)
++	defer func() { _, _ = s.m.DeleteTask(task.ID, DeleteTaskOptions{}) }()
++	var host int64
++	if err = s.m.pg.QueryRow(`INSERT INTO vps_hosts(host,enabled)VALUES('fixture.invalid',true)RETURNING id`).Scan(&host); err != nil {
++		t.Fatal(err)
++	}
++	defer s.m.pg.Exec(`DELETE FROM vps_hosts WHERE id=$1`, host)
++	row := &remoteConversation{AgentKey: "pentest", Kind: "vps", ResourceID: host, Revision: 1, TaskID: sql.NullInt64{Int64: tid, Valid: true}}
++	var conv int64
++	if err = s.m.pg.QueryRow(`INSERT INTO conversations(agent_key,title)VALUES('pentest','fixture')RETURNING id`).Scan(&conv); err != nil {
++		t.Fatal(err)
++	}
++	defer s.m.pg.Exec(`DELETE FROM conversations WHERE id=$1`, conv)
++	row.ConversationID = conv
++	if _, err = s.m.pg.Exec(`INSERT INTO remote_conversations(conversation_id,task_id,agent_key,kind,resource_id,resource_revision)VALUES($1,$2,'pentest','vps',$3,1)`, conv, tid, host); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = s.m.pg.Exec(`UPDATE tasks SET deleted_at=now() WHERE id=$1`, tid); err != nil {
++		t.Fatal(err)
++	}
++	loaded, err := s.remoteConversation(context.Background(), conv)
++	if err != nil || loaded == nil || !loaded.TaskID.Valid {
++		t.Fatal("remote task identity lost", loaded, err)
++	}
++	if err = s.validateRemoteConversation(t.Context(), loaded); err == nil {
++		t.Fatal("deleted source task still usable")
++	}
++	if w := reportPortRequest(t, s, token, "POST", fmt.Sprintf("/api/remote-conversations/vps/%d", host), map[string]any{"task_id": tid}); w.Code != 409 {
++		t.Fatal("binding deleted source", w.Code, w.Body.String())
++	}
++}
+diff --git a/server/server.go b/server/server.go
+index 614dec31..c5623c6e 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -311,6 +311,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
+ 		s.seedFindingCaseReviewTools()
+ 		s.startFindingCaseReviewWorker()
+ 		s.initControlChannels()
++		s.seedRemoteConversationTools()
+ 		if err := s.seedFindingRetester(); err != nil {
+ 			log.Printf("[retester] seed: %v", err)
+ 		}
+@@ -821,6 +822,7 @@ func (s *Server) Handler() http.Handler {
+ 	s.registerCleanupRoutes(mux)
+ 	s.registerC2Routes(mux)
+ 	s.registerVPSRoutes(mux)
++	mux.HandleFunc("POST /api/remote-conversations/{kind}/{id}", s.createRemoteConversation)
+ 
+ 	// Auth routes — exempt from JWT check (handled in requireAuth)
+ 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
+diff --git a/web/src/app/(main)/function/control/page.tsx b/web/src/app/(main)/function/control/page.tsx
+new file mode 100644
+index 00000000..3a2f4d88
+--- /dev/null
++++ b/web/src/app/(main)/function/control/page.tsx
+@@ -0,0 +1,691 @@
++"use client";
++
++import * as React from "react";
++import { http } from "@/lib/api";
++import { t } from "@/i18n";
++import { Button } from "@/components/ui/button";
++import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
++import { Input } from "@/components/ui/input";
++import { Label } from "@/components/ui/label";
++import { Textarea } from "@/components/ui/textarea";
++import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
++import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
++import { useQueryState } from "@/hooks/use-query-state";
++import { auth } from "@/lib/auth";
++
++type Listener = {
++  id: number;
++  name: string;
++  kind: string;
++  bind_host: string;
++  bind_port: number;
++  path: string;
++  envelope: string;
++  status: string;
++  last_error: string;
++};
++type ControlSession = {
++  id: number;
++  listener_id: number;
++  hostname: string;
++  username: string;
++  os: string;
++  status: string;
++  last_check_in: string;
++};
++type ControlTask = {
++  id: number;
++  task_type: string;
++  status: string;
++  result_text: string;
++  error: string;
++  approval_status: string;
++};
++type VPS = {
++  id: number;
++  version: number;
++  kind: string;
++  label: string;
++  host: string;
++  port: number;
++  user: string;
++  note: string;
++  enabled: boolean;
++  prefer_callback: boolean;
++  prefer_egress: boolean;
++  socks_user: string;
++  host_key_sha256: string;
++  has_key: boolean;
++  has_password: boolean;
++  has_socks_password: boolean;
++};
++const send = <T,>(path: string, value: unknown, method = "POST") =>
++  http<T>(path, { method, body: JSON.stringify(value) });
++const freshVPS = (): VPS => ({
++  id: 0,
++  version: 0,
++  kind: "ssh",
++  label: "",
++  host: "",
++  port: 22,
++  user: "root",
++  note: "",
++  enabled: true,
++  prefer_callback: false,
++  prefer_egress: false,
++  socks_user: "",
++  host_key_sha256: "",
++  has_key: false,
++  has_password: false,
++  has_socks_password: false,
++});
++function ControlPage() {
++  const [tab, setTab] = useQueryState("tab", "listeners", ["listeners", "sessions", "vps"]);
++  const [listeners, setListeners] = React.useState<Listener[]>([]);
++  const [sessions, setSessions] = React.useState<ControlSession[]>([]);
++  const [hosts, setHosts] = React.useState<VPS[]>([]);
++  const [busy, setBusy] = React.useState(false);
++  const [error, setError] = React.useState("");
++  const [listener, setListener] = React.useState({
++    name: "",
++    kind: "http_beacon",
++    bind_host: "127.0.0.1",
++    bind_port: 18891,
++    path: "/updates/check",
++    envelope: "gcm",
++  });
++  const [payload, setPayload] = React.useState("");
++  const [callback, setCallback] = React.useState("");
++  const [platform, setPlatform] = React.useState("darwin");
++  const [session, setSession] = React.useState("");
++  const [tasks, setTasks] = React.useState<ControlTask[]>([]);
++  const [taskType, setTaskType] = React.useState("shell");
++  const [command, setCommand] = React.useState("");
++  const [path, setPath] = React.useState("");
++  const [upload, setUpload] = React.useState("");
++  const [seconds, setSeconds] = React.useState(5);
++  const [vps, setVPS] = React.useState<VPS>(freshVPS);
++  const [password, setPassword] = React.useState("");
++  const [privateKey, setPrivateKey] = React.useState("");
++  const [socksPassword, setSocksPassword] = React.useState("");
++  const [clearSecrets, setClearSecrets] = React.useState(false);
++  const [vpsCommand, setVPSCommand] = React.useState("");
++  const [vpsOutput, setVPSOutput] = React.useState("");
++  const load = React.useCallback(async () => {
++    const [l, s, v] = await Promise.all([
++      http<{ items: Listener[] }>("/c2/listeners"),
++      http<{ items: ControlSession[] }>("/c2/sessions"),
++      http<{ items: VPS[] }>("/vps"),
++    ]);
++    setListeners(l.items);
++    setSessions(s.items);
++    setHosts(v.items);
++  }, []);
++  async function action(run: () => Promise<void>) {
++    setBusy(true);
++    setError("");
++    try {
++      await run();
++    } catch (err) {
++      setError(err instanceof Error ? t(err.message) : String(err));
++    } finally {
++      setBusy(false);
++    }
++  }
++  React.useEffect(() => {
++    void load().catch((err) => setError(String(err)));
++  }, [load]);
++  async function chat(kind: string, id: number) {
++    const r = await send<{conversation_id:number}>(`/remote-conversations/${kind}/${id}`, {agent_key:"pentest"});
++    window.location.assign(`/chat?c=${r.conversation_id}`);
++  }
++  async function results(id: string) {
++    const r = await http<{ items: ControlTask[] }>(`/c2/tasks?session_id=${encodeURIComponent(id)}`);
++    setTasks(r.items);
++  }
++  async function uploadFile(file?: File) {
++    if (!file) return;
++    if (file.size > 2 * 1024 * 1024) throw new Error(t("File must not exceed 2 MiB"));
++    let binary = "";
++    for (const byte of new Uint8Array(await file.arrayBuffer())) binary += String.fromCharCode(byte);
++    setUpload(btoa(binary));
++  }
++  async function download(id: number) {
++    const token = auth.getToken();
++    const r = await fetch(`/api/c2/files/${id}/download`, {
++      headers: token ? { Authorization: `Bearer ${token}` } : {},
++    });
++    if (!r.ok) throw new Error(t("File download failed"));
++    const url = URL.createObjectURL(await r.blob());
++    const a = document.createElement("a");
++    a.href = url;
++    a.download = `control-file-${id}.bin`;
++    a.click();
++    URL.revokeObjectURL(url);
++  }
++  return (
++    <div className="space-y-4 p-4 lg:p-6">
++      <div className="flex items-center justify-between gap-2">
++        <h1 className="font-semibold text-2xl">{t("Control channels and VPS")}</h1>
++        <Button variant="outline" disabled={busy} onClick={() => void action(load)}>
++          {t("Refresh")}
++        </Button>
++      </div>
++      {error && (
++        <p role="alert" className="text-destructive text-sm">
++          {error}
++        </p>
++      )}
++      <Tabs value={tab} onValueChange={setTab}>
++        <TabsList>
++          <TabsTrigger value="listeners">{t("C2 listeners")}</TabsTrigger>
++          <TabsTrigger value="sessions">{t("C2 sessions")}</TabsTrigger>
++          <TabsTrigger value="vps">{t("Registered VPS hosts")}</TabsTrigger>
++        </TabsList>
++        <TabsContent value="listeners" className="space-y-4">
++          <Card>
++            <CardHeader>
++              <CardTitle>{t("C2 listeners")}</CardTitle>
++            </CardHeader>
++            <CardContent className="space-y-3">
++              {listeners.map((row) => (
++                <div key={row.id} className="space-y-2 rounded-md border p-3">
++                  <p className="font-medium">
++                    #{row.id} {row.name} · {row.status}
++                  </p>
++                  <p className="text-muted-foreground text-sm">
++                    {row.kind} · {row.bind_host}:{row.bind_port}
++                    {row.path} · {row.envelope}
++                  </p>
++                  {row.last_error && <p className="text-destructive text-sm">{row.last_error}</p>}
++                  <div className="flex flex-wrap gap-2">
++                    {["start", "stop"].map((operation) => (
++                      <Button
++                        key={operation}
++                        size="sm"
++                        variant="outline"
++                        disabled={busy}
++                        onClick={() =>
++                          void action(async () => {
++                            await send(`/c2/listeners/${row.id}/${operation}`, {});
++                            await load();
++                          })
++                        }
++                      >
++                        {operation === "start" ? t("Start listener") : t("Stop listener")}
++                      </Button>
++                    ))}
++                    <Button
++                      variant="outline"
++                      size="sm"
++                      disabled={busy}
++                      onClick={() =>
++                        void action(async () => {
++                          const r = await http<{ script: string }>(
++                            `/c2/listeners/${row.id}/payload?os=${platform}&host=${encodeURIComponent(callback || row.bind_host)}`,
++                          );
++                          setPayload(r.script);
++                        })
++                      }
++                    >
++                      {t("Generate client")}
++                    </Button>
++                    <Button
++                      variant="destructive"
++                      size="sm"
++                      disabled={busy}
++                      onClick={() => {
++                        if (window.confirm(t("Delete this C2 listener?")))
++                          void action(async () => {
++                            await http(`/c2/listeners/${row.id}`, { method: "DELETE" });
++                            await load();
++                          });
++                      }}
++                    >
++                      {t("Delete")}
++                    </Button>
++                  </div>
++                </div>
++              ))}
++              <div className="grid gap-3 md:grid-cols-2">
++                <div>
++                  <Label htmlFor="control-callback">{t("Callback host")}</Label>
++                  <Input id="control-callback" value={callback} onChange={(e) => setCallback(e.target.value)} />
++                </div>
++                <div>
++                  <Label>{t("Client platform")}</Label>
++                  <Select value={platform} onValueChange={setPlatform}>
++                    <SelectTrigger>
++                      <SelectValue />
++                    </SelectTrigger>
++                    <SelectContent>
++                      <SelectItem value="darwin">macOS</SelectItem>
++                      <SelectItem value="linux">Linux</SelectItem>
++                      <SelectItem value="windows">Windows</SelectItem>
++                    </SelectContent>
++                  </Select>
++                </div>
++              </div>
++              {payload && (
++                <>
++                  <Label>{t("Generated client source")}</Label>
++                  <Textarea readOnly className="min-h-80 font-mono text-xs" value={payload} />
++                  <Button
++                    variant="outline"
++                    onClick={() => {
++                      const url = URL.createObjectURL(new Blob([payload], { type: "text/plain" }));
++                      const a = document.createElement("a");
++                      a.href = url;
++                      a.download = platform === "windows" ? "control-client.ps1" : "control-client.py";
++                      a.click();
++                      URL.revokeObjectURL(url);
++                    }}
++                  >
++                    {t("Download client source")}
++                  </Button>
++                </>
++              )}
++            </CardContent>
++          </Card>
++          <Card>
++            <CardHeader>
++              <CardTitle>{t("Create C2 listener")}</CardTitle>
++            </CardHeader>
++            <CardContent>
++              <fieldset disabled={busy} className="space-y-3">
++                <div className="grid gap-3 md:grid-cols-3">
++                  {[
++                    ["name", "Name"],
++                    ["bind_host", "Bind host"],
++                    ["path", "Beacon path"],
++                  ].map(([key, label]) => (
++                    <div key={key}>
++                      <Label>{t(label)}</Label>
++                      <Input
++                        value={listener[key as "name" | "bind_host" | "path"]}
++                        onChange={(e) => setListener({ ...listener, [key]: e.target.value })}
++                      />
++                    </div>
++                  ))}
++                  <div>
++                    <Label>{t("Port")}</Label>
++                    <Input
++                      type="number"
++                      min={1}
++                      max={65535}
++                      value={listener.bind_port}
++                      onChange={(e) => setListener({ ...listener, bind_port: Number(e.target.value) })}
++                    />
++                  </div>
++                  <Select value={listener.kind} onValueChange={(kind) => setListener({ ...listener, kind })}>
++                    <SelectTrigger>
++                      <SelectValue />
++                    </SelectTrigger>
++                    <SelectContent>
++                      <SelectItem value="http_beacon">HTTP</SelectItem>
++                      <SelectItem value="tcp_reverse">TCP</SelectItem>
++                    </SelectContent>
++                  </Select>
++                  <Select
++                    value={listener.envelope}
++                    onValueChange={(envelope) => setListener({ ...listener, envelope })}
++                  >
++                    <SelectTrigger>
++                      <SelectValue />
++                    </SelectTrigger>
++                    <SelectContent>
++                      <SelectItem value="gcm">AES-GCM</SelectItem>
++                      <SelectItem value="cbc-hmac">AES-CBC + HMAC</SelectItem>
++                      <SelectItem value="auto">Auto</SelectItem>
++                    </SelectContent>
++                  </Select>
++                </div>
++                <Button
++                  disabled={!listener.name.trim()}
++                  onClick={() =>
++                    void action(async () => {
++                      await send("/c2/listeners", listener);
++                      await load();
++                    })
++                  }
++                >
++                  {t("Create stopped listener")}
++                </Button>
++              </fieldset>
++            </CardContent>
++          </Card>
++        </TabsContent>
++        <TabsContent value="sessions" className="space-y-4">
++          <Card>
++            <CardHeader>
++              <CardTitle>{t("C2 sessions")}</CardTitle>
++            </CardHeader>
++            <CardContent className="space-y-3">
++              <Select
++                value={session}
++                onValueChange={(id) => {
++                  setSession(id);
++                  void action(() => results(id));
++                }}
++              >
++                <SelectTrigger>
++                  <SelectValue placeholder={t("Select C2 session")} />
++                </SelectTrigger>
++                <SelectContent>
++                  {sessions.map((row) => (
++                    <SelectItem key={row.id} value={String(row.id)}>
++                      #{row.id} {row.hostname} · {row.username} · {row.os} · {row.status}
++                    </SelectItem>
++                  ))}
++                </SelectContent>
++              </Select>
++              <fieldset disabled={busy || !session} className="space-y-3">
++                <Label>{t("Task type")}</Label>
++                <Select value={taskType} onValueChange={setTaskType}>
++                  <SelectTrigger>
++                    <SelectValue />
++                  </SelectTrigger>
++                  <SelectContent>
++                    {["shell", "sleep", "upload", "download", "exit", "kill", "persist", "selfdel"].map((kind) => (
++                      <SelectItem key={kind} value={kind}>
++                        {kind}
++                      </SelectItem>
++                    ))}
++                  </SelectContent>
++                </Select>
++                {taskType === "shell" && (
++                  <>
++                    <Label>{t("Command")}</Label>
++                    <Textarea value={command} onChange={(e) => setCommand(e.target.value)} />
++                  </>
++                )}
++                {taskType === "sleep" && (
++                  <Input
++                    type="number"
++                    min={1}
++                    max={3600}
++                    value={seconds}
++                    onChange={(e) => setSeconds(Number(e.target.value))}
++                  />
++                )}{" "}
++                {["upload", "download"].includes(taskType) && (
++                  <>
++                    <Label>{t("Remote file path")}</Label>
++                    <Input value={path} onChange={(e) => setPath(e.target.value)} />
++                  </>
++                )}
++                {taskType === "upload" && (
++                  <Input
++                    type="file"
++                    onChange={(e) => {
++                      void uploadFile(e.target.files?.[0]).catch((err) => setError(String(err)));
++                      e.target.value = "";
++                    }}
++                  />
++                )}
++                <Button
++                  onClick={() =>
++                    void action(async () => {
++                      await send(`/c2/sessions/${session}/tasks`, {
++                        type: taskType,
++                        command,
++                        path,
++                        data: upload,
++                        seconds,
++                        source: "manual",
++                      });
++                      await results(session);
++                    })
++                  }
++                >
++                  {t("Queue session task")}
++                </Button>
++                <Button variant="outline" onClick={() => void action(() => results(session))}>
++                  {t("Refresh results")}
++                </Button>
++                <Button variant="outline" disabled={!session || busy} onClick={()=>void action(()=>chat("c2",Number(session)))}>{t("Start bound conversation")}</Button>
++                <Button
++                  variant="outline"
++                  onClick={() =>
++                    void action(async () => {
++                      const r = await http<{ items: { id: number; remote_path: string }[] }>(
++                        `/c2/sessions/${session}/files`,
++                      );
++                      for (const file of r.items) await download(file.id);
++                    })
++                  }
++                >
++                  {t("Download received files")}
++                </Button>
++              </fieldset>
++              {tasks.map((row) => (
++                <div key={row.id} className="space-y-2 rounded-md border p-3">
++                  <p className="font-medium">
++                    #{row.id} {row.task_type} · {row.status}
++                  </p>
++                  {row.result_text && (
++                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm">
++                      {row.result_text}
++                    </pre>
++                  )}
++                  {row.error && <p className="text-destructive text-sm">{row.error}</p>}
++                  {["queued", "awaiting_approval"].includes(row.status) && (
++                    <Button
++                      size="sm"
++                      variant="outline"
++                      disabled={busy}
++                      onClick={() =>
++                        void action(async () => {
++                          await send(`/c2/tasks/${row.id}/cancel`, {});
++                          await results(session);
++                        })
++                      }
++                    >
++                      {t("Cancel task")}
++                    </Button>
++                  )}
++                </div>
++              ))}
++            </CardContent>
++          </Card>
++        </TabsContent>
++        <TabsContent value="vps" className="space-y-4">
++          <Card>
++            <CardHeader>
++              <CardTitle>{t("Registered VPS hosts")}</CardTitle>
++              <CardDescription>
++                {t(
++                  "Credentials are stored with the native secret key. Changing a destination requires new credentials or explicit clearing.",
++                )}
++              </CardDescription>
++            </CardHeader>
++            <CardContent className="space-y-3">
++              <div className="flex flex-wrap gap-2">
++                <Button
++                  variant="outline"
++                  onClick={() => {
++                    setVPS(freshVPS());
++                    setPassword("");
++                    setPrivateKey("");
++                    setSocksPassword("");
++                    setClearSecrets(false);
++                  }}
++                >
++                  {t("New VPS host")}
++                </Button>
++                {hosts.map((row) => (
++                  <Button
++                    key={row.id}
++                    variant={row.id === vps.id ? "default" : "outline"}
++                    onClick={() => {
++                      setVPS(row);
++                      setPassword("");
++                      setPrivateKey("");
++                      setSocksPassword("");
++                      setClearSecrets(false);
++                    }}
++                  >
++                    {row.label || row.host}
++                  </Button>
++                ))}
++              </div>
++              <fieldset disabled={busy} className="space-y-3">
++                <div className="grid gap-3 md:grid-cols-2">
++                  {[
++                    ["label", "Name"],
++                    ["host", "Host"],
++                    ["user", "SSH user"],
++                    ["host_key_sha256", "SSH host key fingerprint"],
++                  ].map(([key, label]) => (
++                    <div key={key}>
++                      <Label>{t(label)}</Label>
++                      <Input
++                        value={vps[key as "label" | "host" | "user" | "host_key_sha256"]}
++                        onChange={(e) => setVPS({ ...vps, [key]: e.target.value })}
++                      />
++                    </div>
++                  ))}
++                  <div>
++                    <Label>{t("Port")}</Label>
++                    <Input
++                      type="number"
++                      min={1}
++                      max={65535}
++                      value={vps.port}
++                      onChange={(e) => setVPS({ ...vps, port: Number(e.target.value) })}
++                    />
++                  </div>
++                  <Select value={vps.kind} onValueChange={(kind) => setVPS({ ...vps, kind })}>
++                    <SelectTrigger>
++                      <SelectValue />
++                    </SelectTrigger>
++                    <SelectContent>
++                      <SelectItem value="ssh">SSH</SelectItem>
++                      <SelectItem value="socks5">SOCKS5</SelectItem>
++                    </SelectContent>
++                  </Select>
++                </div>
++                <Label>{t("SSH password")}</Label>
++                <Input
++                  type="password"
++                  autoComplete="new-password"
++                  value={password}
++                  placeholder={vps.has_password ? t("Stored; leave blank to keep") : ""}
++                  onChange={(e) => setPassword(e.target.value)}
++                />
++                <Label>{t("SSH private key")}</Label>
++                <Textarea
++                  value={privateKey}
++                  placeholder={vps.has_key ? t("Stored; leave blank to keep") : ""}
++                  onChange={(e) => setPrivateKey(e.target.value)}
++                />
++                <Label>{t("SOCKS username")}</Label>
++                <Input value={vps.socks_user} onChange={(e) => setVPS({ ...vps, socks_user: e.target.value })} />
++                <Label>{t("SOCKS password")}</Label>
++                <Input
++                  type="password"
++                  autoComplete="new-password"
++                  value={socksPassword}
++                  onChange={(e) => setSocksPassword(e.target.value)}
++                />
++                <label className="flex gap-2 text-sm">
++                  <input type="checkbox" checked={clearSecrets} onChange={(e) => setClearSecrets(e.target.checked)} />
++                  {t("Clear stored credentials")}
++                </label>
++                <label className="flex gap-2 text-sm">
++                  <input
++                    type="checkbox"
++                    checked={vps.enabled}
++                    onChange={(e) => setVPS({ ...vps, enabled: e.target.checked })}
++                  />
++                  {t("Enabled")}
++                </label>
++                <div className="flex flex-wrap gap-2">
++                  <Button
++                    disabled={!vps.host}
++                    onClick={() =>
++                      void action(async () => {
++                        const saved = await send<VPS>(
++                          vps.id ? `/vps/${vps.id}` : "/vps",
++                          {
++                            ...vps,
++                            ...(clearSecrets
++                              ? { ssh_password: "", ssh_key: "", socks_password: "" }
++                              : {
++                                  ...(password ? { ssh_password: password } : {}),
++                                  ...(privateKey ? { ssh_key: privateKey } : {}),
++                                  ...(socksPassword ? { socks_password: socksPassword } : {}),
++                                }),
++                          },
++                          vps.id ? "PUT" : "POST",
++                        );
++                        setVPS(saved);
++                        setPassword("");
++                        setPrivateKey("");
++                        setSocksPassword("");
++                        setClearSecrets(false);
++                        await load();
++                      })
++                    }
++                  >
++                    {t("Save")}
++                  </Button>
++                  <Button
++                    variant="outline"
++                    disabled={!vps.id || vps.kind !== "ssh"}
++                    onClick={() =>
++                      void action(async () =>
++                        setVPSOutput(JSON.stringify(await send(`/vps/${vps.id}/check`, {}), null, 2)),
++                      )
++                    }
++                  >
++                    {t("Check SSH host")}
++                  </Button>
++                  {vps.id > 0 && (
++                    <Button
++                      variant="destructive"
++                      onClick={() => {
++                        if (window.confirm(t("Delete this VPS host?")))
++                          void action(async () => {
++                            await http(`/vps/${vps.id}?version=${vps.version}`, { method: "DELETE" });
++                            setVPS(freshVPS());
++                            await load();
++                          });
++                      }}
++                    >
++                      {t("Delete")}
++                    </Button>
++                  )}
++                </div>
++                <Button variant="outline" disabled={!vps.id || vps.kind!=="ssh" || busy} onClick={()=>void action(()=>chat("vps",vps.id))}>{t("Start bound conversation")}</Button>
++                <Label>{t("Command on registered SSH host")}</Label>
++                <Textarea value={vpsCommand} onChange={(e) => setVPSCommand(e.target.value)} />
++                <Button
++                  variant="outline"
++                  disabled={!vps.id || !vpsCommand.trim() || vps.kind !== "ssh"}
++                  onClick={() =>
++                    void action(async () =>
++                      setVPSOutput(JSON.stringify(await send(`/vps/${vps.id}/exec`, { command: vpsCommand }), null, 2)),
++                    )
++                  }
++                >
++                  {t("Execute on selected host")}
++                </Button>
++              </fieldset>
++              {vpsOutput && (
++                <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-sm">{vpsOutput}</pre>
++              )}
++            </CardContent>
++          </Card>
++        </TabsContent>
++      </Tabs>
++    </div>
++  );
++}
++export default function Page() {
++  return (
++    <React.Suspense fallback={<p className="p-6">{t("Loading...")}</p>}>
++      <ControlPage />
++    </React.Suspense>
++  );
++}
+diff --git a/web/src/i18n/locales/tr.json b/web/src/i18n/locales/tr.json
+index 9fe170bb..678cb298 100644
+--- a/web/src/i18n/locales/tr.json
++++ b/web/src/i18n/locales/tr.json
+@@ -3175,5 +3175,44 @@
+   "{count} cleanup candidates": "{count} temizlik adayı",
+   "Delete the selected managed residues?": "Seçili yönetilen artıklar silinsin mi?",
+   "Managed residues removed": "Yönetilen artıklar kaldırıldı",
+-  "Remove selected residues": "Seçili artıkları kaldır"
++  "Remove selected residues": "Seçili artıkları kaldır",
++  "File must not exceed 2 MiB": "Dosya 2 MiB sınırını aşamaz",
++  "File download failed": "Dosya indirilemedi",
++  "Control channels and VPS": "Kontrol kanalları ve VPS",
++  "C2 listeners": "C2 dinleyicileri",
++  "C2 sessions": "C2 oturumları",
++  "Registered VPS hosts": "Kayıtlı VPS sunucuları",
++  "Start listener": "Dinleyiciyi başlat",
++  "Stop listener": "Dinleyiciyi durdur",
++  "Generate client": "İstemci oluştur",
++  "Delete this C2 listener?": "Bu C2 dinleyicisi silinsin mi?",
++  "Callback host": "Geri bağlantı sunucusu",
++  "Client platform": "İstemci platformu",
++  "Generated client source": "Oluşturulan istemci kaynağı",
++  "Download client source": "İstemci kaynağını indir",
++  "Create C2 listener": "C2 dinleyicisi oluştur",
++  "Bind host": "Bağlanma adresi",
++  "Beacon path": "Sinyal yolu",
++  "Create stopped listener": "Durdurulmuş dinleyici oluştur",
++  "Select C2 session": "C2 oturumu seç",
++  "Task type": "Görev türü",
++  "Remote file path": "Uzak dosya yolu",
++  "Queue session task": "Oturum görevini kuyruğa al",
++  "Refresh results": "Sonuçları yenile",
++  "Download received files": "Alınan dosyaları indir",
++  "Cancel task": "Görevi iptal et",
++  "Credentials are stored with the native secret key. Changing a destination requires new credentials or explicit clearing.": "Kimlik bilgileri yerel gizli anahtarla saklanır. Hedef değişikliği yeni kimlik bilgileri veya açık silme gerektirir.",
++  "New VPS host": "Yeni VPS sunucusu",
++  "SSH user": "SSH kullanıcısı",
++  "SSH host key fingerprint": "SSH sunucu anahtarı parmak izi",
++  "SSH password": "SSH parolası",
++  "SSH private key": "SSH özel anahtarı",
++  "SOCKS username": "SOCKS kullanıcı adı",
++  "SOCKS password": "SOCKS parolası",
++  "Clear stored credentials": "Kayıtlı kimlik bilgilerini sil",
++  "Check SSH host": "SSH sunucusunu denetle",
++  "Delete this VPS host?": "Bu VPS sunucusu silinsin mi?",
++  "Command on registered SSH host": "Kayıtlı SSH sunucusunda komut",
++  "Execute on selected host": "Seçili sunucuda çalıştır",
++  "Start bound conversation": "Bağlı kaynak sohbetini başlat"
+ }
+diff --git a/web/src/i18n/locales/vi.json b/web/src/i18n/locales/vi.json
+index 97ed9569..717ec4ae 100644
+--- a/web/src/i18n/locales/vi.json
++++ b/web/src/i18n/locales/vi.json
+@@ -3175,5 +3175,44 @@
+   "{count} cleanup candidates": "{count} mục có thể dọn",
+   "Delete the selected managed residues?": "Xóa các tệp dư đã chọn?",
+   "Managed residues removed": "Đã dọn tệp dư được quản lý",
+-  "Remove selected residues": "Xóa tệp dư đã chọn"
++  "Remove selected residues": "Xóa tệp dư đã chọn",
++  "File must not exceed 2 MiB": "Tệp không được vượt quá 2 MiB",
++  "File download failed": "Tải tệp thất bại",
++  "Control channels and VPS": "Kênh điều khiển và VPS",
++  "C2 listeners": "Bộ lắng nghe C2",
++  "C2 sessions": "Phiên C2",
++  "Registered VPS hosts": "Máy chủ VPS đã đăng ký",
++  "Start listener": "Khởi động lắng nghe",
++  "Stop listener": "Dừng lắng nghe",
++  "Generate client": "Tạo ứng dụng khách",
++  "Delete this C2 listener?": "Xóa bộ lắng nghe C2 này?",
++  "Callback host": "Máy chủ kết nối lại",
++  "Client platform": "Nền tảng ứng dụng khách",
++  "Generated client source": "Mã nguồn ứng dụng khách đã tạo",
++  "Download client source": "Tải mã nguồn ứng dụng khách",
++  "Create C2 listener": "Tạo bộ lắng nghe C2",
++  "Bind host": "Địa chỉ lắng nghe",
++  "Beacon path": "Đường dẫn kết nối",
++  "Create stopped listener": "Tạo bộ lắng nghe ở trạng thái dừng",
++  "Select C2 session": "Chọn phiên C2",
++  "Task type": "Loại tác vụ",
++  "Remote file path": "Đường dẫn tệp từ xa",
++  "Queue session task": "Xếp hàng tác vụ phiên",
++  "Refresh results": "Làm mới kết quả",
++  "Download received files": "Tải tệp đã nhận",
++  "Cancel task": "Hủy tác vụ",
++  "Credentials are stored with the native secret key. Changing a destination requires new credentials or explicit clearing.": "Thông tin xác thực được mã hóa bằng khóa gốc. Đổi đích cần thông tin mới hoặc xóa rõ ràng.",
++  "New VPS host": "Máy chủ VPS mới",
++  "SSH user": "Người dùng SSH",
++  "SSH host key fingerprint": "Dấu vân tay khóa máy chủ SSH",
++  "SSH password": "Mật khẩu SSH",
++  "SSH private key": "Khóa riêng SSH",
++  "SOCKS username": "Tên người dùng SOCKS",
++  "SOCKS password": "Mật khẩu SOCKS",
++  "Clear stored credentials": "Xóa thông tin xác thực đã lưu",
++  "Check SSH host": "Kiểm tra máy chủ SSH",
++  "Delete this VPS host?": "Xóa máy chủ VPS này?",
++  "Command on registered SSH host": "Lệnh trên máy chủ SSH đã đăng ký",
++  "Execute on selected host": "Chạy trên máy chủ đã chọn",
++  "Start bound conversation": "Bắt đầu trò chuyện gắn tài nguyên"
+ }
+diff --git a/web/src/i18n/locales/zh-CN.json b/web/src/i18n/locales/zh-CN.json
+index 7e203cbe..49eae28c 100644
+--- a/web/src/i18n/locales/zh-CN.json
++++ b/web/src/i18n/locales/zh-CN.json
+@@ -3175,5 +3175,44 @@
+   "{count} cleanup candidates": "{count} 个可清理条目",
+   "Delete the selected managed residues?": "删除所选受管残留？",
+   "Managed residues removed": "受管残留已清理",
+-  "Remove selected residues": "清理所选残留"
++  "Remove selected residues": "清理所选残留",
++  "File must not exceed 2 MiB": "文件不能超过 2 MiB",
++  "File download failed": "文件下载失败",
++  "Control channels and VPS": "控制通道与 VPS",
++  "C2 listeners": "C2 监听器",
++  "C2 sessions": "C2 会话",
++  "Registered VPS hosts": "已登记 VPS 主机",
++  "Start listener": "启动监听",
++  "Stop listener": "停止监听",
++  "Generate client": "生成客户端",
++  "Delete this C2 listener?": "删除此 C2 监听器？",
++  "Callback host": "回连主机",
++  "Client platform": "客户端平台",
++  "Generated client source": "生成的客户端源码",
++  "Download client source": "下载客户端源码",
++  "Create C2 listener": "创建 C2 监听器",
++  "Bind host": "监听地址",
++  "Beacon path": "回连路径",
++  "Create stopped listener": "创建并保持停止",
++  "Select C2 session": "选择 C2 会话",
++  "Task type": "任务类型",
++  "Remote file path": "远端文件路径",
++  "Queue session task": "加入会话任务队列",
++  "Refresh results": "刷新结果",
++  "Download received files": "下载接收文件",
++  "Cancel task": "取消任务",
++  "Credentials are stored with the native secret key. Changing a destination requires new credentials or explicit clearing.": "凭据使用原生密钥加密保存；更改目标地址时须提供新凭据或明确清除。",
++  "New VPS host": "新增 VPS 主机",
++  "SSH user": "SSH 用户",
++  "SSH host key fingerprint": "SSH 主机密钥指纹",
++  "SSH password": "SSH 密码",
++  "SSH private key": "SSH 私钥",
++  "SOCKS username": "SOCKS 用户名",
++  "SOCKS password": "SOCKS 密码",
++  "Clear stored credentials": "清除已保存凭据",
++  "Check SSH host": "检测 SSH 主机",
++  "Delete this VPS host?": "删除此 VPS 主机？",
++  "Command on registered SSH host": "已登记 SSH 主机命令",
++  "Execute on selected host": "在所选主机执行",
++  "Start bound conversation": "开始绑定资源对话"
+ }
+diff --git a/web/src/navigation/sidebar/sidebar-items.ts b/web/src/navigation/sidebar/sidebar-items.ts
+index f92a3bc3..aba20b1f 100644
+--- a/web/src/navigation/sidebar/sidebar-items.ts
++++ b/web/src/navigation/sidebar/sidebar-items.ts
+@@ -76,6 +76,7 @@ export const sidebarItems: NavGroup[] = [
+       { id: "chat", title: t("Chat"), url: "/chat", icon: MessageSquare },
+       { id: "tasks", title: t("Tasks"), url: "/function/tasks", icon: Target },
+       { id: "findings", title: t("Findings"), url: "/function/findings", icon: Bug },
++      { id: "control", title: t("Control channels and VPS"), url: "/function/control", icon: Terminal },
+       { id: "reports", title: t("Reports and finding cases"), url: "/function/reports", icon: ClipboardList },
+       { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
+       { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe },
+-- 
+2.54.0 (Apple Git-157)
+
