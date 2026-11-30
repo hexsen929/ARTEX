@@ -355,6 +355,18 @@ export const api = {
       isolation?: { mode: "isolated" | "degraded"; reason?: string };
     }>("/health"),
 
+  // Online update control. Version polling intentionally uses the existing
+  // authenticated health endpoint so the browser never retries a state-changing
+  // update request after the process has gone away.
+  version: (signal?: AbortSignal) => http<{ version: string }>("/health", { cache: "no-store", signal }),
+  getUpdateSettings: () => get<import("@/lib/types").UpdateSettings>("/update/settings"),
+  saveUpdateSettings: (settings: import("@/lib/types").UpdateSettings) =>
+    put<import("@/lib/types").UpdateSettings>("/update/settings", settings),
+  checkUpdate: (force = false) =>
+    get<import("@/lib/types").UpdateCheck>(`/update/check${force ? "?force=1" : ""}`),
+  applyUpdate: () => post<{ ok: boolean; target: string }>("/update/apply"),
+  rollbackUpdate: () => post<{ ok: boolean }>("/update/rollback"),
+
   // ---- auth ----
   authStatus: () => get<{ initialized: boolean }>("/auth/status"),
   login: (username: string, password: string) => post<{ token: string }>("/auth/login", { username, password }),

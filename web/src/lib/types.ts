@@ -1025,6 +1025,40 @@ export interface TrafficHost {
   count: number;
 }
 
+export interface UpdateSettings {
+  proxy: string;
+}
+
+export interface UpdateCheck {
+  current: string;
+  mode: "docker" | "binary";
+  os: string;
+  arch: string;
+  repo: string;
+  has_backup: boolean;
+  boot_notice?: string;
+  rolled_back?: boolean;
+  error?: string;
+  latest?: string;
+  notes?: string;
+  html_url?: string;
+  published_at?: string;
+  asset?: string;
+  asset_available?: boolean;
+  size?: number;
+  has_update?: boolean;
+  comparable?: boolean;
+  reason?: string;
+}
+
+export interface UpdateProgress {
+  phase: "idle" | "downloading" | "verifying" | "extracting" | "staged" | "failed";
+  percent: number;
+  message: string;
+  version?: string;
+  error?: string;
+}
+
 // ---- App settings (runtime toggles) ----
 export interface Settings {
   traffic_capture: boolean;
