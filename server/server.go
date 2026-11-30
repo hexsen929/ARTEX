@@ -820,6 +820,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerSkillSearchRoutes(mux)
 	s.registerCleanupRoutes(mux)
 	s.registerC2Routes(mux)
+	s.registerVPSRoutes(mux)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)

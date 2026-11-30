@@ -723,9 +723,6 @@ func (s *Server) operatorC2Task(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Invalid or oversized task payload")
 		return
 	}
-	if false {
-		return
-	}
 	var request struct {
 		Source string `json:"source"`
 	}

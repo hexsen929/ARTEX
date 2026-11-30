@@ -3,10 +3,19 @@ package db
 import "errors"
 
 var colControlKey = secretColumn{"c2_listeners", "encryption_key", false, ""}
+var colVPSKey = secretColumn{"vps_hosts", "ssh_key", false, ""}
+var colVPSPassword = secretColumn{"vps_hosts", "ssh_password", false, ""}
+var colVPSSocks = secretColumn{"vps_hosts", "socks_password", false, ""}
 var colControlToken = secretColumn{"c2_listeners", "implant_token", false, ""}
 
 func controlSecretColumn(kind string) (secretColumn, error) {
 	switch kind {
+	case "vps_key":
+		return colVPSKey, nil
+	case "vps_password":
+		return colVPSPassword, nil
+	case "vps_socks":
+		return colVPSSocks, nil
 	case "listener_key":
 		return colControlKey, nil
 	case "listener_token":
