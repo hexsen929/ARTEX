@@ -96,6 +96,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "llm", title: t("LLM"), url: "/system/llm", icon: Brain },
       { id: "agents", title: t("Agent"), url: "/system/agents", icon: Bot },
       { id: "mcp", title: t("MCP"), url: "/system/mcp", icon: Plug },
+      { id: "extensions", title: t("Expert roles and reusable prompts"), url: "/system/extensions", icon: Sparkles },
       { id: "skills", title: t("Skill"), url: "/system/skills", icon: Sparkles },
       { id: "poc-library", title: t("POC library"), url: "/system/kb", icon: BookOpen },
       { id: "tools", title: t("Tools"), url: "/system/tools", icon: Wrench },

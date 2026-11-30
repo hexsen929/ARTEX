@@ -16,8 +16,10 @@ const put = <T>(path: string, data: unknown) => http<T>(path, { method: "PUT", b
 const post = <T>(path: string, data: unknown) => http<T>(path, { method: "POST", body: JSON.stringify(data) });
 
 export const reportAPI = {
-  queueReview: (taskID: string, ids: string[]) => post<FindingCaseReview>("/finding-reviews", {task_id: taskID, finding_ids: ids}),
-  reviews: (taskID: string) => http<{items: FindingCaseReview[]}>(`/finding-reviews?task_id=${encodeURIComponent(taskID)}`).then((r)=>r.items),
+  queueReview: (taskID: string, ids: string[]) =>
+    post<FindingCaseReview>("/finding-reviews", { task_id: taskID, finding_ids: ids }),
+  reviews: (taskID: string) =>
+    http<{ items: FindingCaseReview[] }>(`/finding-reviews?task_id=${encodeURIComponent(taskID)}`).then((r) => r.items),
   stopReview: (id: number) => post(`/finding-reviews/${id}/stop`, {}),
   templates: () => http<{ items: ReportTemplate[] }>("/report-templates").then((r) => r.items),
   saveTemplate: (row: ReportTemplate) =>
