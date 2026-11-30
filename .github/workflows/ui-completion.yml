@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: 4fa121c3
+  CANDIDATE: 67cefcd7b433db860a89e9260c60431c41cc3b7a
 jobs:
   web:
     runs-on: ubuntu-24.04
@@ -64,7 +64,7 @@ jobs:
           path: server/webui/dist
       - name: Build verified macOS ARM64 update
         env:
-          ARTEX_BUILD_VERSION: 2.4.25-baarai.ui.20261201.4fa121c3
+          ARTEX_BUILD_VERSION: 2.4.25-baarai.ui.20261201.67cefcd7
           ARTEX_REVISION: ${{ env.CANDIDATE }}
           ARTEX_SKIP_FRONTEND: '1'
           ARTEX_SKIP_NPM_CI: '1'
@@ -72,7 +72,7 @@ jobs:
           ARTEX_PACKAGE: '1'
         run: |
           git rev-parse HEAD > dist-commit
-          test "$(git rev-parse --short=8 HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
           ./build.sh --target darwin/arm64
           cp dist-commit dist/SOURCE_COMMIT
           git rev-parse HEAD^{tree} > dist/SOURCE_TREE
