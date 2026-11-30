@@ -511,7 +511,7 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 // symlink and have the server, which is root, create and chown a file through it.
 func execPython(ctx context.Context, interp, key, code string, params map[string]any, workDir string, sessionEnv []string, timeout time.Duration, priv ExecPrivilege) (string, error) {
 	toolsDir := filepath.Join(workDir, ".tools")
-	if priv.Enabled {
+	if priv.Active() {
 		if priv.ScriptDir == "" {
 			return "", errors.New("the executor script directory is not prepared")
 		}

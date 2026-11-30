@@ -116,6 +116,9 @@ func openScanOutput(root, path string) (*os.File, error) {
 }
 
 func openScanOutputInBase(base, dir, path string) (f *os.File, err error) {
+	if isolated := fileToolProcess.Load(); isolated != nil {
+		return isolated.Open(base, dir, path, true)
+	}
 	if strings.TrimSpace(base) == "" {
 		return openScanOutput(dir, path)
 	}

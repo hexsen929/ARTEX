@@ -41,6 +41,18 @@ func serverIsRoot() bool { return os.Geteuid() == 0 }
 // (custom tools) use it directly; the Norma children go through the shims. Call it
 // after c.Env is set: it points HOME and XDG_CACHE_HOME at the executor's home.
 func applyExecCredential(c *exec.Cmd, p ExecPrivilege) {
+	if p.Native {
+		if p.nativeState == nil {
+			c.Err = errors.New("native executor is not prepared")
+			return
+		}
+		// Tool-specific values in c.Env are already selected by the caller.
+		c.Env = append(c.Env, "HOME="+p.nativeState.Home, "XDG_CACHE_HOME="+filepath.Join(p.nativeState.Home, ".cache"), "TMPDIR="+p.nativeState.Temp)
+		if err := p.nativeState.Policy.Wrap(c); err != nil {
+			c.Err = err
+		}
+		return
+	}
 	if !p.Enabled {
 		return
 	}
@@ -267,6 +279,9 @@ func prepareExecScript(p ExecPrivilege, path string) error {
 // under the temp directory (prepareNormaTaskDir); it fails when that directory is
 // already there and the executor can write in it or replace it.
 func PrepareExecPrivilege(p *ExecPrivilege, dataDir, keyDir, configPath string) error {
+	if p.Native {
+		return prepareNativeExecPrivilege(p, dataDir, keyDir, configPath)
+	}
 	if !p.Enabled {
 		return nil
 	}
@@ -622,6 +637,9 @@ func shareOpenedExecEntry(f *os.File, gid int) error {
 // shim (RunExecShimIfRequested) drops to the executor identity and execs the real
 // bash, which keeps the PID and the process group that Norma tracks.
 func InstallBashShim(p ExecPrivilege) error {
+	if p.Native {
+		return installNativeBashShim(p)
+	}
 	if !p.Enabled {
 		return nil
 	}
@@ -664,6 +682,9 @@ func InstallBashShim(p ExecPrivilege) error {
 // stdio command; or the isolation self-test probe (isolation_unix.go). It exits or
 // execs the target; it returns only for an ordinary start.
 func RunExecShimIfRequested(argv []string) {
+	if runNativeIsolationProbe(argv) || runNativeExecShimIfRequested(argv) {
+		return
+	}
 	if len(argv) == 0 {
 		return
 	}

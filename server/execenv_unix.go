@@ -98,7 +98,7 @@ func sealExecutorEnv() error {
 // agentProcessEnv is the base environment of a custom tool: the allowlist when it
 // runs as the executor, the server's environment otherwise.
 func agentProcessEnv(p ExecPrivilege) []string {
-	if !p.Enabled {
+	if !p.Active() {
 		return os.Environ()
 	}
 	return executorEnv(os.Environ(), nil)
@@ -107,7 +107,7 @@ func agentProcessEnv(p ExecPrivilege) []string {
 // withExecKeep adds envExecKeep to the configured environment of an MCP stdio
 // server that runs as the executor, so the drop shim keeps those variables.
 func withExecKeep(p ExecPrivilege, env map[string]string) map[string]string {
-	if !p.Enabled || len(env) == 0 {
+	if !p.Active() || len(env) == 0 {
 		return env
 	}
 	names := make([]string, 0, len(env))

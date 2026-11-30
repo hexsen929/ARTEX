@@ -64,10 +64,13 @@ type confinedFileTool struct {
 	run  func(*workRoot, json.RawMessage, *actool.ToolContext) (actool.Result, error)
 }
 
-func (t *confinedFileTool) Call(_ context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
+func (t *confinedFileTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 	dir := ""
 	if tc != nil {
 		dir = tc.WorkingDir
+	}
+	if isolated := fileToolProcess.Load(); isolated != nil {
+		return isolated.Call(ctx, t.Name(), t.base, dir, in, tc)
 	}
 	var (
 		res     actool.Result

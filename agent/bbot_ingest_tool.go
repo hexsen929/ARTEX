@@ -57,6 +57,9 @@ func bbotIntelFact(ev bbotEvent) factItem {
 // outside the working directory, "..", a symlink and a hard-linked file are
 // refused. Without a data directory or a working directory it fails closed.
 func openBbotOutput(base, dir, p string) (f *os.File, err error) {
+	if isolated := fileToolProcess.Load(); isolated != nil {
+		return isolated.Open(base, dir, p, false)
+	}
 	if strings.TrimSpace(base) == "" {
 		return nil, errors.New("no data directory for this run")
 	}

@@ -72,7 +72,7 @@ func EnforceIsolation(goos string, p ExecPrivilege, selfTest error, devEscape bo
 		return IsolationStatus{Mode: IsolationIsolated}, nil
 	}
 	if isolationRequired(goos, p) && !devEscape {
-		return IsolationStatus{}, fmt.Errorf("agent isolation self-test failed: %v. A Linux server running as root with the privilege drop does not start without agent isolation: fix the cause above, or pass -%s for development only", selfTest, DevNoIsolationFlag)
+		return IsolationStatus{}, fmt.Errorf("agent isolation self-test failed: %v. A server with an enabled isolation backend does not start without agent isolation: fix the cause above, or pass -%s for development only", selfTest, DevNoIsolationFlag)
 	}
 	logDegradedBanner(selfTest, isolationRequired(goos, p))
 	return IsolationStatus{Mode: IsolationDegraded, Reason: selfTest.Error()}, nil
@@ -81,7 +81,7 @@ func EnforceIsolation(goos string, p ExecPrivilege, selfTest error, devEscape bo
 // isolationRequired reports whether the host can isolate agents, so that a failed
 // self-test means broken isolation: Linux, with the privilege drop on (root).
 func isolationRequired(goos string, p ExecPrivilege) bool {
-	return goos == "linux" && p.Enabled
+	return (goos == "linux" && p.Enabled) || (goos == "darwin" && p.Native)
 }
 
 // degradedBanner is the warning a degraded start logs. escaped is set when the start

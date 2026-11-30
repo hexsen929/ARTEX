@@ -62,6 +62,9 @@ type isolationProbeReport struct {
 // each failure. With the privilege drop disabled there is nothing to test: agent
 // processes run as the server, and that is reported as the failure.
 func IsolationSelfTest(p ExecPrivilege, t IsolationTargets) error {
+	if p.Native {
+		return nativeIsolationSelfTest(p, t)
+	}
 	if !p.Enabled {
 		return errors.New("agent processes run with the server's identity: the privilege drop is off (the server is not root, or -exec-uid is negative)")
 	}

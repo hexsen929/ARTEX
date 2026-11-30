@@ -1,0 +1,5 @@
+The embedded Seatbelt platform policies are derived from OpenAI Codex,
+https://github.com/openai/codex/tree/81425480f1e0a28939d3598da4e682ea1a37277b/codex-rs/sandboxing/src
+Copyright OpenAI. Licensed under Apache License 2.0 (LICENSE.codex).
+ARTEX supplies its own explicit filesystem grants, protected paths and database
+network denials. No user content or credentials are embedded in these policies.

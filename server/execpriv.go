@@ -35,9 +35,11 @@ const execDropArg = "__artex-exec-drop"
 // disabled: children keep the server's identity, which is the state before this
 // change and is logged as such.
 type ExecPrivilege struct {
-	Enabled bool
-	UID     uint32
-	GID     uint32
+	Native      bool
+	nativeState *nativeExecState
+	Enabled     bool
+	UID         uint32
+	GID         uint32
 	// ScriptDir is where custom-tool scripts are written for the executor to run.
 	// PrepareExecPrivilege creates it and sets it: root-owned, outside the workspace
 	// tree the executor can write.
@@ -49,6 +51,9 @@ type ExecPrivilege struct {
 // whether the operator set either option: an explicit drop that cannot be applied
 // is an error (fail closed), while the default degrades to a single log line.
 func ResolveExecPrivilege(uid, gid int, explicit bool) (ExecPrivilege, error) {
+	if p, handled, err := resolveNativeExecPrivilege(uid, gid, explicit); handled {
+		return p, err
+	}
 	if uid < 0 {
 		logExecOnce("[exec] agent processes keep the server's identity (-exec-uid=%d): no privilege drop", uid)
 		return ExecPrivilege{}, nil
@@ -120,6 +125,12 @@ func WithExecPrivilege(p ExecPrivilege) Option {
 // identity. The MCP stdio client starts its command with exec.Command and offers no
 // credential, so the command becomes the server binary in drop mode (RunExecShim).
 func execDropCommand(p ExecPrivilege, command string, args []string) (string, []string, error) {
+	if p.Native {
+		if p.nativeState == nil {
+			return "", nil, fmt.Errorf("native executor is not prepared")
+		}
+		return p.nativeState.Executable, append([]string{"__artex-macos-exec", "--", command}, args...), nil
+	}
 	if !p.Enabled {
 		return command, args, nil
 	}
