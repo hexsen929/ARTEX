@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/report"
 )
@@ -149,4 +150,30 @@ func (s *Server) saveFindingReproduction(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, 200, findingFromDB(f, s.resolveAssetIDs(f.AssetIDs)))
+}
+
+// Extend only the missing optional field of a built-in tool. Operator edits,
+// descriptions, defaults, enabled state and role bindings remain authoritative.
+func (s *Server) seedReproductionSchema() {
+	row, err := s.m.pg.GetTool("report_finding")
+	if err != nil || row == nil || !row.System {
+		return
+	}
+	var schema map[string]any
+	if json.Unmarshal(row.Schema, &schema) != nil {
+		return
+	}
+	props, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return
+	}
+	if _, exists := props["reproduction"]; exists {
+		return
+	}
+	props["reproduction"] = agent.ReproductionSchema()
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		return
+	}
+	_, _ = s.m.pg.Exec(`UPDATE tools SET schema=$2::jsonb WHERE key=$1 AND system AND schema=$3::jsonb`, "report_finding", string(raw), string(row.Schema))
 }

@@ -13,6 +13,7 @@ import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
+import { FindingReproductionEditor } from "@/components/finding-reproduction-editor";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
@@ -243,6 +244,15 @@ function FindingDetailInner() {
                 contextTask={contextTaskId || undefined}
                 readOnly={finding.inherited}
                 onChanged={load}
+              />
+              <FindingReproductionEditor
+                key={id}
+                finding={finding}
+                contextTask={contextTaskId || undefined}
+                onSaved={(saved) => {
+                  setFinding(saved);
+                  load();
+                }}
               />
               {/* Below evidence: detailed report (rendered Markdown) */}
               <Card>

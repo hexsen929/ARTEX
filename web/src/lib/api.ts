@@ -285,34 +285,55 @@ function interceptPageQuery(page: number, size: number, filter: InterceptApprova
 }
 
 export const api = {
-  references: (task = 0, all = false) => get<{items: ReferenceDocument[]}>(`/references?task_id=${task}&all=${all}`),
+  references: (task = 0, all = false) => get<{ items: ReferenceDocument[] }>(`/references?task_id=${task}&all=${all}`),
   referenceInfo: () => get<ReferenceInfo>("/references/config"),
   referenceGet: (id: number) => get<ReferenceDocument>(`/references/${id}`),
-  referenceSave: (doc: ReferenceDocument) => doc.id > 0 ? put<ReferenceDocument>(`/references/${doc.id}`, doc) : post<ReferenceDocument>("/references", doc),
-  referenceDelete: (id: number, version: number) => del<{deleted: boolean}>(`/references/${id}?version=${version}`),
-  referenceSearch: (task: number, query: string, topK = 5) => post<ReferenceResult>("/references/search", {task_id: task, query, top_k: topK}),
-  referenceIndex: (id: number, version: number, epoch: number) => post<{indexed: boolean}>(`/references/${id}/index`, {version, epoch}),
-  referenceSaveConfig: (config: Pick<ReferenceConfig,"enabled"|"base_url"|"model"|"dimension"|"epoch"> & {api_key?: string}) => put<ReferenceConfig>("/references/config", config),
+  referenceSave: (doc: ReferenceDocument) =>
+    doc.id > 0 ? put<ReferenceDocument>(`/references/${doc.id}`, doc) : post<ReferenceDocument>("/references", doc),
+  referenceDelete: (id: number, version: number) => del<{ deleted: boolean }>(`/references/${id}?version=${version}`),
+  referenceSearch: (task: number, query: string, topK = 5) =>
+    post<ReferenceResult>("/references/search", { task_id: task, query, top_k: topK }),
+  referenceIndex: (id: number, version: number, epoch: number) =>
+    post<{ indexed: boolean }>(`/references/${id}/index`, { version, epoch }),
+  referenceSaveConfig: (
+    config: Pick<ReferenceConfig, "enabled" | "base_url" | "model" | "dimension" | "epoch"> & { api_key?: string },
+  ) => put<ReferenceConfig>("/references/config", config),
   uploadReference: async (file: File, taskID: number): Promise<ReferenceDocument> => {
-    const form = new FormData(); form.append("file", file); form.append("task_id", String(taskID));
-    const token = getToken(); const response = await fetch("/api/references/upload", {method:"POST", headers:{...(token ? {Authorization:`Bearer ${token}`} : {})}, body:form});
-    if (!response.ok) { let message=t("Reference upload failed"); try {const body=await response.json();if(typeof body.error==="string")message=body.error;}catch {} throw new ApiError(message,response.status); }
+    const form = new FormData();
+    form.append("file", file);
+    form.append("task_id", String(taskID));
+    const token = getToken();
+    const response = await fetch("/api/references/upload", {
+      method: "POST",
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: form,
+    });
+    if (!response.ok) {
+      let message = t("Reference upload failed");
+      try {
+        const body = await response.json();
+        if (typeof body.error === "string") message = body.error;
+      } catch {}
+      throw new ApiError(message, response.status);
+    }
     return response.json();
   },
 
   pocStatus: () => get<POCStatus>("/kb/status"),
   pocSearch: (query: POCQuery = {}) => {
     const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
+    for (const [key, value] of Object.entries(query))
+      if (value !== undefined && value !== "") params.set(key, String(value));
     return get<POCResult>(`/kb/search?${params}`);
   },
   pocGet: (code: string) => get<POCEntry>(`/kb/entry?code=${encodeURIComponent(code)}`),
-  pocSave: (entry: POCEntry) => post<{id: number; code: string; created: boolean}>("/kb/entry", entry),
-  pocDelete: (code: string) => del<{deleted: number}>(`/kb/entry?code=${encodeURIComponent(code)}`),
-  pocImport: (entries?: POCEntry[]) => post<{imported: number}>("/kb/import", entries === undefined ? {} : {entries}),
+  pocSave: (entry: POCEntry) => post<{ id: number; code: string; created: boolean }>("/kb/entry", entry),
+  pocDelete: (code: string) => del<{ deleted: number }>(`/kb/entry?code=${encodeURIComponent(code)}`),
+  pocImport: (entries?: POCEntry[]) =>
+    post<{ imported: number }>("/kb/import", entries === undefined ? {} : { entries }),
   pocConfig: () => get<POCConfig>("/kb/config"),
   pocSaveConfig: (config: Partial<Pick<POCConfig, "preflight" | "backfill">>) => put<POCConfig>("/kb/config", config),
-  pocCapture: (taskID: string) => post<{captured: number}>(`/tasks/${encodeURIComponent(taskID)}/kb-capture`),
+  pocCapture: (taskID: string) => post<{ captured: number }>(`/tasks/${encodeURIComponent(taskID)}/kb-capture`),
 
   // Backend application version (injected via ldflags at release, default "dev").
   // build.commit fills in the source revision for local builds, so the top bar
@@ -427,7 +448,13 @@ export const api = {
   controlTask: (id: string, action: "pause" | "resume") =>
     post<{ id: string; paused: boolean; queued: boolean; status: string }>(`/tasks/${id}/control`, { action }),
   extendTask: (id: string, seconds: number) =>
-    post<{ id: string; added_seconds: number; timeout_seconds: number; deadline_at: number; remaining_seconds: number }>(`/tasks/${id}/extend`, { seconds }),
+    post<{
+      id: string;
+      added_seconds: number;
+      timeout_seconds: number;
+      deadline_at: number;
+      remaining_seconds: number;
+    }>(`/tasks/${id}/extend`, { seconds }),
   // ---- shared browser (Function → Browser) ----
   browserStatus: () => get<SharedBrowserStatus>("/browser/status").then((s) => ({ ...s, tabs: arr(s.tabs) })),
   browserStart: () => post<SharedBrowserStatus>("/browser/start"),
@@ -693,8 +720,13 @@ export const api = {
     scope: "filtered" | "all" | "selected";
     filters?: Omit<FindingQuery, "page" | "pageSize">;
     ids?: string[];
+    template?: { id: number; version: number } | null;
   }) => {
     const p = new URLSearchParams({ format: opts.format, scope: opts.scope });
+    if (opts.format === "docx" && opts.template) {
+      p.set("template_id", String(opts.template.id));
+      p.set("template_version", String(opts.template.version));
+    }
     if (opts.scope === "selected") {
       p.set("ids", (opts.ids ?? []).join(","));
     } else if (opts.scope === "filtered" && opts.filters) {
@@ -811,7 +843,13 @@ export const api = {
   // Save a vulnerability's name/class/severity in one call (inline edit in the findings list); only present fields are sent.
   updateFinding: (
     id: string,
-    fields: { name?: string; vulnclass?: string; severity?: Severity; status?: FindingStatus; report_state?: FindingReportState },
+    fields: {
+      name?: string;
+      vulnclass?: string;
+      severity?: Severity;
+      status?: FindingStatus;
+      report_state?: FindingReportState;
+    },
   ) => patch<Finding>(`/exploration/findings/${id}`, fields),
   // Delete a vulnerability: removes the findings record + the source exploration node (gone from the findings list, the task findings tab, and the exploration graph together).
   deleteFinding: (id: string) => del<{ deleted: boolean; id: number }>(`/exploration/findings/${id}`),
@@ -1082,8 +1120,7 @@ export const api = {
   // Channels are multi-instance resources (several bots of the same kind, each with its own
   // filter rules), so they form their own group instead of the flat settings key/value store.
   notifyMeta: () => get<NotificationMeta>(`/notify/meta`),
-  notifyChannels: () =>
-    get<{ channels: NotificationChannel[] }>(`/notify/channels`).then((r) => arr(r.channels)),
+  notifyChannels: () => get<{ channels: NotificationChannel[] }>(`/notify/channels`).then((r) => arr(r.channels)),
   notifyCreateChannel: (payload: {
     name: string;
     kind: string;
@@ -1137,7 +1174,9 @@ export const api = {
   ) => put<ChatBridge>(`/chat-bridges/${encodeURIComponent(kind)}`, payload),
   // Asks the chat app which bot the stored token belongs to; sends no message.
   chatBridgeTest: (kind: string) =>
-    post<{ ok: boolean; bot: ChatBridgeIdentity; latency_ms: number }>(`/chat-bridges/${encodeURIComponent(kind)}/test`),
+    post<{ ok: boolean; bot: ChatBridgeIdentity; latency_ms: number }>(
+      `/chat-bridges/${encodeURIComponent(kind)}/test`,
+    ),
   report: async (task?: string) => {
     if (MOCK) return mockReport(task);
     const token = getToken();
@@ -1390,8 +1429,12 @@ export const api = {
     t: Pick<Tool, "description" | "schema" | "agents" | "enabled" | "kind" | "exec" | "deferred">,
   ) => put<{ ok: boolean }>(`/tools/custom/${key}`, t),
   deleteCustomTool: (key: string) => del<{ deleted: string }>(`/tools/custom/${key}`),
-  testCustomTool: (body: { key?: string; kind: string; exec: Record<string, unknown>; params: Record<string, unknown> }) =>
-    post<{ output: string; is_error: boolean }>("/tools/custom/test", body),
+  testCustomTool: (body: {
+    key?: string;
+    kind: string;
+    exec: Record<string, unknown>;
+    params: Record<string, unknown>;
+  }) => post<{ output: string; is_error: boolean }>("/tools/custom/test", body),
   detectPython: () => post<{ python_interpreter: string }>("/settings/python/detect", {}),
 
   // ---- mcp ----

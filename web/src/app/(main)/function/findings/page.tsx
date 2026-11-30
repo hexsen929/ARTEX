@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ReportTemplatePicker } from "@/components/report-template-manager";
+import type { ReportTemplate } from "@/lib/report-types";
 import { FindingRetestDialog } from "@/components/finding-retest-dialog";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
@@ -240,7 +242,10 @@ export default function FindingsPage() {
           sort?: unknown;
         };
         if (!new URLSearchParams(window.location.search).has("view")) {
-          updateQuery({ view: FINDING_VIEWS.includes(parsed.view as FindingView) ? String(parsed.view) : "flat" }, "replace");
+          updateQuery(
+            { view: FINDING_VIEWS.includes(parsed.view as FindingView) ? String(parsed.view) : "flat" },
+            "replace",
+          );
         }
         if (parsed.severity === "all" || SEVERITIES.includes(parsed.severity as Severity)) {
           setSeverity(parsed.severity as "all" | Severity);
@@ -301,6 +306,7 @@ export default function FindingsPage() {
   const [exportScope, setExportScope] = React.useState<"filtered" | "all" | "selected">("filtered");
   const [exportFormat, setExportFormat] = React.useState<"md-single" | "md-zip" | "csv" | "json" | "docx">("md-single");
   const [exporting, setExporting] = React.useState(false);
+  const [wordTemplate, setWordTemplate] = React.useState<ReportTemplate | null>(null);
 
   const toggleSelected = React.useCallback((id: string, checked: boolean) => {
     setSelectedIds((prev) => {
@@ -333,6 +339,7 @@ export default function FindingsPage() {
     try {
       await api.exportFindings({
         format: exportFormat,
+        template: wordTemplate,
         scope: exportScope,
         filters: {
           severity,
@@ -458,18 +465,7 @@ export default function FindingsPage() {
       setAssetTree((current) => ({ ...current, loading: false }));
       toast.error(t("Failed to load the asset tree: {error}", { error: (e as Error).message }));
     }
-  }, [
-    company,
-    filterFingerprint,
-    reportState,
-    severity,
-    status,
-    verificationStatus,
-    vulnclass,
-    task,
-    query,
-    sort,
-  ]);
+  }, [company, filterFingerprint, reportState, severity, status, verificationStatus, vulnclass, task, query, sort]);
 
   const refreshGroups = React.useCallback(async () => {
     const requestFilter = filterFingerprint;
@@ -1552,6 +1548,7 @@ export default function FindingsPage() {
             </div>
           </div>
 
+          {exportFormat === "docx" && <ReportTemplatePicker value={wordTemplate} onChange={setWordTemplate} />}
           <DialogFooter>
             <Button variant="outline" onClick={() => setExportOpen(false)} disabled={exporting}>
               {t("Cancel")}

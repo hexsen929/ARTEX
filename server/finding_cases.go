@@ -276,7 +276,7 @@ func (s *Server) registerFindingCaseRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/finding-cases/merge", s.mergeFindingCase)
 	mux.HandleFunc("GET /api/finding-cases/suggestions", s.caseSuggestions)
 	mux.HandleFunc("POST /api/finding-cases/suggestions", s.suggestFindingCase)
-	mux.HandleFunc("PUT /api/finding-cases/suggestions/{id}", s.resolveCaseSuggestion)
+	mux.HandleFunc("POST /api/finding-cases/suggestions/{id}/resolve", s.resolveCaseSuggestion)
 	mux.HandleFunc("GET /api/finding-cases/{id}", s.getFindingCase)
 	mux.HandleFunc("GET /api/finding-cases/{id}/members", s.getFindingCaseMembers)
 	mux.HandleFunc("DELETE /api/finding-cases/{id}/members/{fid}", s.removeFindingCaseMember)

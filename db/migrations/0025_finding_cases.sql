@@ -1,5 +1,5 @@
 -- A case collects repeated observations of one defect without rewriting findings.
-CREATE TABLE finding_cases (
+CREATE TABLE IF NOT EXISTS finding_cases (
     id BIGSERIAL PRIMARY KEY,
     task_id BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
     origin_task_id BIGINT NOT NULL,
@@ -13,13 +13,13 @@ CREATE TABLE finding_cases (
     active BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE TABLE finding_case_members (
+CREATE TABLE IF NOT EXISTS finding_case_members (
     finding_id BIGINT PRIMARY KEY REFERENCES findings(id) ON DELETE CASCADE,
     case_id BIGINT NOT NULL REFERENCES finding_cases(id) ON DELETE CASCADE,
     joined_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_finding_case_members_case ON finding_case_members(case_id);
-CREATE TABLE finding_case_events (
+CREATE INDEX IF NOT EXISTS idx_finding_case_members_case ON finding_case_members(case_id);
+CREATE TABLE IF NOT EXISTS finding_case_events (
     id BIGSERIAL PRIMARY KEY,
     case_id BIGINT NOT NULL REFERENCES finding_cases(id) ON DELETE CASCADE,
     action TEXT NOT NULL,
@@ -28,7 +28,7 @@ CREATE TABLE finding_case_events (
     finding_ids JSONB NOT NULL DEFAULT '[]',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE TABLE finding_case_suggestions (
+CREATE TABLE IF NOT EXISTS finding_case_suggestions (
     id BIGSERIAL PRIMARY KEY,
     task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     left_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
@@ -37,15 +37,14 @@ CREATE TABLE finding_case_suggestions (
     reason TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'pending',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE(left_id,right_id),
     CHECK(left_id < right_id)
 );
-CREATE TABLE finding_case_suggestion_members (
+CREATE TABLE IF NOT EXISTS finding_case_suggestion_members (
     suggestion_id BIGINT NOT NULL REFERENCES finding_case_suggestions(id) ON DELETE CASCADE,
     finding_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
     PRIMARY KEY (suggestion_id, finding_id)
 );
-CREATE INDEX idx_finding_case_suggestion_members_finding
+CREATE INDEX IF NOT EXISTS idx_finding_case_suggestion_members_finding
     ON finding_case_suggestion_members(finding_id);
 -- Anchors have cascading foreign keys.  Re-anchor a group before an anchor
 -- finding is deleted so a 3+ member suggestion survives the cascade.
@@ -82,7 +81,7 @@ CREATE TRIGGER finding_case_suggestion_reanchor
 BEFORE DELETE ON findings FOR EACH ROW
 EXECUTE FUNCTION finding_case_suggestion_reanchor();
 -- Rejected/detached pairs are a durable human veto, also checked on group unions.
-CREATE TABLE finding_case_blocks (
+CREATE TABLE IF NOT EXISTS finding_case_blocks (
     left_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
     right_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
     reason TEXT NOT NULL,

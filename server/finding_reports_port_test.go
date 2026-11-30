@@ -27,6 +27,10 @@ func reportPortRequest(t *testing.T, s *Server, token, method, path string, valu
 }
 func TestFindingReportsTemplateAPIAndNativeEvidenceSemantics(t *testing.T) {
 	s, token, prefix := pocTestServer(t)
+	tool, err := s.m.pg.GetTool("report_finding")
+	if err != nil || tool == nil || !bytes.Contains(tool.Schema, []byte(`"reproduction"`)) {
+		t.Fatal("native report tool schema lost saved steps", err)
+	}
 	if w := reportPortRequest(t, s, "", http.MethodGet, "/api/report-templates", nil); w.Code != 401 {
 		t.Fatal("anonymous template access", w.Code)
 	}

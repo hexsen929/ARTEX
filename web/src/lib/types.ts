@@ -498,6 +498,7 @@ export interface FindingAsset {
 }
 
 export interface Finding {
+  reproduction?: import("@/lib/report-types").StructuredReproduction;
   traffic_count?: number;
   evidence_version?: number;
   report_evidence_version?: number;
@@ -1462,7 +1463,6 @@ export type TaskCredential = TaskCredentialInput & {
   created_at: string;
   updated_at: string;
 };
-
 
 export interface AssetInterceptRule {
   id: number;
