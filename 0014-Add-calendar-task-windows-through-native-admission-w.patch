@@ -1,0 +1,2274 @@
+From bda47055910b57e6aa16a359a290453c9f0a1925 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:14:45 +0800
+Subject: [PATCH] Add calendar task windows through native admission with pause
+ ownership and FIFO checks
+
+
+diff --git a/db/migrate_test.go b/db/migrate_test.go
+index 7bf556129698a10e1aa14c7c5b53a5fb531b42b4..90c0dd564a5966fe6b4cef96eeeba8d1076f0913 100644
+--- a/db/migrate_test.go
++++ b/db/migrate_test.go
+@@ -123,7 +123,7 @@ func readApplied(t *testing.T, d *DB) []appliedMigration {
+ // embedded migration is recorded with the SHA-256 of its file.
+ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
+ 	t.Helper()
+-	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals", "kb_entries", "poc_library_config", "reference_config", "reference_docs", "reference_chunks", "memory_settings", "memory_entries", "memory_jobs", "memory_sources", "memory_audit"} {
++	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals", "kb_entries", "poc_library_config", "reference_config", "reference_docs", "reference_chunks", "memory_settings", "memory_entries", "memory_jobs", "memory_sources", "memory_audit", "task_schedules", "task_schedule_tasks", "task_schedule_history"} {
+ 		var exists bool
+ 		if err := d.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
+ 			t.Fatal(err)
+@@ -148,7 +148,8 @@ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
+ 		{19, "0019_chat_bridge_approvals.sql"},
+ 		{20, "0020_poc_library.sql"},
+ 		{21, "0021_reference_library.sql"},
+-		{22, "0022_long_term_memory.sql"}}
++		{22, "0022_long_term_memory.sql"},
++		{23, "0023_calendar_schedules.sql"}}
+ 	if len(applied) != len(want) {
+ 		t.Fatalf("schema_migrations = %+v, want versions 1 to %d", applied, len(want))
+ 	}
+diff --git a/db/migrations/0023_calendar_schedules.sql b/db/migrations/0023_calendar_schedules.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..2138f946a23d3b16ddb2677a996ff07c37b2d3fd
+--- /dev/null
++++ b/db/migrations/0023_calendar_schedules.sql
+@@ -0,0 +1,35 @@
++-- Calendar control is additive. Existing task admission, budgets and claims
++-- continue to run through BaaRai's native task-control path.
++CREATE TABLE IF NOT EXISTS task_schedules (
++ id BIGSERIAL PRIMARY KEY,
++ name TEXT NOT NULL CHECK(octet_length(name) BETWEEN 1 AND 240),
++ remark TEXT NOT NULL DEFAULT '' CHECK(octet_length(remark)<=4000),
++ enabled BOOLEAN NOT NULL DEFAULT false,
++ timezone_mode TEXT NOT NULL DEFAULT 'beijing' CHECK(timezone_mode IN ('beijing','system')),
++ schedule_type TEXT NOT NULL CHECK(schedule_type IN ('once','weekly')),
++ run_date DATE, end_date DATE,
++ weekdays JSONB NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(weekdays)='array'),
++ start_time TIME NOT NULL, end_time TIME,
++ start_immediately BOOLEAN NOT NULL DEFAULT false,
++ status TEXT NOT NULL DEFAULT 'waiting' CHECK(status IN ('waiting','running','outside','completed','error','paused')),
++ last_window_key TEXT NOT NULL DEFAULT '',
++ last_transition_at TIMESTAMPTZ, last_error TEXT NOT NULL DEFAULT '',
++ version BIGINT NOT NULL DEFAULT 1,
++ created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
++ CHECK((schedule_type='once' AND run_date IS NOT NULL) OR (schedule_type='weekly' AND run_date IS NULL))
++);
++CREATE TABLE IF NOT EXISTS task_schedule_tasks (
++ schedule_id BIGINT NOT NULL REFERENCES task_schedules(id) ON DELETE CASCADE,
++ task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
++ PRIMARY KEY(schedule_id,task_id)
++);
++CREATE INDEX IF NOT EXISTS task_schedule_task_index ON task_schedule_tasks(task_id);
++CREATE TABLE IF NOT EXISTS task_schedule_history (
++ id BIGSERIAL PRIMARY KEY,
++ schedule_id BIGINT NOT NULL REFERENCES task_schedules(id) ON DELETE CASCADE,
++ task_id BIGINT, action TEXT NOT NULL, success BOOLEAN NOT NULL,
++ message TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now()
++);
++CREATE INDEX IF NOT EXISTS task_schedule_history_recent ON task_schedule_history(schedule_id,id DESC);
++ALTER TABLE tasks ADD COLUMN IF NOT EXISTS calendar_paused BOOLEAN NOT NULL DEFAULT false;
++ALTER TABLE tasks ADD COLUMN IF NOT EXISTS calendar_manual_until TIMESTAMPTZ;
+diff --git a/db/schedules.go b/db/schedules.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..6c0e5c47bad781c23615b0d7c10e64fb23e12312
+--- /dev/null
++++ b/db/schedules.go
+@@ -0,0 +1,338 @@
++package db
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"sort"
++	"strings"
++	"time"
++	"unicode/utf8"
++)
++
++var ErrScheduleInput = errors.New("invalid calendar schedule input")
++var ErrScheduleConflict = errors.New("calendar schedule changed; reload before retrying")
++
++type TaskSchedule struct {
++	ID               int64      `json:"id"`
++	Version          int64      `json:"version"`
++	Name             string     `json:"name"`
++	Remark           string     `json:"remark"`
++	Enabled          bool       `json:"enabled"`
++	TimezoneMode     string     `json:"timezone_mode"`
++	ScheduleType     string     `json:"schedule_type"`
++	RunDate          string     `json:"run_date"`
++	EndDate          string     `json:"end_date"`
++	Weekdays         []int      `json:"weekdays"`
++	StartTime        string     `json:"start_time"`
++	EndTime          string     `json:"end_time"`
++	StartImmediately bool       `json:"start_immediately"`
++	Status           string     `json:"status"`
++	LastWindowKey    string     `json:"last_window_key"`
++	LastTransitionAt *time.Time `json:"last_transition_at,omitempty"`
++	LastError        string     `json:"last_error"`
++	CreatedAt        time.Time  `json:"created_at"`
++	UpdatedAt        time.Time  `json:"updated_at"`
++	TaskIDs          []int64    `json:"task_ids"`
++}
++type TaskScheduleInput struct {
++	Version          int64   `json:"version"`
++	Name             string  `json:"name"`
++	Remark           string  `json:"remark"`
++	Enabled          bool    `json:"enabled"`
++	TimezoneMode     string  `json:"timezone_mode"`
++	ScheduleType     string  `json:"schedule_type"`
++	RunDate          string  `json:"run_date"`
++	EndDate          string  `json:"end_date"`
++	Weekdays         []int   `json:"weekdays"`
++	StartTime        string  `json:"start_time"`
++	EndTime          string  `json:"end_time"`
++	StartImmediately bool    `json:"start_immediately"`
++	ArmPaused        bool    `json:"arm_paused"`
++	TaskIDs          []int64 `json:"task_ids"`
++}
++
++const scheduleCols = `id,version,name,remark,enabled,timezone_mode,schedule_type,
++ COALESCE(to_char(run_date,'YYYY-MM-DD'),''),COALESCE(to_char(end_date,'YYYY-MM-DD'),''),weekdays,
++ to_char(start_time,'HH24:MI:SS'),COALESCE(to_char(end_time,'HH24:MI:SS'),''),start_immediately,status,last_window_key,
++ last_transition_at,last_error,created_at,updated_at`
++
++func scanSchedule(row interface{ Scan(...any) error }) (*TaskSchedule, error) {
++	var s TaskSchedule
++	var days []byte
++	err := row.Scan(&s.ID, &s.Version, &s.Name, &s.Remark, &s.Enabled, &s.TimezoneMode, &s.ScheduleType, &s.RunDate, &s.EndDate, &days, &s.StartTime, &s.EndTime, &s.StartImmediately, &s.Status, &s.LastWindowKey, &s.LastTransitionAt, &s.LastError, &s.CreatedAt, &s.UpdatedAt)
++	if err != nil {
++		return nil, err
++	}
++	if err = json.Unmarshal(days, &s.Weekdays); err != nil {
++		return nil, err
++	}
++	if s.Weekdays == nil {
++		s.Weekdays = []int{}
++	}
++	s.TaskIDs = []int64{}
++	return &s, nil
++}
++func normalizeScheduleInput(in TaskScheduleInput) (TaskScheduleInput, error) {
++	in.Name = strings.TrimSpace(in.Name)
++	if in.Name == "" || len(in.Name) > 240 || len(in.Remark) > 4000 || !utf8.ValidString(in.Name+in.Remark) || strings.ContainsRune(in.Name+in.Remark, 0) {
++		return in, ErrScheduleInput
++	}
++	if in.TimezoneMode == "" {
++		in.TimezoneMode = "beijing"
++	}
++	if in.TimezoneMode != "beijing" && in.TimezoneMode != "system" {
++		return in, ErrScheduleInput
++	}
++	if in.ScheduleType != "once" && in.ScheduleType != "weekly" {
++		return in, ErrScheduleInput
++	}
++	if _, err := time.Parse("15:04", in.StartTime); err != nil {
++		return in, ErrScheduleInput
++	}
++	if in.EndTime != "" && in.EndTime != "24:00" {
++		if _, err := time.Parse("15:04", in.EndTime); err != nil {
++			return in, ErrScheduleInput
++		}
++	}
++	if in.ScheduleType == "once" {
++		start, err := time.Parse("2006-01-02", in.RunDate)
++		if err != nil {
++			return in, ErrScheduleInput
++		}
++		if in.EndDate != "" {
++			end, err := time.Parse("2006-01-02", in.EndDate)
++			if err != nil || end.Before(start) || end.Equal(start) && in.EndTime != "" && in.EndTime != "24:00" && in.EndTime <= in.StartTime {
++				return in, ErrScheduleInput
++			}
++		}
++		in.Weekdays = []int{}
++	} else {
++		if len(in.Weekdays) == 0 || len(in.Weekdays) > 7 {
++			return in, ErrScheduleInput
++		}
++		days := map[int]bool{}
++		for _, day := range in.Weekdays {
++			if day < 1 || day > 7 || days[day] {
++				return in, ErrScheduleInput
++			}
++			days[day] = true
++		}
++		in.Weekdays = append([]int(nil), in.Weekdays...)
++		sort.Ints(in.Weekdays)
++		in.RunDate = ""
++		in.EndDate = ""
++	}
++	if len(in.TaskIDs) == 0 || len(in.TaskIDs) > 100 {
++		return in, ErrScheduleInput
++	}
++	ids := map[int64]bool{}
++	for _, id := range in.TaskIDs {
++		if id <= 0 || ids[id] {
++			return in, ErrScheduleInput
++		}
++		ids[id] = true
++	}
++	in.TaskIDs = append([]int64(nil), in.TaskIDs...)
++	sort.Slice(in.TaskIDs, func(i, j int) bool { return in.TaskIDs[i] < in.TaskIDs[j] })
++	return in, nil
++}
++func ValidateTaskScheduleInput(in TaskScheduleInput) error {
++	_, err := normalizeScheduleInput(in)
++	return err
++}
++func (d *DB) SaveTaskSchedule(ctx context.Context, id int64, in TaskScheduleInput) (*TaskSchedule, error) {
++	in, err := normalizeScheduleInput(in)
++	if err != nil {
++		return nil, err
++	}
++	if id > 0 && in.Version <= 0 {
++		return nil, ErrScheduleInput
++	}
++	tx, err := d.BeginTx(ctx, nil)
++	if err != nil {
++		return nil, err
++	}
++	defer tx.Rollback()
++	// Task row locks match native archive queueing. Bindings to cold/deleted tasks
++	// fail before any configuration or arming change commits.
++	for _, taskID := range in.TaskIDs {
++		if err = lockReferenceTaskTx(ctx, tx, taskID); err != nil {
++			return nil, err
++		}
++	}
++	var count int
++	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM task_schedules`).Scan(&count); err != nil {
++		return nil, err
++	}
++	if id == 0 && count >= 1000 {
++		return nil, ErrScheduleInput
++	}
++	days, _ := json.Marshal(in.Weekdays)
++	if string(days) == "null" {
++		days = []byte("[]")
++	}
++	args := []any{in.Name, in.Remark, in.Enabled, in.TimezoneMode, in.ScheduleType, in.RunDate, in.EndDate, days, in.StartTime, in.EndTime, in.StartImmediately}
++	var item *TaskSchedule
++	if id == 0 {
++		item, err = scanSchedule(tx.QueryRowContext(ctx, `INSERT INTO task_schedules(name,remark,enabled,timezone_mode,schedule_type,run_date,end_date,weekdays,start_time,end_time,start_immediately,status)
++   VALUES($1,$2,$3,$4,$5,NULLIF($6,'')::date,NULLIF($7,'')::date,$8::jsonb,$9::time,NULLIF($10,'')::time,$11,CASE WHEN $3 THEN 'waiting' ELSE 'paused' END) RETURNING `+scheduleCols, args...))
++	} else {
++		args = append(args, id, in.Version)
++		item, err = scanSchedule(tx.QueryRowContext(ctx, `UPDATE task_schedules SET name=$1,remark=$2,enabled=$3,timezone_mode=$4,schedule_type=$5,
++   run_date=NULLIF($6,'')::date,end_date=NULLIF($7,'')::date,weekdays=$8::jsonb,start_time=$9::time,end_time=NULLIF($10,'')::time,start_immediately=$11,
++   status=CASE WHEN $3 THEN 'waiting' ELSE 'paused' END,last_window_key='',last_error='',version=version+1,updated_at=now()
++   WHERE id=$12 AND version=$13 RETURNING `+scheduleCols, args...))
++	}
++	if err == sql.ErrNoRows {
++		return nil, ErrScheduleConflict
++	}
++	if err != nil {
++		return nil, err
++	}
++	if _, err = tx.ExecContext(ctx, `DELETE FROM task_schedule_tasks WHERE schedule_id=$1`, item.ID); err != nil {
++		return nil, err
++	}
++	for _, taskID := range in.TaskIDs {
++		if _, err = tx.ExecContext(ctx, `INSERT INTO task_schedule_tasks(schedule_id,task_id) VALUES($1,$2)`, item.ID, taskID); err != nil {
++			return nil, err
++		}
++		if in.Enabled && in.ArmPaused {
++			if _, err = tx.ExecContext(ctx, `UPDATE tasks SET calendar_paused=true,calendar_manual_until=NULL WHERE id=$1 AND paused AND status NOT IN ('done','failed','timeout')`, taskID); err != nil {
++				return nil, err
++			}
++		}
++	}
++	item.TaskIDs = in.TaskIDs
++	action := "created"
++	if id > 0 {
++		action = "updated"
++	}
++	if _, err = tx.ExecContext(ctx, `INSERT INTO task_schedule_history(schedule_id,action,success,message) VALUES($1,$2,true,'configuration saved')`, item.ID, action); err != nil {
++		return nil, err
++	}
++	return item, tx.Commit()
++}
++func (d *DB) GetTaskSchedule(id int64) (*TaskSchedule, error) {
++	items, err := d.CalendarSchedules(context.Background(), 0)
++	if err != nil {
++		return nil, err
++	}
++	for _, s := range items {
++		if s.ID == id {
++			return s, nil
++		}
++	}
++	return nil, sql.ErrNoRows
++}
++
++// One query materializes all bindings, avoiding a query per row and pool-deadlock
++// when the connection count is one.
++func (d *DB) CalendarSchedules(ctx context.Context, taskID int64) ([]*TaskSchedule, error) {
++	rows, err := d.QueryContext(ctx, `SELECT `+scheduleCols+`,COALESCE((SELECT jsonb_agg(b.task_id ORDER BY b.task_id) FROM task_schedule_tasks b WHERE b.schedule_id=task_schedules.id),'[]'::jsonb)
++ FROM task_schedules WHERE ($1::bigint=0 OR EXISTS(SELECT 1 FROM task_schedule_tasks b WHERE b.schedule_id=task_schedules.id AND b.task_id=$1)) ORDER BY id LIMIT 1000`, taskID)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	out := []*TaskSchedule{}
++	for rows.Next() {
++		var s TaskSchedule
++		var days, ids []byte
++		if err = rows.Scan(&s.ID, &s.Version, &s.Name, &s.Remark, &s.Enabled, &s.TimezoneMode, &s.ScheduleType, &s.RunDate, &s.EndDate, &days, &s.StartTime, &s.EndTime, &s.StartImmediately, &s.Status, &s.LastWindowKey, &s.LastTransitionAt, &s.LastError, &s.CreatedAt, &s.UpdatedAt, &ids); err != nil {
++			return nil, err
++		}
++		if err = json.Unmarshal(days, &s.Weekdays); err != nil {
++			return nil, err
++		}
++		if err = json.Unmarshal(ids, &s.TaskIDs); err != nil {
++			return nil, err
++		}
++		out = append(out, &s)
++	}
++	return out, rows.Err()
++}
++func (d *DB) DeleteTaskSchedule(ctx context.Context, id, version int64) error {
++	result, err := d.ExecContext(ctx, `DELETE FROM task_schedules WHERE id=$1 AND version=$2`, id, version)
++	if err != nil {
++		return err
++	}
++	n, err := result.RowsAffected()
++	if err != nil {
++		return err
++	}
++	if n != 1 {
++		return ErrScheduleConflict
++	}
++	return nil
++}
++func (d *DB) TouchTaskSchedule(ctx context.Context, item *TaskSchedule, status, key, message string) error {
++	result, err := d.ExecContext(ctx, `UPDATE task_schedules SET status=$3,last_window_key=$4,last_transition_at=now(),last_error=$5 WHERE id=$1 AND version=$2`, item.ID, item.Version, status, key, message)
++	if err != nil {
++		return err
++	}
++	n, err := result.RowsAffected()
++	if err != nil {
++		return err
++	}
++	if n != 1 {
++		return ErrScheduleConflict
++	}
++	return nil
++}
++
++type ScheduleHistory struct {
++	ID        int64     `json:"id"`
++	TaskID    *int64    `json:"task_id,omitempty"`
++	Action    string    `json:"action"`
++	Success   bool      `json:"success"`
++	Message   string    `json:"message"`
++	CreatedAt time.Time `json:"created_at"`
++}
++
++func (d *DB) RecordScheduleHistory(id, taskID int64, action string, success bool, message string) error {
++	if len(message) > 2000 {
++		message = message[:2000]
++		for !utf8.ValidString(message) {
++			message = message[:len(message)-1]
++		}
++	}
++	_, err := d.Exec(`INSERT INTO task_schedule_history(schedule_id,task_id,action,success,message) VALUES($1,NULLIF($2,0),$3,$4,$5)`, id, taskID, action, success, message)
++	return err
++}
++func (d *DB) ListScheduleHistory(id int64) ([]ScheduleHistory, error) {
++	rows, err := d.Query(`SELECT id,task_id,action,success,message,created_at FROM task_schedule_history WHERE schedule_id=$1 ORDER BY id DESC LIMIT 100`, id)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	out := []ScheduleHistory{}
++	for rows.Next() {
++		var item ScheduleHistory
++		if err = rows.Scan(&item.ID, &item.TaskID, &item.Action, &item.Success, &item.Message, &item.CreatedAt); err != nil {
++			return nil, err
++		}
++		out = append(out, item)
++	}
++	return out, rows.Err()
++}
++func (d *DB) CalendarTaskState(ctx context.Context, id int64) (managed bool, manualUntil *time.Time, err error) {
++	var until sql.NullTime
++	err = d.QueryRowContext(ctx, `SELECT calendar_paused,calendar_manual_until FROM tasks WHERE id=$1 AND `+referenceTaskAliveSQL, id).Scan(&managed, &until)
++	if until.Valid {
++		manualUntil = &until.Time
++	}
++	return
++}
++func (d *DB) CalendarScheduleExists(id int64) error {
++	var exists bool
++	if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM task_schedules WHERE id=$1)`, id).Scan(&exists); err != nil {
++		return err
++	}
++	if !exists {
++		return fmt.Errorf("schedule not found")
++	}
++	return nil
++}
+diff --git a/db/schedules_test.go b/db/schedules_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d54b9b483c4a22ca750e972393c5ef0be96e9946
+--- /dev/null
++++ b/db/schedules_test.go
+@@ -0,0 +1,133 @@
++package db
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"testing"
++	"time"
++)
++
++func calendarDB(t *testing.T) (*DB, *Task) {
++	t.Helper()
++	d, err := Open(testDSN(t))
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { d.Close() })
++	task, err := d.CreateTask("calendar fixture", "synthetic", nil, 0, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
++	return d, task
++}
++func calendarInput(taskID int64) TaskScheduleInput {
++	return TaskScheduleInput{Name: "calendar fixture", Enabled: true, ScheduleType: "weekly", TimezoneMode: "beijing", Weekdays: []int{1, 2, 3, 4, 5}, StartTime: "18:00", EndTime: "23:00", TaskIDs: []int64{taskID}}
++}
++func TestCalendarInputRejectsInvalidDateTimeAndBindings(t *testing.T) {
++	valid := calendarInput(1)
++	for _, edit := range []func(*TaskScheduleInput){func(i *TaskScheduleInput) { i.Name = "" }, func(i *TaskScheduleInput) { i.StartTime = "24:00" }, func(i *TaskScheduleInput) { i.EndTime = "25:00" }, func(i *TaskScheduleInput) { i.TaskIDs = []int64{1, 1} }, func(i *TaskScheduleInput) { i.TaskIDs = nil }, func(i *TaskScheduleInput) { i.Weekdays = []int{1, 1} }, func(i *TaskScheduleInput) { i.Weekdays = []int{8} }, func(i *TaskScheduleInput) { i.TimezoneMode = "unknown" }, func(i *TaskScheduleInput) { i.ScheduleType = "once"; i.RunDate = "2026-02-30" }, func(i *TaskScheduleInput) {
++		i.ScheduleType = "once"
++		i.RunDate = "2026-11-30"
++		i.EndDate = "2026-11-29"
++	}, func(i *TaskScheduleInput) {
++		i.ScheduleType = "once"
++		i.RunDate = "2026-11-30"
++		i.EndDate = i.RunDate
++		i.EndTime = "17:00"
++	}} {
++		in := valid
++		edit(&in)
++		if err := ValidateTaskScheduleInput(in); !errors.Is(err, ErrScheduleInput) {
++			t.Fatal("invalid schedule accepted", in, err)
++		}
++	}
++	valid.EndTime = "24:00"
++	if err := ValidateTaskScheduleInput(valid); err != nil {
++		t.Fatal("24:00 end rejected", err)
++	}
++}
++func TestCalendarStoreVersionArmingAndAtomicBindings(t *testing.T) {
++	d, task := calendarDB(t)
++	ctx := context.Background()
++	if err := d.SetPaused(task.ID, true); err != nil {
++		t.Fatal(err)
++	}
++	in := calendarInput(task.ID)
++	in.ArmPaused = true
++	item, err := d.SaveTaskSchedule(ctx, 0, in)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM task_schedules WHERE id=$1`, item.ID) })
++	managed, _, err := d.CalendarTaskState(ctx, task.ID)
++	if err != nil || !managed {
++		t.Fatal("explicit arming not recorded", err)
++	}
++	old := item.Version
++	in.Version = old
++	in.Name = "changed fixture"
++	in.ArmPaused = false
++	item, err = d.SaveTaskSchedule(ctx, item.ID, in)
++	if err != nil || item.Version != old+1 {
++		t.Fatal(item, err)
++	}
++	if _, err = d.SaveTaskSchedule(ctx, item.ID, in); !errors.Is(err, ErrScheduleConflict) {
++		t.Fatal("stale schedule overwrote config", err)
++	}
++	if err = d.DeleteTaskSchedule(ctx, item.ID, old); !errors.Is(err, ErrScheduleConflict) {
++		t.Fatal("stale delete", err)
++	}
++	d.SetMaxOpenConns(1)
++	listed, err := d.CalendarSchedules(ctx, task.ID)
++	d.SetMaxOpenConns(10)
++	if err != nil || len(listed) != 1 || len(listed[0].TaskIDs) != 1 {
++		t.Fatal("single connection list", listed, err)
++	}
++	in.Version = item.Version
++	in.TaskIDs = append(in.TaskIDs, 999999999)
++	if _, err = d.SaveTaskSchedule(ctx, item.ID, in); err == nil {
++		t.Fatal("unknown binding accepted")
++	}
++	stored, err := d.GetTaskSchedule(item.ID)
++	if err != nil || stored.Version != item.Version || stored.Name != item.Name {
++		t.Fatal("failed mutation changed schedule", stored, err)
++	}
++	if err = d.RecordScheduleHistory(item.ID, task.ID, "fixture", true, "synthetic"); err != nil {
++		t.Fatal(err)
++	}
++	history, err := d.ListScheduleHistory(item.ID)
++	if err != nil || len(history) < 2 {
++		t.Fatal(history, err)
++	}
++	if err = d.DeleteTaskSchedule(ctx, item.ID, item.Version); err != nil {
++		t.Fatal(err)
++	}
++	history, err = d.ListScheduleHistory(item.ID)
++	if err != nil || len(history) != 0 {
++		t.Fatal("history not cascaded", history, err)
++	}
++}
++func TestCalendarCannotBindArchivedOrDeletedTask(t *testing.T) {
++	d, task := calendarDB(t)
++	if _, err := d.Exec(`UPDATE tasks SET archived_at=$2 WHERE id=$1`, task.ID, time.Now()); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.SaveTaskSchedule(t.Context(), 0, calendarInput(task.ID)); err == nil {
++		t.Fatal("archived task bound")
++	}
++	if _, err := d.Exec(`UPDATE tasks SET archived_at=NULL WHERE id=$1`, task.ID); err != nil {
++		t.Fatal(err)
++	}
++	if err := d.DeleteTask(task.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.SaveTaskSchedule(t.Context(), 0, calendarInput(task.ID)); err == nil {
++		t.Fatal("deleted task bound")
++	}
++	var count int
++	if err := d.QueryRow(`SELECT count(*) FROM task_schedules WHERE name=$1`, fmt.Sprintf("unused-%d", task.ID)).Scan(&count); err != nil || count != 0 {
++		t.Fatal(count, err)
++	}
++}
+diff --git a/db/task_archives_restore.go b/db/task_archives_restore.go
+index 1516547f60a59be19802efc448f99f9e1dcc832a..3685922d75347d9c2120eeb1b6f1593e759fb007 100644
+--- a/db/task_archives_restore.go
++++ b/db/task_archives_restore.go
+@@ -340,6 +340,7 @@ func restoreTaskStub(tx *sql.Tx, row map[string]any, taskID, remaining int64) er
+                   ELSE archived.deadline_at END,
+  deleted_at=NULL,archived_at=NULL,completed_at=archived.completed_at,
+  memory_completion_generation=COALESCE(archived.memory_completion_generation,0),
++ calendar_paused=false,calendar_manual_until=NULL,
+  created_at=archived.created_at,updated_at=archived.updated_at
+ FROM json_populate_record(NULL::tasks,$2::json) archived
+ WHERE current.id=$1 AND archived.id=$1`, taskID, string(raw), remaining)
+diff --git a/packaging/local-capabilities/calendar.md b/packaging/local-capabilities/calendar.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..64a083b62598f8b97c0ddb8517704cca34cad820
+--- /dev/null
++++ b/packaging/local-capabilities/calendar.md
+@@ -0,0 +1,42 @@
++# Calendar task windows
++
++The `/function/schedules` page and `/api/schedules/*` routes manage one-shot
++(including explicit date ranges) and weekly execution windows for existing live
++tasks. Times use either Asia/Shanghai or the server's system timezone. Overnight
++windows, 24:00 ends, open-ended execution and overlapping window unions are
++supported. Nothing is scheduled by copying this module: new plans start disabled.
++
++Versioned migration 0023 adds plans, bindings, bounded history and two task-owned
++pause/override fields. Saving/deleting requires the current version; binding
++validation is transactional and refuses archived/deleting tasks. Runtime window
++transitions do not change the configuration version or edit timestamp. Deleting
++or disabling a plan releases future automatic control and does not itself run,
++resume or stop tasks; tasks left paused remain paused until explicitly resumed.
++
++The coordinator runs beside the existing native trigger scheduler and before its
++regular FIFO promotion. It pauses tasks outside the union of enabled windows and
++resumes only pauses it owns. A later manual pause clears calendar ownership;
++terminal tasks are never revived. Explicitly arming currently paused tasks is a
++separate user choice when saving a plan. Run now is an explicit manual resume of
++selected tasks, subject to the original task/concurrency admission. It records
++individual admission results, not successful exploitation or task completion.
++
++The native admission path and FIFO promotion recheck calendar eligibility.
++Consequently a task queued inside an open window cannot gain a slot after that
++window ends. A manual task resume overrides the closed window until the earliest
++next configured end; with no end it remains under explicit operator control.
++Window-close removes expired queued tasks through the original pause operation.
++Model readiness, queue order, task timeout budgets, goals and claim leases retain
++the BaaRai implementation.
++
++An unrecorded window already open when the application starts is marked missed
++and is not replayed. Previously recorded windows can continue, while explicit
++configuration edits are new decisions. Human pauses are not silently converted
++into a schedule resume. Calendars coordinate one native application instance;
++this module does not make BaaRai a distributed task-execution system.
++
++Archived tasks cannot be newly bound. Their ID bindings may remain as metadata
++while the native cold stub exists, but no archived task is executed. Restore
++clears calendar-owned pause and manual-override flags; it does not grant an old
++calendar permission to resume a restored task. Global plans/history are not
++included in individual task archive packages.
+diff --git a/server/calendar_integration_test.go b/server/calendar_integration_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..b3497dca57990b4f688ef7473ced946e8864a482
+--- /dev/null
++++ b/server/calendar_integration_test.go
+@@ -0,0 +1,238 @@
++package server
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"net/http"
++	"strconv"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/Autumn-27/artex/agent"
++	"github.com/Autumn-27/artex/db"
++)
++
++type calendarFixtureClock struct{ value atomic.Value }
++
++func (c *calendarFixtureClock) Now() time.Time      { return c.value.Load().(time.Time) }
++func (c *calendarFixtureClock) Set(value time.Time) { c.value.Store(value) }
++func calendarTestFixture(t *testing.T) (*Server, *calendarFixtureClock) {
++	t.Helper()
++	m, err := NewManager(t.TempDir(), "")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { m.Close() })
++	t.Cleanup(restoreConcurrencySetting(t, m))
++	if err = m.SetConcurrency(false, defaultConcurrencyLimit); err != nil {
++		t.Fatal(err)
++	}
++	s := newAdmissionTestServer(m, nil)
++	clock := &calendarFixtureClock{}
++	clock.Set(calendarTestTime("2026-11-30T17:00:00+08:00"))
++	s.calendarStartedAt = clock.Now()
++	s.calendarNow = clock.Now
++	return s, clock
++}
++func calendarFixtureTask(t *testing.T, s *Server) *Task {
++	task, err := s.m.CreateTask("calendar task fixture", "synthetic", nil, 0, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	task.updateLifecycle(func(state *taskLifecycleState) { state.FirstRunAt = 1 })
++	t.Cleanup(func() { s.engine.StopTask(task.ID); _, _ = s.m.DeleteTask(task.ID, DeleteTaskOptions{}) })
++	return task
++}
++func calendarFixturePlan(t *testing.T, s *Server, start, end string, arm bool, tasks ...*Task) *db.TaskSchedule {
++	ids := []int64{}
++	for _, task := range tasks {
++		id, _ := strconv.ParseInt(task.ID, 10, 64)
++		ids = append(ids, id)
++	}
++	item, err := s.m.pg.SaveTaskSchedule(context.Background(), 0, db.TaskScheduleInput{Name: "calendar integration fixture", Enabled: true, ScheduleType: "weekly", TimezoneMode: "beijing", Weekdays: []int{1, 2, 3, 4, 5}, StartTime: start, EndTime: end, TaskIDs: ids, ArmPaused: arm})
++	if err != nil {
++		t.Fatal(err)
++	}
++	// The evaluator uses the native persisted configuration time. The test clock
++	// represents an earlier/later synthetic window, independent of the CI date.
++	if _, err = s.m.pg.Exec(`UPDATE task_schedules SET created_at=$2,updated_at=$2 WHERE id=$1`, item.ID, s.calendarStartedAt.Add(-time.Hour)); err != nil {
++		t.Fatal(err)
++	}
++	item, err = s.m.pg.GetTaskSchedule(item.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _, _ = s.m.pg.Exec(`DELETE FROM task_schedules WHERE id=$1`, item.ID) })
++	return item
++}
++func calendarFixtureTick(s *Server, now time.Time) {
++	sc := newScheduler(s)
++	sc.fireTaskSchedulesAt(now)
++}
++func TestCalendarNativePauseOwnershipManualOverrideAndWindowEnd(t *testing.T) {
++	s, now := calendarTestFixture(t)
++	task := calendarFixtureTask(t, s)
++	manual := calendarFixtureTask(t, s)
++	if err := s.m.SetTaskPaused(manual.ID, true); err != nil {
++		t.Fatal(err)
++	}
++	s.engine.Pause(manual.ID, agent.AbortPausedByUser)
++	calendarFixturePlan(t, s, "18:00", "23:00", false, task, manual)
++	calendarFixtureTick(s, now.Now())
++	if !task.lifecycleSnapshot().Paused {
++		t.Fatal("calendar did not pause outside window")
++	}
++	now.Set(calendarTestTime("2026-11-30T18:00:05+08:00"))
++	calendarFixtureTick(s, now.Now())
++	if task.lifecycleSnapshot().Paused || !manual.lifecycleSnapshot().Paused {
++		t.Fatal("calendar failed own resume or lifted a manual pause")
++	}
++	now.Set(calendarTestTime("2026-11-30T19:00:00+08:00"))
++	if _, err := s.applyTaskControl(task, "pause"); err != nil {
++		t.Fatal(err)
++	}
++	calendarFixtureTick(s, now.Now())
++	if !task.lifecycleSnapshot().Paused {
++		t.Fatal("explicit pause lifted")
++	}
++	now.Set(calendarTestTime("2026-11-30T22:30:00+08:00"))
++	if _, err := s.applyTaskControl(task, "resume"); err != nil {
++		t.Fatal(err)
++	}
++	id, _ := strconv.ParseInt(task.ID, 10, 64)
++	_, until, err := s.m.pg.CalendarTaskState(context.Background(), id)
++	if err != nil || until == nil || until.Format(time.RFC3339) != "2026-11-30T23:00:00+08:00" {
++		t.Fatal("manual override deadline", until, err)
++	}
++	now.Set(calendarTestTime("2026-11-30T23:00:00+08:00"))
++	calendarFixtureTick(s, now.Now())
++	if !task.lifecycleSnapshot().Paused {
++		t.Fatal("window end did not pause manual run")
++	}
++}
++func TestCalendarQueueCannotPromoteAfterWindowCloses(t *testing.T) {
++	s, now := calendarTestFixture(t)
++	if err := s.m.SetConcurrency(true, 1); err != nil {
++		t.Fatal(err)
++	}
++	holder := calendarFixtureTask(t, s)
++	task := calendarFixtureTask(t, s)
++	s.engine.started.Store(holder.ID, true)
++	if err := s.m.SetTaskPaused(task.ID, true); err != nil {
++		t.Fatal(err)
++	}
++	s.engine.Pause(task.ID, calendarPauseCause)
++	calendarFixturePlan(t, s, "18:00", "19:00", true, task)
++	now.Set(calendarTestTime("2026-11-30T18:00:05+08:00"))
++	calendarFixtureTick(s, now.Now())
++	if !task.lifecycleSnapshot().Queued {
++		t.Fatal("calendar bypassed native capacity")
++	}
++	if err := s.m.ApplyTaskPause(holder.ID); err != nil {
++		t.Fatal(err)
++	}
++	now.Set(calendarTestTime("2026-11-30T19:00:00+08:00"))
++	s.reconcileConcurrency()
++	if !task.lifecycleSnapshot().Queued {
++		t.Fatal("FIFO promoted after close before calendar tick")
++	}
++	calendarFixtureTick(s, now.Now())
++	if !task.lifecycleSnapshot().Paused || task.lifecycleSnapshot().Queued {
++		t.Fatal("calendar did not remove expired queued task")
++	}
++}
++func TestCalendarUnionRestartMissedWindowAndTerminalProtection(t *testing.T) {
++	s, now := calendarTestFixture(t)
++	task := calendarFixtureTask(t, s)
++	calendarFixturePlan(t, s, "18:00", "20:00", false, task)
++	calendarFixturePlan(t, s, "19:00", "23:00", false, task)
++	calendarFixtureTick(s, now.Now())
++	now.Set(calendarTestTime("2026-11-30T18:00:05+08:00"))
++	calendarFixtureTick(s, now.Now())
++	now.Set(calendarTestTime("2026-11-30T20:00:00+08:00"))
++	calendarFixtureTick(s, now.Now())
++	if task.lifecycleSnapshot().Paused {
++		t.Fatal("union closed while second window active")
++	}
++	if err := s.m.SetTaskStatus(task.ID, "done"); err != nil {
++		t.Fatal(err)
++	}
++	now.Set(calendarTestTime("2026-11-30T23:00:00+08:00"))
++	calendarFixtureTick(s, now.Now())
++	if task.lifecycleSnapshot().Status != "done" {
++		t.Fatal("calendar revived terminal task")
++	}
++	fresh := calendarFixtureTask(t, s)
++	if err := s.m.SetTaskPaused(fresh.ID, true); err != nil {
++		t.Fatal(err)
++	}
++	item := calendarFixturePlan(t, s, "18:00", "23:00", true, fresh)
++	now.Set(calendarTestTime("2026-11-30T18:30:05+08:00"))
++	s.calendarStartedAt = calendarTestTime("2026-11-30T18:30:00+08:00")
++	calendarFixtureTick(s, now.Now())
++	if !fresh.lifecycleSnapshot().Paused {
++		t.Fatal("restart replayed missed window")
++	}
++	item, err := s.m.pg.GetTaskSchedule(item.ID)
++	if err != nil || item.LastWindowKey != "missed:active:2026-11-30T18:00" {
++		t.Fatal(item, err)
++	}
++	if _, err = s.admitTask(fresh, "resume"); !errors.Is(err, errCalendarClosed) {
++		t.Fatal("followup bypassed missed-window gate", err)
++	}
++}
++func TestCalendarAPIAuthenticationVersionsAndRunThroughNativeAdmission(t *testing.T) {
++	s, now := calendarTestFixture(t)
++	s.jwtKey = []byte("synthetic-calendar-jwt-key-123456789")
++	token, err := signJWT(s.jwtKey)
++	if err != nil {
++		t.Fatal(err)
++	}
++	task := calendarFixtureTask(t, s)
++	if err = s.m.SetTaskPaused(task.ID, true); err != nil {
++		t.Fatal(err)
++	}
++	s.engine.Pause(task.ID, agent.AbortPausedByUser)
++	id, _ := strconv.ParseInt(task.ID, 10, 64)
++	input := db.TaskScheduleInput{Name: "API calendar fixture", Enabled: true, TimezoneMode: "beijing", ScheduleType: "once", RunDate: "2026-11-30", StartTime: "18:00", EndTime: "23:00", TaskIDs: []int64{id}}
++	if code, _ := pocRequest(t, s, "", http.MethodGet, "/api/schedules", nil); code != 401 {
++		t.Fatal("anonymous calendar access")
++	}
++	code, out := pocRequest(t, s, token, http.MethodPost, "/api/schedules", input)
++	if code != 201 {
++		t.Fatal(code, out)
++	}
++	scheduleID := int64(out["id"].(float64))
++	version := int64(out["version"].(float64))
++	t.Cleanup(func() { _, _ = s.m.pg.Exec(`DELETE FROM task_schedules WHERE id=$1`, scheduleID) })
++	path := fmt.Sprintf("/api/schedules/%d", scheduleID)
++	code, out = pocRequest(t, s, token, http.MethodPost, path+"/run", map[string]any{"version": version})
++	if code != 200 || task.lifecycleSnapshot().Paused {
++		t.Fatal("manual run", code, out)
++	}
++	now.Set(calendarTestTime("2026-11-30T17:05:00+08:00"))
++	calendarFixtureTick(s, now.Now())
++	if task.lifecycleSnapshot().Paused {
++		t.Fatal("manual release did not persist")
++	}
++	input.Version = version
++	input.Enabled = false
++	code, out = pocRequest(t, s, token, http.MethodPut, path, input)
++	if code != 200 {
++		t.Fatal(code, out)
++	}
++	if code, _ = pocRequest(t, s, token, http.MethodPut, path, input); code != 409 {
++		t.Fatal("stale calendar overwrite", code)
++	}
++	code, out = pocRequest(t, s, token, http.MethodGet, path, nil)
++	if code != 200 || len(out["history"].([]any)) == 0 {
++		t.Fatal("history absent", code, out)
++	}
++	latest := int64(out["version"].(float64))
++	code, out = pocRequest(t, s, token, http.MethodDelete, fmt.Sprintf("%s?version=%d", path, latest), nil)
++	if code != 200 {
++		t.Fatal(code, out)
++	}
++}
+diff --git a/server/calendar_runtime.go b/server/calendar_runtime.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..5f422939720dc70a2778cca832fad6c93af7de75
+--- /dev/null
++++ b/server/calendar_runtime.go
+@@ -0,0 +1,198 @@
++package server
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"log"
++	"sort"
++	"strconv"
++	"strings"
++	"time"
++
++	"github.com/Autumn-27/artex/agent"
++	"github.com/Autumn-27/artex/db"
++)
++
++var calendarPauseCause = agent.Causef("paused_by_calendar", "task paused outside its calendar window", "the calendar window is closed; only a calendar-owned pause may be resumed automatically")
++var errCalendarClosed = errors.New("task calendar window is closed")
++
++func (s *Server) calendarTime() time.Time {
++	if s.calendarNow != nil {
++		return s.calendarNow()
++	}
++	return time.Now()
++}
++func (s *Server) calendarBoot() time.Time {
++	if !s.calendarStartedAt.IsZero() {
++		return s.calendarStartedAt
++	}
++	return s.calendarTime()
++}
++
++// calendarAdmission runs inside native concMu. An explicit human resume can
++// override a closed window until the earliest configured next end. Automated
++// follow-ups and FIFO promotion never acquire that override.
++func (s *Server) calendarAdmission(t *Task, manual bool) (*time.Time, error) {
++	if s.m == nil || s.m.pg == nil {
++		return nil, nil
++	}
++	id, err := strconv.ParseInt(t.ID, 10, 64)
++	if err != nil {
++		return nil, err
++	}
++	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.ctxOrBackground()), 2*time.Second)
++	defer cancel()
++	items, err := s.m.pg.CalendarSchedules(ctx, id)
++	if err != nil {
++		return nil, fmt.Errorf("calendar configuration unavailable")
++	}
++	if len(items) == 0 {
++		return nil, nil
++	}
++	attached, open := false, false
++	now := s.calendarTime()
++	var until *time.Time
++	for _, item := range items {
++		if !item.Enabled {
++			continue
++		}
++		attached = true
++		window := evaluateRuntimeScheduleWindow(item, now, s.calendarBoot())
++		open = open || window.active
++		ordinary := evaluateScheduleWindow(item, now)
++		if ordinary.nextEnd != nil && ordinary.nextEnd.After(now) && (until == nil || ordinary.nextEnd.Before(*until)) {
++			end := *ordinary.nextEnd
++			until = &end
++		}
++	}
++	if !attached {
++		return nil, nil
++	}
++	if manual {
++		if until == nil {
++			end := time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
++			until = &end
++		}
++		return until, nil
++	}
++	_, manualUntil, err := s.m.pg.CalendarTaskState(ctx, id)
++	if err != nil {
++		return nil, fmt.Errorf("task calendar state unavailable")
++	}
++	if manualUntil != nil && manualUntil.After(now) {
++		open = true
++	}
++	if !open {
++		return nil, errCalendarClosed
++	}
++	return nil, nil
++}
++func (s *Server) ctxOrBackground() context.Context {
++	if s.ctx != nil {
++		return s.ctx
++	}
++	return context.Background()
++}
++
++func (sc *Scheduler) fireTaskSchedulesAt(now time.Time) {
++	sc.s.calendarMu.Lock()
++	defer sc.s.calendarMu.Unlock()
++	ctx, cancel := context.WithTimeout(context.WithoutCancel(sc.s.ctxOrBackground()), 5*time.Second)
++	defer cancel()
++	items, err := sc.pg.CalendarSchedules(ctx, 0)
++	if err != nil {
++		log.Printf("[calendar] schedule read failed")
++		return
++	}
++	open := map[int64]bool{}
++	managedPlans := map[int64]*db.TaskSchedule{}
++	windows := map[int64]scheduleWindow{}
++	for _, item := range items {
++		window := evaluateRuntimeScheduleWindow(item, now, sc.startedAt)
++		windows[item.ID] = window
++		if !item.Enabled {
++			continue
++		}
++		for _, id := range item.TaskIDs {
++			managedPlans[id] = item
++			if window.active {
++				open[id] = true
++			}
++		}
++	}
++	ids := make([]int64, 0, len(managedPlans))
++	for id := range managedPlans {
++		ids = append(ids, id)
++	}
++	// Deterministic IDs preserve FIFO admission ordering for the same window.
++	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
++	for _, id := range ids {
++		item := managedPlans[id]
++		task, ok := sc.s.m.Task(strconv.FormatInt(id, 10))
++		if !ok {
++			continue
++		}
++		state := task.lifecycleSnapshot()
++		if db.IsTerminal(state.Status) {
++			continue
++		}
++		managed, manualUntil, err := sc.pg.CalendarTaskState(ctx, id)
++		if err != nil {
++			continue
++		}
++		allowed := open[id] || manualUntil != nil && manualUntil.After(now)
++		action := ""
++		if !allowed && !state.Paused {
++			action = "pause"
++		}
++		if allowed && state.Paused && managed {
++			action = "resume"
++		}
++		if action == "" {
++			continue
++		}
++		var result taskControlResult
++		if action == "resume" {
++			queued, admitErr := sc.s.admitTaskWhen(task, "resume", true, true)
++			err = admitErr
++			result.Queued = queued
++		} else {
++			result, err = sc.s.applyTaskControlWithCause(task, "pause", calendarPauseCause)
++		}
++		message := "calendar window transition"
++		if result.Queued {
++			message = "admitted to native FIFO queue"
++		}
++		if err != nil {
++			message = "native task admission or lifecycle changed"
++		}
++		_ = sc.pg.RecordScheduleHistory(item.ID, id, action, err == nil, message)
++	}
++	for _, item := range items {
++		window := windows[item.ID]
++		status := "outside"
++		if !item.Enabled {
++			status = "paused"
++		} else if window.active {
++			status = "running"
++		} else if window.complete {
++			status = "completed"
++		} else if item.LastWindowKey == "" {
++			status = "waiting"
++		}
++		key := item.LastWindowKey
++		if window.active {
++			key = window.key
++		} else if strings.HasPrefix(window.key, "missed:") {
++			key = window.key
++		}
++		if status == item.Status && key == item.LastWindowKey {
++			continue
++		}
++		if err := sc.pg.TouchTaskSchedule(ctx, item, status, key, ""); err != nil {
++			continue
++		}
++		_ = sc.pg.RecordScheduleHistory(item.ID, 0, status, true, "calendar window state")
++	}
++}
+diff --git a/server/calendar_schedule_startup_test.go b/server/calendar_schedule_startup_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..4dc5195d3ed7a1fa229e5f5be7db1d951eb5cbd9
+--- /dev/null
++++ b/server/calendar_schedule_startup_test.go
+@@ -0,0 +1,79 @@
++package server
++
++import (
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/Autumn-27/artex/db"
++)
++
++func calendarTestTime(s string) time.Time {
++	v, err := time.Parse(time.RFC3339, s)
++	if err != nil {
++		panic(err)
++	}
++	return v
++}
++
++func TestRuntimeScheduleStartupBoundaries(t *testing.T) {
++	old := calendarTestTime("2026-10-15T12:11:17+08:00")
++	for _, tc := range []struct {
++		name, now, boot string
++		change          func(*db.TaskSchedule)
++		active, missed  bool
++	}{
++		{"future weekday after restart", "2026-10-16T18:00:06+08:00", "2026-10-15T19:36:05+08:00", nil, true, false},
++		{"window starts exactly with service", "2026-10-16T18:00:05+08:00", "2026-10-16T18:00:00+08:00", nil, true, false},
++		{"already open before restart", "2026-10-16T18:10:05+08:00", "2026-10-16T18:10:00+08:00", nil, false, true},
++		{"new plan inside current window", "2026-10-16T18:12:00+08:00", "2026-10-16T18:10:00+08:00", func(s *db.TaskSchedule) { s.CreatedAt = calendarTestTime("2026-10-16T18:11:00+08:00") }, true, false},
++		{"explicit edit inside current window", "2026-10-16T18:12:00+08:00", "2026-10-16T18:10:00+08:00", func(s *db.TaskSchedule) { s.UpdatedAt = calendarTestTime("2026-10-16T18:11:00+08:00") }, true, false},
++		{"recorded window survives restart", "2026-10-16T18:12:00+08:00", "2026-10-16T18:10:00+08:00", func(s *db.TaskSchedule) { s.LastWindowKey = "active:2026-10-16T18:00" }, true, false},
++		{"same missed window remains blocked", "2026-10-16T18:12:00+08:00", "2026-10-16T18:10:00+08:00", func(s *db.TaskSchedule) {
++			s.LastWindowKey = "missed:active:2026-10-16T18:00"
++			s.UpdatedAt = calendarTestTime("2026-10-16T18:11:00+08:00")
++		}, false, true},
++		{"previous missed window does not block next", "2026-10-19T18:00:05+08:00", "2026-10-15T19:36:05+08:00", func(s *db.TaskSchedule) { s.LastWindowKey = "missed:active:2026-10-16T18:00" }, true, false},
++		{"disabled plan does not acquire missed state", "2026-10-16T18:12:00+08:00", "2026-10-16T18:10:00+08:00", func(s *db.TaskSchedule) { s.Enabled = false }, false, false},
++		{"manual run outside window", "2026-10-16T17:00:00+08:00", "2026-10-15T19:36:05+08:00", func(s *db.TaskSchedule) { s.LastWindowKey = "manual" }, true, false},
++		{"once future boundary", "2026-10-16T18:00:05+08:00", "2026-10-15T19:36:05+08:00", func(s *db.TaskSchedule) { s.ScheduleType = "once"; s.RunDate = "2026-10-16" }, true, false},
++		{"once missed boundary", "2026-10-16T18:12:00+08:00", "2026-10-16T18:10:00+08:00", func(s *db.TaskSchedule) { s.ScheduleType = "once"; s.RunDate = "2026-10-16" }, false, true},
++		{"completed plan remains stopped", "2026-10-16T18:12:00+08:00", "2026-10-15T19:36:05+08:00", func(s *db.TaskSchedule) { s.Status = "completed" }, false, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			s := &db.TaskSchedule{Enabled: true, ScheduleType: "weekly", TimezoneMode: "beijing", Weekdays: []int{1, 2, 3, 4, 5}, StartTime: "18:00:00", EndTime: "00:00:00", CreatedAt: old, UpdatedAt: old}
++			if tc.change != nil {
++				tc.change(s)
++			}
++			w := evaluateRuntimeScheduleWindow(s, calendarTestTime(tc.now), calendarTestTime(tc.boot))
++			if w.active != tc.active || strings.HasPrefix(w.key, "missed:") != tc.missed {
++				t.Fatalf("active=%v key=%q, want active=%v missed=%v", w.active, w.key, tc.active, tc.missed)
++			}
++		})
++	}
++}
++
++func TestRuntimeScheduleWeekendAndAdjacentWindows(t *testing.T) {
++	old := calendarTestTime("2026-10-15T12:11:37+08:00")
++	boot := calendarTestTime("2026-10-16T18:20:00+08:00")
++	weekend := &db.TaskSchedule{Enabled: true, ScheduleType: "weekly", TimezoneMode: "beijing", Weekdays: []int{6, 7}, StartTime: "00:00:00", EndTime: "00:00:00", CreatedAt: old, UpdatedAt: old}
++	for _, at := range []string{"2026-10-17T00:00:00+08:00", "2026-10-18T00:00:00+08:00", "2026-10-18T23:59:59+08:00"} {
++		w := evaluateRuntimeScheduleWindow(weekend, calendarTestTime(at), boot)
++		if !w.active {
++			t.Fatalf("weekend unexpectedly inactive at %s: %+v", at, w)
++		}
++	}
++	weekday := &db.TaskSchedule{Enabled: true, ScheduleType: "weekly", TimezoneMode: "beijing", Weekdays: []int{1, 2, 3, 4, 5}, StartTime: "00:00:00", EndTime: "09:00:00", CreatedAt: old, UpdatedAt: old}
++	at := calendarTestTime("2026-10-19T00:00:00+08:00")
++	if evaluateRuntimeScheduleWindow(weekend, at, boot).active || !evaluateRuntimeScheduleWindow(weekday, at, boot).active {
++		t.Fatal("weekend-to-weekday boundary must keep the shared task union open")
++	}
++}
++
++func TestRuntimeScheduleUsesBeijingWindowAcrossTimezones(t *testing.T) {
++	s := &db.TaskSchedule{Enabled: true, ScheduleType: "weekly", TimezoneMode: "beijing", Weekdays: []int{5}, StartTime: "18:00:00", EndTime: "00:00:00", CreatedAt: calendarTestTime("2026-10-15T12:00:00+08:00")}
++	w := evaluateRuntimeScheduleWindow(s, calendarTestTime("2026-10-16T06:00:05-04:00"), calendarTestTime("2026-10-15T07:36:05-04:00"))
++	if !w.active || w.key != "active:2026-10-16T18:00" {
++		t.Fatalf("unexpected timezone result: %+v", w)
++	}
++}
+diff --git a/server/calendar_schedule_test.go b/server/calendar_schedule_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..c1c9c8ae5d4ce06d933ccb56c474d269b936c50a
+--- /dev/null
++++ b/server/calendar_schedule_test.go
+@@ -0,0 +1,62 @@
++package server
++
++import (
++	"testing"
++	"time"
++
++	"github.com/Autumn-27/artex/db"
++)
++
++func TestEvaluateScheduleWindowWeeklyCrossMidnight(t *testing.T) {
++	s := &db.TaskSchedule{ScheduleType: "weekly", TimezoneMode: "beijing", Weekdays: []int{1, 2, 3, 4, 5}, StartTime: "18:00:00", EndTime: "09:00:00"}
++	// Tuesday 08:00 is still inside Monday's overnight window.
++	w := evaluateScheduleWindow(s, time.Date(2026, 10, 6, 8, 0, 0, 0, time.FixedZone("CST", 8*3600)))
++	if !w.active {
++		t.Fatal("expected overnight window to be active")
++	}
++	// Saturday 10:00 is outside the work-week window.
++	w = evaluateScheduleWindow(s, time.Date(2026, 10, 10, 10, 0, 0, 0, time.FixedZone("CST", 8*3600)))
++	if w.active {
++		t.Fatal("expected weekend to be outside")
++	}
++}
++
++func TestEvaluateScheduleWindowOnce(t *testing.T) {
++	s := &db.TaskSchedule{ScheduleType: "once", TimezoneMode: "beijing", RunDate: "2026-10-09", StartTime: "18:00:00", EndTime: "23:00:00"}
++	loc := time.FixedZone("CST", 8*3600)
++	if w := evaluateScheduleWindow(s, time.Date(2026, 10, 9, 17, 59, 0, 0, loc)); w.active {
++		t.Fatal("one-shot fired early")
++	}
++	if w := evaluateScheduleWindow(s, time.Date(2026, 10, 9, 19, 0, 0, 0, loc)); !w.active {
++		t.Fatal("one-shot should be active")
++	}
++	if w := evaluateScheduleWindow(s, time.Date(2026, 10, 10, 0, 0, 0, 0, loc)); !w.complete {
++		t.Fatal("one-shot should be complete")
++	}
++}
++
++func TestEvaluateScheduleWindowOpenEnded(t *testing.T) {
++	s := &db.TaskSchedule{ScheduleType: "weekly", TimezoneMode: "beijing", Weekdays: []int{6}, StartTime: "09:00:00"}
++	loc := time.FixedZone("CST", 8*3600)
++	if w := evaluateScheduleWindow(s, time.Date(2026, 10, 10, 10, 0, 0, 0, loc)); !w.active {
++		t.Fatal("open-ended weekly schedule should stay active")
++	}
++}
++
++func TestEvaluateScheduleWindowOnceDateRange(t *testing.T) {
++	s := &db.TaskSchedule{
++		ScheduleType: "once",
++		TimezoneMode: "beijing",
++		RunDate:      "2026-10-09",
++		EndDate:      "2026-10-11",
++		StartTime:    "18:00:00",
++		EndTime:      "09:00:00",
++	}
++	loc := time.FixedZone("CST", 8*3600)
++	if w := evaluateScheduleWindow(s, time.Date(2026, 10, 10, 12, 0, 0, 0, loc)); !w.active {
++		t.Fatal("date-range one-shot should remain active between its dates")
++	}
++	if w := evaluateScheduleWindow(s, time.Date(2026, 10, 11, 9, 0, 0, 0, loc)); !w.complete || w.active {
++		t.Fatal("date-range one-shot should complete at its end date and time")
++	}
++}
+diff --git a/server/calendar_windows.go b/server/calendar_windows.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f290ba8f6bfe0aee92389a905dc7546c4e6e472
+--- /dev/null
++++ b/server/calendar_windows.go
+@@ -0,0 +1,154 @@
++package server
++
++import (
++	"fmt"
++	"strconv"
++	"strings"
++	"time"
++	_ "time/tzdata"
++
++	"github.com/Autumn-27/artex/db"
++)
++
++type scheduleWindow struct {
++	active    bool
++	complete  bool
++	key       string
++	start     time.Time
++	nextStart *time.Time
++	nextEnd   *time.Time
++}
++
++func scheduleLocation(mode string) *time.Location {
++	if mode == "system" {
++		return time.Local
++	}
++	loc, _ := time.LoadLocation("Asia/Shanghai")
++	return loc
++}
++
++func scheduleClock(day time.Time, clock string, loc *time.Location) time.Time {
++	parts := strings.Split(clock, ":")
++	h, _ := strconv.Atoi(parts[0])
++	m, _ := strconv.Atoi(parts[1])
++	return time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, loc)
++}
++
++// end before start means next-day end. Equal midnight means a full day;
++// 24:00 is accepted for the end and normalised by PostgreSQL.
++func windowBounds(day time.Time, s *db.TaskSchedule, loc *time.Location) (time.Time, *time.Time) {
++	start := scheduleClock(day, s.StartTime, loc)
++	if s.EndTime == "" {
++		return start, nil
++	}
++	end := scheduleClock(day, s.EndTime, loc)
++	if !end.After(start) {
++		end = scheduleClock(day.AddDate(0, 0, 1), s.EndTime, loc)
++	}
++	return start, &end
++}
++
++func evaluateScheduleWindow(s *db.TaskSchedule, now time.Time) scheduleWindow {
++	loc := scheduleLocation(s.TimezoneMode)
++	now = now.In(loc)
++	if s.ScheduleType == "once" {
++		day, err := time.ParseInLocation("2006-01-02", s.RunDate, loc)
++		if err != nil {
++			return scheduleWindow{}
++		}
++		var start time.Time
++		var end *time.Time
++		if s.EndDate != "" {
++			endDay, parseErr := time.ParseInLocation("2006-01-02", s.EndDate, loc)
++			if parseErr != nil {
++				return scheduleWindow{}
++			}
++			start = scheduleClock(day, s.StartTime, loc)
++			endClock := s.EndTime
++			if endClock == "" {
++				endClock = "24:00"
++			}
++			endValue := scheduleClock(endDay, endClock, loc)
++			end = &endValue
++		} else {
++			start, end = windowBounds(day, s, loc)
++		}
++		active := !now.Before(start) && (end == nil || now.Before(*end))
++		complete := end != nil && !now.Before(*end)
++		// An open-ended one-shot remains active after its start until manually
++		// paused; there is no end boundary at which it could be considered missed.
++		key := "once:" + s.RunDate
++		if s.EndDate != "" {
++			key += ":" + s.EndDate
++		}
++		w := scheduleWindow{active: active, complete: complete, key: key, start: start, nextEnd: end}
++		if now.Before(start) {
++			w.key = ""
++			w.nextStart = &start
++		}
++		return w
++	}
++	// Once an unbounded weekly plan has started, it remains active.
++	if s.EndTime == "" && strings.HasPrefix(s.LastWindowKey, "active:") {
++		return scheduleWindow{active: true, key: s.LastWindowKey}
++	}
++	days := map[int]bool{}
++	for _, d := range s.Weekdays {
++		days[d] = true
++	}
++	w := scheduleWindow{}
++	for offset := -1; offset <= 7; offset++ {
++		day := now.AddDate(0, 0, offset)
++		weekday := int(day.Weekday())
++		if weekday == 0 {
++			weekday = 7
++		}
++		if !days[weekday] {
++			continue
++		}
++		start, end := windowBounds(day, s, loc)
++		if !now.Before(start) && (end == nil || now.Before(*end)) {
++			w.active = true
++			w.start = start
++			w.key = "active:" + start.Format("2006-01-02T15:04")
++			w.nextEnd = end
++			// Do not pause between adjacent windows (e.g. Saturday + Sunday full days).
++			continue
++		}
++		if start.After(now) && (w.nextStart == nil || start.Before(*w.nextStart)) {
++			w.nextStart = &start
++			if !w.active {
++				w.nextEnd = end
++			}
++		}
++	}
++	return w
++}
++
++// evaluateRuntimeScheduleWindow applies startup/manual state to a calendar
++// window. A plan's creation date says nothing about when its next window opens.
++func evaluateRuntimeScheduleWindow(item *db.TaskSchedule, now, startedAt time.Time) scheduleWindow {
++	w := evaluateScheduleWindow(item, now)
++	if !item.Enabled || item.Status == "completed" {
++		w.active = false
++		return w
++	}
++	// Only suppress an unrecorded window that was already open at startup.
++	// An explicit configuration edit clears LastWindowKey and advances UpdatedAt;
++	// allow such edits (as well as newly-created plans) to enter the current window.
++	if w.active && item.LastWindowKey == "" && item.CreatedAt.Before(startedAt) &&
++		!item.UpdatedAt.After(startedAt) && !w.start.IsZero() && w.start.Before(startedAt) {
++		w.active = false
++		w.key = "missed:" + w.key
++	}
++	if strings.HasPrefix(item.LastWindowKey, "missed:") && item.LastWindowKey == "missed:"+w.key {
++		w.active = false
++		w.key = item.LastWindowKey
++	}
++	if item.LastWindowKey == "manual" && !w.active {
++		w.active = true
++		w.key = "manual"
++		w.complete = false
++	}
++	return w
++}
+diff --git a/server/goals.go b/server/goals.go
+index e732f6f653ff4aac06989e33633601cba079467d..56735192509c779287abf896415459a37aa1ad75 100644
+--- a/server/goals.go
++++ b/server/goals.go
+@@ -125,7 +125,7 @@ func (s *Server) admitPausedTask(t *Task) (queued bool, err error) {
+ 	return s.admitTaskWhen(t, "resume", true)
+ }
+ 
+-func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued bool, err error) {
++func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool, calendar ...bool) (queued bool, err error) {
+ 	if t == nil {
+ 		return false, fmt.Errorf("task not found")
+ 	}
+@@ -155,6 +155,22 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
+ 		}
+ 		mode = s.resumeAdmissionMode(t)
+ 	}
++	scheduled := len(calendar) > 0 && calendar[0]
++	if scheduled {
++		id, _ := strconv.ParseInt(t.ID, 10, 64)
++		managed, _, e := s.m.pg.CalendarTaskState(context.WithoutCancel(s.ctxOrBackground()), id)
++		if e != nil || !managed {
++			return false, fmt.Errorf("task pause is not owned by a calendar")
++		}
++	}
++	manualCalendarResume := requirePaused && !scheduled
++	if len(calendar) > 1 && calendar[1] {
++		manualCalendarResume = true
++	}
++	calendarUntil, gateErr := s.calendarAdmission(t, manualCalendarResume)
++	if gateErr != nil {
++		return false, gateErr
++	}
+ 	wasTerminal := isTerminalStatus(lifecycle.Status)
+ 	wasPaused := lifecycle.Paused || s.engine.IsPaused(t.ID)
+ 	wasQueued := lifecycle.Queued
+@@ -169,7 +185,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
+ 	// status: a concurrent terminal transition must win instead of being silently
+ 	// reported as a successful follow-up admission.
+ 	if !wasTerminal && !wasPaused && !wasQueued && s.engine.Started(t.ID) && (!enabled || ready) {
+-		if err := s.m.ApplyTaskAdmission(t.ID, lifecycle.Status, lifecycle.Status, false, "resume", false); err != nil {
++		if err := s.m.ApplyTaskAdmission(t.ID, lifecycle.Status, lifecycle.Status, false, "resume", false, calendarUntil); err != nil {
+ 			return false, err
+ 		}
+ 		s.startAdmittedTask(t, "resume")
+@@ -203,7 +219,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
+ 	if wasTerminal {
+ 		status = "running"
+ 	}
+-	if err := s.m.ApplyTaskAdmission(t.ID, lifecycle.Status, status, shouldQueue, mode, wasQueued); err != nil {
++	if err := s.m.ApplyTaskAdmission(t.ID, lifecycle.Status, status, shouldQueue, mode, wasQueued, calendarUntil); err != nil {
+ 		if !engineWasPaused && !wasPaused && !wasQueued {
+ 			s.engine.Resume(t)
+ 		}
+@@ -342,6 +358,9 @@ func (s *Server) reconcileConcurrency() {
+ 		}
+ 		task := entry.task
+ 		lifecycle := task.lifecycleSnapshot()
++		if _, err := s.calendarAdmission(task, false); err != nil {
++			continue
++		}
+ 		// Keep FIFO order, but do not consume a concurrency slot for a task
+ 		// whose explicit chain/global provider is unavailable. It will be retried
+ 		// after the user configures or resets its LLM chain.
+diff --git a/server/manager.go b/server/manager.go
+index 56c72f0b82911b515f61ced4305c840dbc4a8ef4..4271667b56607c3568a8b97b97f9877a2b75cbb4 100644
+--- a/server/manager.go
++++ b/server/manager.go
+@@ -1385,7 +1385,7 @@ func (m *Manager) SetTaskPaused(id string, paused bool) error {
+ // preservePosition applies only when the row is already queued. A repeated
+ // admission keeps its FIFO timestamp; a task that was explicitly paused and is
+ // now re-queued receives a fresh tail position.
+-func (m *Manager) ApplyTaskAdmission(id, expectedStatus, status string, queued bool, mode string, preservePosition bool) error {
++func (m *Manager) ApplyTaskAdmission(id, expectedStatus, status string, queued bool, mode string, preservePosition bool, calendarUntil ...*time.Time) error {
+ 	m.taskStateMu.Lock()
+ 	defer m.taskStateMu.Unlock()
+ 	n, err := strconv.ParseInt(id, 10, 64)
+@@ -1402,13 +1402,17 @@ func (m *Manager) ApplyTaskAdmission(id, expectedStatus, status string, queued b
+ 
+ 	var queuedAt, completedAt, firstRunAt, deadlineAt sql.NullTime
+ 	var committedMode string
++	var until *time.Time
++	if len(calendarUntil) > 0 {
++		until = calendarUntil[0]
++	}
+ 	err = m.pg.QueryRow(`UPDATE tasks
+ 	SET status=$2,
+ 	    completed_at=CASE
+ 	        WHEN $2 IN ('done','failed','timeout') THEN COALESCE(completed_at, now())
+ 	        ELSE NULL
+ 	    END,
+-	    paused=false,
++	    paused=false,calendar_paused=false,calendar_manual_until=COALESCE($7,calendar_manual_until),
+ 	    queued=$3,
+ 	    queued_at=CASE
+ 	        WHEN NOT $3 THEN NULL
+@@ -1439,7 +1443,7 @@ func (m *Manager) ApplyTaskAdmission(id, expectedStatus, status string, queued b
+ 	        ELSE end_reason
+ 	    END
+ 	WHERE id=$1 AND deleted_at IS NULL AND status=$6
+-	RETURNING queued_at, queue_mode, completed_at, first_run_at, deadline_at`, n, status, queued, mode, preservePosition, expectedStatus).
++	RETURNING queued_at, queue_mode, completed_at, first_run_at, deadline_at`, n, status, queued, mode, preservePosition, expectedStatus, until).
+ 		Scan(&queuedAt, &committedMode, &completedAt, &firstRunAt, &deadlineAt)
+ 	if errors.Is(err, sql.ErrNoRows) {
+ 		return fmt.Errorf("task %s lifecycle changed before admission (expected status %q)", id, expectedStatus)
+@@ -1483,7 +1487,7 @@ func (m *Manager) ApplyTaskAdmission(id, expectedStatus, status string, queued b
+ // while the task is parked (#1). queue_mode is intentionally retained so resuming a never-run
+ // bootstrap task still performs goal decomposition, but the next enqueue receives
+ // a new queued_at timestamp and therefore moves to the FIFO tail.
+-func (m *Manager) ApplyTaskPause(id string) error {
++func (m *Manager) ApplyTaskPause(id string, calendar ...bool) error {
+ 	m.taskStateMu.Lock()
+ 	defer m.taskStateMu.Unlock()
+ 	n, err := strconv.ParseInt(id, 10, 64)
+@@ -1492,10 +1496,10 @@ func (m *Manager) ApplyTaskPause(id string) error {
+ 	}
+ 	var mode string
+ 	err = m.pg.QueryRow(`UPDATE tasks
+-		SET paused=true, queued=false, queued_at=NULL, paused_at=now()
++		SET paused=true,queued=false,queued_at=NULL,paused_at=now(),calendar_paused=$2,calendar_manual_until=NULL
+ 		WHERE id=$1 AND deleted_at IS NULL AND paused=false
+ 		  AND status NOT IN ('done','failed','timeout')
+-		RETURNING COALESCE(queue_mode,'')`, n).Scan(&mode)
++		RETURNING COALESCE(queue_mode,'')`, n, len(calendar) > 0 && calendar[0]).Scan(&mode)
+ 	if errors.Is(err, sql.ErrNoRows) {
+ 		return fmt.Errorf("task %s is unavailable for pause", id)
+ 	}
+diff --git a/server/scheduler.go b/server/scheduler.go
+index fd77a5818dc263ede4d884827ae0578d331bbae1..b7203a531bf1ee6c2ae6942edd5ff3736ecf6a2f 100644
+--- a/server/scheduler.go
++++ b/server/scheduler.go
+@@ -21,9 +21,10 @@ import (
+ // + finding watermark + fired-goal set) so a restart resumes without double-firing.
+ // Triggers only attach to CUSTOM agents.
+ type Scheduler struct {
+-	s    *Server
+-	pg   *db.DB
+-	tick time.Duration
++	s         *Server
++	pg        *db.DB
++	tick      time.Duration
++	startedAt time.Time
+ }
+ 
+ const (
+@@ -35,7 +36,7 @@ const (
+ )
+ 
+ func newScheduler(s *Server) *Scheduler {
+-	return &Scheduler{s: s, pg: s.m.pg, tick: 5 * time.Second}
++	return &Scheduler{s: s, pg: s.m.pg, tick: 5 * time.Second, startedAt: s.calendarBoot()}
+ }
+ 
+ // Run loops until ctx is done, ticking the scheduler. Started once from server New.
+@@ -51,6 +52,7 @@ func (sc *Scheduler) Run(ctx context.Context) {
+ 		case <-ctx.Done():
+ 			return
+ 		case <-t.C:
++			sc.fireTaskSchedulesAt(sc.s.calendarTime())
+ 			sc.s.reconcileConcurrency() // concurrency cap: start queued tasks as free slots appear
+ 			sc.step()
+ 		}
+diff --git a/server/schedules.go b/server/schedules.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0013551b5966eb0391ca000570a1bbec2cda1c9
+--- /dev/null
++++ b/server/schedules.go
+@@ -0,0 +1,272 @@
++package server
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"io"
++	"log"
++	"net/http"
++	"strconv"
++	"time"
++
++	"github.com/Autumn-27/artex/db"
++)
++
++func (s *Server) registerCalendarRoutes(mux *http.ServeMux) {
++	add := func(pattern string, handler http.HandlerFunc) {
++		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
++			if s.pg(w) != nil {
++				handler(w, r)
++			}
++		})
++	}
++	add("GET /api/schedules", s.listSchedules)
++	add("POST /api/schedules", s.createSchedule)
++	add("GET /api/schedules/{id}", s.getSchedule)
++	add("PUT /api/schedules/{id}", s.updateSchedule)
++	add("DELETE /api/schedules/{id}", s.deleteSchedule)
++	add("POST /api/schedules/{id}/enabled", s.setScheduleEnabled)
++	add("POST /api/schedules/{id}/run", s.runScheduleNow)
++}
++func scheduleDecode(w http.ResponseWriter, r *http.Request, out any) bool {
++	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
++	decoder.DisallowUnknownFields()
++	if decoder.Decode(out) != nil || decoder.Decode(new(any)) != io.EOF {
++		writeErr(w, 400, "Invalid or oversized calendar JSON object")
++		return false
++	}
++	return true
++}
++func calendarError(w http.ResponseWriter, err error) {
++	switch {
++	case errors.Is(err, db.ErrScheduleInput):
++		writeErr(w, 400, err.Error())
++	case errors.Is(err, db.ErrScheduleConflict):
++		writeErr(w, 409, err.Error())
++	case errors.Is(err, sql.ErrNoRows):
++		writeErr(w, 404, "Calendar or live task not found")
++	default:
++		log.Printf("[calendar] storage operation failed")
++		writeErr(w, 503, "Calendar operation failed; reload to check state")
++	}
++}
++func calendarID(w http.ResponseWriter, r *http.Request) (int64, bool) {
++	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
++	if err != nil || id <= 0 {
++		writeErr(w, 400, "Invalid calendar ID")
++		return 0, false
++	}
++	return id, true
++}
++func (s *Server) scheduleDTO(item *db.TaskSchedule) map[string]any {
++	raw, _ := json.Marshal(item)
++	dto := map[string]any{}
++	_ = json.Unmarshal(raw, &dto)
++	window := evaluateRuntimeScheduleWindow(item, s.calendarTime(), s.calendarBoot())
++	dto["timezone"] = scheduleLocation(item.TimezoneMode).String()
++	dto["server_time"] = s.calendarTime()
++	if item.Enabled && item.Status != "completed" {
++		dto["next_start"] = window.nextStart
++		dto["next_end"] = window.nextEnd
++	}
++	return dto
++}
++func (s *Server) listSchedules(w http.ResponseWriter, r *http.Request) {
++	items, err := s.m.pg.CalendarSchedules(r.Context(), 0)
++	if err != nil {
++		calendarError(w, err)
++		return
++	}
++	out := []map[string]any{}
++	for _, item := range items {
++		out = append(out, s.scheduleDTO(item))
++	}
++	writeJSON(w, 200, map[string]any{"schedules": out})
++}
++func (s *Server) getSchedule(w http.ResponseWriter, r *http.Request) {
++	id, ok := calendarID(w, r)
++	if !ok {
++		return
++	}
++	item, err := s.m.pg.GetTaskSchedule(id)
++	if err != nil {
++		calendarError(w, err)
++		return
++	}
++	history, err := s.m.pg.ListScheduleHistory(id)
++	if err != nil {
++		calendarError(w, err)
++		return
++	}
++	out := s.scheduleDTO(item)
++	out["history"] = history
++	writeJSON(w, 200, out)
++}
++func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
++	var in db.TaskScheduleInput
++	if !scheduleDecode(w, r, &in) {
++		return
++	}
++	s.calendarMu.Lock()
++	item, err := s.m.pg.SaveTaskSchedule(r.Context(), 0, in)
++	s.calendarMu.Unlock()
++	if err != nil {
++		calendarError(w, err)
++		return
++	}
++	out := s.scheduleDTO(item)
++	if in.Enabled && in.StartImmediately {
++		out["manual_results"] = s.startScheduleTasksNow(item)
++	}
++	writeJSON(w, 201, out)
++}
++func (s *Server) updateSchedule(w http.ResponseWriter, r *http.Request) {
++	id, ok := calendarID(w, r)
++	if !ok {
++		return
++	}
++	var in db.TaskScheduleInput
++	if !scheduleDecode(w, r, &in) {
++		return
++	}
++	s.calendarMu.Lock()
++	item, err := s.m.pg.SaveTaskSchedule(r.Context(), id, in)
++	s.calendarMu.Unlock()
++	if err != nil {
++		calendarError(w, err)
++		return
++	}
++	writeJSON(w, 200, s.scheduleDTO(item))
++}
++func (s *Server) deleteSchedule(w http.ResponseWriter, r *http.Request) {
++	id, ok := calendarID(w, r)
++	if !ok {
++		return
++	}
++	version, err := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64)
++	if err != nil || version <= 0 {
++		calendarError(w, db.ErrScheduleInput)
++		return
++	}
++	s.calendarMu.Lock()
++	err = s.m.pg.DeleteTaskSchedule(r.Context(), id, version)
++	s.calendarMu.Unlock()
++	if err != nil {
++		calendarError(w, err)
++		return
++	}
++	writeJSON(w, 200, map[string]bool{"deleted": true})
++}
++func scheduleInputFrom(item *db.TaskSchedule) db.TaskScheduleInput {
++	return db.TaskScheduleInput{Version: item.Version, Name: item.Name, Remark: item.Remark, Enabled: item.Enabled, TimezoneMode: item.TimezoneMode, ScheduleType: item.ScheduleType, RunDate: item.RunDate, EndDate: item.EndDate, Weekdays: item.Weekdays, StartTime: item.StartTime[:5], EndTime: calendarInputClock(item.EndTime), StartImmediately: item.StartImmediately, TaskIDs: item.TaskIDs}
++}
++func calendarInputClock(clock string) string {
++	if len(clock) > 5 {
++		return clock[:5]
++	}
++	return clock
++}
++func (s *Server) setScheduleEnabled(w http.ResponseWriter, r *http.Request) {
++	id, ok := calendarID(w, r)
++	if !ok {
++		return
++	}
++	var req struct {
++		Version int64 `json:"version"`
++		Enabled bool  `json:"enabled"`
++	}
++	if !scheduleDecode(w, r, &req) {
++		return
++	}
++	s.calendarMu.Lock()
++	defer s.calendarMu.Unlock()
++	item, err := s.m.pg.GetTaskSchedule(id)
++	if err != nil {
++		calendarError(w, err)
++		return
++	}
++	if item.Version != req.Version {
++		calendarError(w, db.ErrScheduleConflict)
++		return
++	}
++	in := scheduleInputFrom(item)
++	in.Enabled = req.Enabled
++	in.StartImmediately = false
++	saved, err := s.m.pg.SaveTaskSchedule(r.Context(), id, in)
++	if err != nil {
++		calendarError(w, err)
++		return
++	}
++	writeJSON(w, 200, s.scheduleDTO(saved))
++}
++func (s *Server) startScheduleTasksNow(item *db.TaskSchedule) []map[string]any {
++	results := []map[string]any{}
++	for _, id := range item.TaskIDs {
++		result := map[string]any{"task_id": id, "ok": false}
++		task, exists := s.m.Task(strconv.FormatInt(id, 10))
++		message := "live task not found"
++		if exists {
++			state := task.lifecycleSnapshot()
++			if db.IsTerminal(state.Status) {
++				message = "terminal tasks are not restarted by calendars"
++			} else if !state.Paused {
++				queued, err := s.admitTaskWhen(task, "resume", false, false, true)
++				result["ok"] = err == nil
++				result["queued"] = queued
++				message = "manual run preserved current native admission"
++				if err != nil {
++					message = "native admission failed"
++				}
++			} else {
++				control, err := s.applyTaskControl(task, "resume")
++				if err == nil {
++					result["ok"] = true
++					result["queued"] = control.Queued
++					message = "manual calendar run through native admission"
++				} else {
++					message = "native admission failed"
++				}
++			}
++		}
++		result["message"] = message
++		_ = s.m.pg.RecordScheduleHistory(item.ID, id, "manual_run", result["ok"].(bool), message)
++		results = append(results, result)
++	}
++	return results
++}
++func (s *Server) runScheduleNow(w http.ResponseWriter, r *http.Request) {
++	id, ok := calendarID(w, r)
++	if !ok {
++		return
++	}
++	var req struct {
++		Version int64 `json:"version"`
++	}
++	if !scheduleDecode(w, r, &req) {
++		return
++	}
++	s.calendarMu.Lock()
++	defer s.calendarMu.Unlock()
++	item, err := s.m.pg.GetTaskSchedule(id)
++	if err != nil {
++		calendarError(w, err)
++		return
++	}
++	if item.Version != req.Version {
++		calendarError(w, db.ErrScheduleConflict)
++		return
++	}
++	writeJSON(w, 200, map[string]any{"results": s.startScheduleTasksNow(item)})
++}
++
++// A test and startup helper can evaluate a fixed tick without adding a second
++// scheduler goroutine; production calls it from Scheduler.Run before FIFO promotion.
++func (s *Server) calendarTick(ctx context.Context, now time.Time) {
++	if ctx.Err() != nil {
++		return
++	}
++	sc := newScheduler(s)
++	sc.fireTaskSchedulesAt(now)
++}
+diff --git a/server/server.go b/server/server.go
+index ab98aeaeaaf43a2ff0ab45454671b09a6c7f454f..5210836ed1be94ccabc63421a337034aa1d0cf6d 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -95,7 +95,10 @@ type Server struct {
+ 	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
+ 	// scheduler tick and an HTTP settings change / task creation can't both count
+ 	// free slots off the same snapshot and over-promote past the limit.
+-	concMu sync.Mutex
++	concMu            sync.Mutex
++	calendarMu        sync.Mutex
++	calendarStartedAt time.Time
++	calendarNow       func() time.Time
+ 
+ 	readyPG readyCache
+ 
+@@ -206,7 +209,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
+ 	if err != nil {
+ 		log.Fatalf("[auth] JWT key: %v", err)
+ 	}
+-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
++	s := &Server{calendarStartedAt: time.Now(), m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
+ 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
+ 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
+ 		profChatAgents: map[int64]*agent.ChatAgent{},
+@@ -800,6 +803,7 @@ func (s *Server) Handler() http.Handler {
+ 	s.registerPOCLibraryRoutes(mux)
+ 	s.registerReferenceRoutes(mux)
+ 	s.registerMemoryRoutes(mux)
++	s.registerCalendarRoutes(mux)
+ 
+ 	// Auth routes — exempt from JWT check (handled in requireAuth)
+ 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
+diff --git a/server/task_control.go b/server/task_control.go
+index e58803705f77de8750f0304f56a997df0db53e88..f2684038a63619c397160b8054deec5b2a6beca4 100644
+--- a/server/task_control.go
++++ b/server/task_control.go
+@@ -3,6 +3,7 @@ package server
+ import (
+ 	"context"
+ 	"encoding/json"
++	"errors"
+ 	"fmt"
+ 	"log/slog"
+ 	"net/http"
+@@ -117,13 +118,21 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
+ 		if lifecycle.Paused {
+ 			return out, fmt.Errorf("task is already paused")
+ 		}
++		if pauseCause == calendarPauseCause {
++			if _, err := s.calendarAdmission(t, false); !errors.Is(err, errCalendarClosed) {
++				if err != nil {
++					return out, err
++				}
++				return out, fmt.Errorf("calendar window is open")
++			}
++		}
+ 		wasQueued := lifecycle.Queued
+ 		wasEnginePaused := s.engine.IsPaused(t.ID)
+ 		if pauseCause == nil {
+ 			pauseCause = agent.AbortPausedByUser
+ 		}
+ 		s.engine.Pause(t.ID, pauseCause)
+-		if err := s.m.ApplyTaskPause(t.ID); err != nil {
++		if err := s.m.ApplyTaskPause(t.ID, pauseCause == calendarPauseCause); err != nil {
+ 			if !wasEnginePaused && !wasQueued {
+ 				s.engine.Resume(t)
+ 			}
+diff --git a/web/src/app/(main)/function/schedules/page.tsx b/web/src/app/(main)/function/schedules/page.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..6de540283d8efbe3ec5adc722af1fa8cf22c3ca1
+--- /dev/null
++++ b/web/src/app/(main)/function/schedules/page.tsx
+@@ -0,0 +1,66 @@
++"use client";
++
++import * as React from "react";
++import {CalendarClock,Plus,RefreshCw,Save,Trash2,Play} from "lucide-react";
++import {toast} from "sonner";
++import {Badge} from "@/components/ui/badge";
++import {Button} from "@/components/ui/button";
++import {Card,CardContent,CardDescription,CardHeader,CardTitle} from "@/components/ui/card";
++import {Checkbox} from "@/components/ui/checkbox";
++import {Input} from "@/components/ui/input";
++import {Label} from "@/components/ui/label";
++import {Switch} from "@/components/ui/switch";
++import {Textarea} from "@/components/ui/textarea";
++import {t,intlLocale} from "@/i18n";
++import {calendarAPI,type CalendarInput,type CalendarPlan,type CalendarRunResult} from "@/lib/calendar-api";
++
++const weekdays=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
++const statusLabels:Record<string,string>={waiting:"Waiting for calendar window",running:"Calendar window open",outside:"Outside calendar window",completed:"Calendar completed",error:"Calendar error",paused:"Calendar disabled"};
++const blank=():CalendarInput=>({name:"",remark:"",enabled:false,timezone_mode:"beijing",schedule_type:"weekly",run_date:"",end_date:"",weekdays:[1,2,3,4,5],start_time:"18:00",end_time:"23:00",start_immediately:false,arm_paused:false,task_ids:[]});
++const selectClass="h-9 rounded-md border bg-background px-3 text-sm";
++function stamp(raw?:string,timezone?:string){if(!raw)return "—";try{return new Intl.DateTimeFormat(intlLocale,{dateStyle:"short",timeStyle:"medium",...(timezone&&timezone!=="Local"?{timeZone:timezone}:{})}).format(new Date(raw));}catch{return raw;}}
++const failure=(error:unknown)=>t(error instanceof Error?error.message:"Calendar operation failed");
++function taskIDs(text:string){const parts=text.split(/[,\s]+/).filter(Boolean);const ids=parts.map(Number);if(ids.length===0||ids.length>100||parts.some(x=>!/^[1-9]\d*$/.test(x))||ids.some(x=>!Number.isSafeInteger(x))||new Set(ids).size!==ids.length)throw new Error(t("Enter 1–100 distinct positive task IDs"));return ids;}
++
++export default function CalendarSchedulesPage(){
++ const [plans,setPlans]=React.useState<CalendarPlan[]>([]);
++ const [edit,setEdit]=React.useState<CalendarInput|null>(null);
++ const [editingID,setEditingID]=React.useState<number>();
++ const [ids,setIDs]=React.useState("");
++ const [detail,setDetail]=React.useState<CalendarPlan|null>(null);
++ const [runResults,setRunResults]=React.useState<CalendarRunResult[]>([]);
++ const [busy,setBusy]=React.useState(false);
++ const [loading,setLoading]=React.useState(false);
++ const [error,setError]=React.useState("");
++ const serial=React.useRef(0);
++ const load=React.useCallback(async()=>{const version=++serial.current;setLoading(true);setError("");try{const out=await calendarAPI.list();if(version===serial.current)setPlans(out.schedules);}catch(err){if(version===serial.current)setError(failure(err));}finally{if(version===serial.current)setLoading(false);}},[]);
++ React.useEffect(()=>{void load();return()=>{serial.current++;};},[load]);
++ async function action(run:()=>Promise<unknown>){setBusy(true);try{await run();await load();}catch(err){toast.error(failure(err));}finally{setBusy(false);}}
++ function open(plan?:CalendarPlan){setEditingID(plan?.id);setIDs(plan?.task_ids.join(", ")??"");setEdit(plan?{version:plan.version,name:plan.name,remark:plan.remark,enabled:plan.enabled,timezone_mode:plan.timezone_mode,schedule_type:plan.schedule_type,run_date:plan.run_date,end_date:plan.end_date,weekdays:plan.weekdays,start_time:plan.start_time.slice(0,5),end_time:plan.end_time.slice(0,5),start_immediately:false,arm_paused:false,task_ids:plan.task_ids}:blank());}
++ return <div className="flex flex-col gap-4 p-4 lg:p-6">
++  <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="flex items-center gap-2 font-semibold text-2xl"><CalendarClock className="size-6"/>{t("Calendar task plans")}</h1><p className="mt-1 text-muted-foreground text-sm">{t("One-shot and weekly windows using native task admission and FIFO capacity")}</p></div><div className="flex gap-2"><Button variant="outline" disabled={loading} onClick={()=>void load()}><RefreshCw className="size-4"/>{t("Refresh")}</Button><Button onClick={()=>open()}><Plus className="size-4"/>{t("Add calendar plan")}</Button></div></div>
++  <p className="text-muted-foreground text-sm">{t("Calendar windows do not override manual pauses, terminal tasks, archived data or native task budgets. Missed startup windows are not replayed.")}</p>
++  {error&&<p role="alert" className="text-destructive text-sm">{error}</p>}
++  <Card><CardHeader><CardTitle>{t("Configured calendar plans")}</CardTitle><CardDescription>{t("A window being open does not mean its tasks hold a concurrency slot. Inspect each task for queued or running state.")}</CardDescription></CardHeader><CardContent>
++   <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="p-2">{t("Name")}</th><th className="p-2">{t("Calendar rule")}</th><th className="p-2">{t("Status")}</th><th className="p-2">{t("Next boundaries")}</th><th className="p-2">{t("Actions")}</th></tr></thead><tbody>{plans.map(plan=><tr key={plan.id} className="border-b"><td className="p-2"><button className="font-medium hover:underline" onClick={()=>open(plan)}>{plan.name}</button><p className="max-w-sm truncate text-muted-foreground text-xs">{plan.remark}</p><p className="text-muted-foreground text-xs">{t("Task IDs")}: {plan.task_ids.join(", ")}</p></td><td className="p-2 text-xs">{plan.schedule_type==="once"?`${plan.run_date}${plan.end_date?` → ${plan.end_date}`:""}`:plan.weekdays.map(day=>t(weekdays[day-1])).join(", ")}<p>{plan.start_time.slice(0,5)} → {plan.end_time?plan.end_time.slice(0,5):t("Open ended")}</p><p>{plan.timezone_mode==="beijing"?t("Beijing time (Asia/Shanghai)"):`${t("Server timezone")}: ${plan.timezone}`}</p></td><td className="p-2"><Badge variant="outline">{t(statusLabels[plan.status]??plan.status)}</Badge></td><td className="p-2 text-xs"><p>{t("Start")}: {stamp(plan.next_start,plan.timezone)}</p><p>{t("End")}: {stamp(plan.next_end,plan.timezone)}</p></td><td className="p-2"><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>void action(()=>calendarAPI.enabled(plan.id,plan.version,!plan.enabled))}>{plan.enabled?t("Disable"):t("Enable")}</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>{if(window.confirm(t("Run the bound tasks now? This explicitly resumes manual pauses until the next calendar end.")))void action(async()=>{const out=await calendarAPI.run(plan.id,plan.version);setRunResults(out.results);setDetail(await calendarAPI.get(plan.id));});}}><Play className="size-3"/>{t("Run now")}</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>void action(async()=>setDetail(await calendarAPI.get(plan.id)))}>{t("History")}</Button></div></td></tr>)}</tbody></table></div>
++   {!loading&&plans.length===0&&!error&&<p className="py-6 text-center text-muted-foreground text-sm">{t("No calendar plans configured")}</p>}
++   <p className="mt-3 text-muted-foreground text-xs">{t("Disabling or deleting a plan stops its future automatic control. It does not start, resume or stop a task by itself.")}</p>
++  </CardContent></Card>
++  {edit&&<Card><CardHeader><CardTitle>{editingID?t("Edit calendar plan"):t("Add calendar plan")}</CardTitle><CardDescription>{t("All times use the selected timezone. An end time before the start means the next day; 24:00 means the end of that date.")}</CardDescription></CardHeader><CardContent className="space-y-4">
++   <div className="grid gap-3 md:grid-cols-2"><div><Label htmlFor="calendar-name">{t("Name")}</Label><Input id="calendar-name" value={edit.name} maxLength={240} onChange={event=>setEdit({...edit,name:event.target.value})}/></div><div className="flex items-center gap-2"><Switch id="calendar-enabled" checked={edit.enabled} onCheckedChange={enabled=>setEdit({...edit,enabled})}/><Label htmlFor="calendar-enabled">{t("Enable calendar control")}</Label></div>
++    <div><Label htmlFor="calendar-type">{t("Calendar rule")}</Label><select id="calendar-type" className={`${selectClass} w-full`} value={edit.schedule_type} onChange={event=>setEdit({...edit,schedule_type:event.target.value as "once"|"weekly"})}><option value="weekly">{t("Weekly")}</option><option value="once">{t("One shot")}</option></select></div><div><Label htmlFor="calendar-zone">{t("Timezone")}</Label><select id="calendar-zone" className={`${selectClass} w-full`} value={edit.timezone_mode} onChange={event=>setEdit({...edit,timezone_mode:event.target.value as "beijing"|"system"})}><option value="beijing">{t("Beijing time (Asia/Shanghai)")}</option><option value="system">{t("Server timezone")}</option></select></div>
++    {edit.schedule_type==="once"&&<><div><Label htmlFor="calendar-date">{t("Start date")}</Label><Input id="calendar-date" type="date" value={edit.run_date} onChange={event=>setEdit({...edit,run_date:event.target.value})}/></div><div><Label htmlFor="calendar-end-date">{t("Optional end date")}</Label><Input id="calendar-end-date" type="date" value={edit.end_date} onChange={event=>setEdit({...edit,end_date:event.target.value})}/></div></>}
++    <div><Label htmlFor="calendar-start">{t("Start time")}</Label><Input id="calendar-start" type="time" value={edit.start_time} onChange={event=>setEdit({...edit,start_time:event.target.value})}/></div><div><Label htmlFor="calendar-end">{t("Optional end time (HH:MM or 24:00)")}</Label><Input id="calendar-end" placeholder="23:00" value={edit.end_time} onChange={event=>setEdit({...edit,end_time:event.target.value})}/></div>
++   </div>
++   {edit.schedule_type==="weekly"&&<div className="flex flex-wrap gap-4">{weekdays.map((day,index)=><div className="flex items-center gap-2" key={day}><Checkbox id={`calendar-day-${index}`} checked={edit.weekdays.includes(index+1)} onCheckedChange={checked=>setEdit({...edit,weekdays:checked?[...edit.weekdays,index+1]:edit.weekdays.filter(value=>value!==index+1)})}/><Label htmlFor={`calendar-day-${index}`}>{t(day)}</Label></div>)}</div>}
++   <div><Label htmlFor="calendar-task-ids">{t("Task IDs (comma or space separated)")}</Label><Input id="calendar-task-ids" value={ids} onChange={event=>setIDs(event.target.value)} placeholder="1, 2, 3"/></div>
++   <div><Label htmlFor="calendar-remark">{t("Note")}</Label><Textarea id="calendar-remark" value={edit.remark} onChange={event=>setEdit({...edit,remark:event.target.value})}/></div>
++   <div className="flex items-center gap-2"><Switch id="calendar-arm" checked={edit.arm_paused} onCheckedChange={arm_paused=>setEdit({...edit,arm_paused})}/><Label htmlFor="calendar-arm">{t("Allow this plan to resume the selected currently paused tasks")}</Label></div>
++   {!editingID&&<div className="flex items-center gap-2"><Switch id="calendar-immediate" checked={edit.start_immediately} onCheckedChange={start_immediately=>setEdit({...edit,start_immediately})}/><Label htmlFor="calendar-immediate">{t("Run immediately after creating an enabled plan")}</Label></div>}
++   <p className="text-muted-foreground text-xs">{t("Arming paused tasks is explicit. Later manual pauses remain in force. Overlapping enabled calendars use the union of their open windows.")}</p>
++   <div className="flex gap-2"><Button disabled={busy||!edit.name.trim()} onClick={()=>void action(async()=>{const saved=await calendarAPI.save(editingID,{...edit,task_ids:taskIDs(ids)});open(saved);setDetail(await calendarAPI.get(saved.id));toast.success(t("Calendar plan saved"));})}><Save className="size-4"/>{t("Save")}</Button><Button variant="outline" onClick={()=>{setEdit(null);setEditingID(undefined);}}>{t("Close")}</Button>{editingID&&<Button variant="destructive" disabled={busy} onClick={()=>{if(window.confirm(t("Delete this calendar plan and its history?")))void action(async()=>{await calendarAPI.remove(editingID,edit.version!);setEdit(null);setEditingID(undefined);setDetail(null);});}}><Trash2 className="size-4"/>{t("Delete")}</Button>}</div>
++  </CardContent></Card>}
++  {runResults.length>0&&<Card><CardHeader><CardTitle>{t("Manual calendar run results")}</CardTitle></CardHeader><CardContent className="space-y-2">{runResults.map(result=><p key={result.task_id} className="text-sm">{t("Task ID")} {result.task_id} · {result.ok?(result.queued?t("Queued"):t("Admitted")):t("Not admitted")} · {t(result.message)}</p>)}</CardContent></Card>}
++  {detail&&<Card><CardHeader><CardTitle>{t("Calendar history")}: {detail.name}</CardTitle><CardDescription>{t("History records calendar transitions and native admission outcomes; it is not evidence that task work completed.")}</CardDescription></CardHeader><CardContent><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="p-2">{t("Time")}</th><th className="p-2">{t("Task ID")}</th><th className="p-2">{t("Action")}</th><th className="p-2">{t("Result")}</th></tr></thead><tbody>{detail.history?.map(event=><tr className="border-b" key={event.id}><td className="p-2">{stamp(event.created_at,detail.timezone)}</td><td className="p-2">{event.task_id??"—"}</td><td className="p-2">{event.action}</td><td className="p-2">{event.success?t("Succeeded"):t("Failed")} · {t(event.message)}</td></tr>)}</tbody></table></div></CardContent></Card>}
++ </div>;
++}
+diff --git a/web/src/i18n/locales/tr.json b/web/src/i18n/locales/tr.json
+index 516e25be1ea700d4d5f2671b8c915920e3b38c65..faa821914e79bf78c8c13fd3ff8d711c0e1c92ef 100644
+--- a/web/src/i18n/locales/tr.json
++++ b/web/src/i18n/locales/tr.json
+@@ -2985,5 +2985,77 @@
+   "Learning model unavailable; history was not queued": "Öğrenme modeli kullanılamıyor; geçmiş kuyruğa alınmadı",
+   "Index only: content was not injected; this does not prove a current finding. Full text remains in the memory center.": "Yalnız dizin: içerik eklenmedi; güncel bulguyu kanıtlamaz. Tam metin bellek merkezindedir.",
+   "Memory unavailable; continuing with original task context": "Bellek kullanılamıyor; asıl görev bağlamıyla devam ediliyor",
+-  "Memory revision or source was invalidated; start a new turn": "Bellek sürümü veya kaynak geçersiz oldu; yeni tur başlatın"
++  "Memory revision or source was invalidated; start a new turn": "Bellek sürümü veya kaynak geçersiz oldu; yeni tur başlatın",
++  "Calendar task plans": "Takvim görev planları",
++  "One-shot and weekly windows using native task admission and FIFO capacity": "Yerel görev kabulü ve FIFO kapasitesi kullanan tek seferlik ve haftalık pencereler",
++  "Enter 1–100 distinct positive task IDs": "1–100 farklı pozitif görev kimliği girin",
++  "Calendar operation failed": "Takvim işlemi başarısız",
++  "Add calendar plan": "Takvim planı ekle",
++  "Edit calendar plan": "Takvim planını düzenle",
++  "Calendar windows do not override manual pauses, terminal tasks, archived data or native task budgets. Missed startup windows are not replayed.": "Takvim elle duraklatmayı, bitmiş görevleri, arşivleri veya bütçeleri geçersiz kılmaz. Kaçırılan başlangıç pencereleri tekrarlanmaz.",
++  "Configured calendar plans": "Yapılandırılmış takvim planları",
++  "A window being open does not mean its tasks hold a concurrency slot. Inspect each task for queued or running state.": "Pencerenin açık olması görevlerin kapasite aldığı anlamına gelmez. Kuyruk veya çalışma durumunu görevden kontrol edin.",
++  "Calendar rule": "Takvim kuralı",
++  "Next boundaries": "Sonraki sınırlar",
++  "Task IDs": "Görev kimlikleri",
++  "Open ended": "Açık uçlu",
++  "Beijing time (Asia/Shanghai)": "Pekin saati (Asia/Shanghai)",
++  "Server timezone": "Sunucu saat dilimi",
++  "Run the bound tasks now? This explicitly resumes manual pauses until the next calendar end.": "Bağlı görevler şimdi çalıştırılsın mı? Bu, sonraki takvim bitişine kadar elle duraklatmayı açıkça kaldırır.",
++  "Run now": "Şimdi çalıştır",
++  "No calendar plans configured": "Takvim planı yok",
++  "Disabling or deleting a plan stops its future automatic control. It does not start, resume or stop a task by itself.": "Planı kapatmak veya silmek gelecekteki otomatik kontrolü durdurur; kendisi görev başlatmaz, sürdürmez veya durdurmaz.",
++  "All times use the selected timezone. An end time before the start means the next day; 24:00 means the end of that date.": "Saatler seçili saat dilimindedir. Başlangıçtan önceki bitiş ertesi gündür; 24:00 gün sonudur.",
++  "Enable calendar control": "Takvim kontrolünü etkinleştir",
++  "Weekly": "Haftalık",
++  "One shot": "Tek seferlik",
++  "Start date": "Başlangıç tarihi",
++  "Optional end date": "İsteğe bağlı bitiş tarihi",
++  "Start time": "Başlangıç saati",
++  "Optional end time (HH:MM or 24:00)": "İsteğe bağlı bitiş saati (HH:MM veya 24:00)",
++  "Task IDs (comma or space separated)": "Görev kimlikleri (virgül veya boşlukla)",
++  "Allow this plan to resume the selected currently paused tasks": "Bu plan seçilen duraklatılmış görevleri sürdürebilsin",
++  "Run immediately after creating an enabled plan": "Etkin plan oluşturulduktan sonra hemen çalıştır",
++  "Arming paused tasks is explicit. Later manual pauses remain in force. Overlapping enabled calendars use the union of their open windows.": "Duraklatılmış görevlerin devri açıkça seçilir. Sonraki elle duraklatmalar korunur. Çakışan takvimler açık pencerelerin birleşimini kullanır.",
++  "Calendar plan saved": "Takvim planı kaydedildi",
++  "Delete this calendar plan and its history?": "Bu plan ve geçmişi silinsin mi?",
++  "Manual calendar run results": "Elle takvim çalıştırma sonuçları",
++  "Admitted": "Kabul edildi",
++  "Not admitted": "Kabul edilmedi",
++  "Calendar history": "Takvim geçmişi",
++  "History records calendar transitions and native admission outcomes; it is not evidence that task work completed.": "Geçmiş, pencere geçişlerini ve kabul sonuçlarını kaydeder; görevin bittiğini kanıtlamaz.",
++  "Waiting for calendar window": "Takvim penceresi bekleniyor",
++  "Calendar window open": "Takvim penceresi açık",
++  "Outside calendar window": "Takvim penceresi dışında",
++  "Calendar completed": "Takvim tamamlandı",
++  "Calendar error": "Takvim hatası",
++  "Calendar disabled": "Takvim kapalı",
++  "Invalid or oversized calendar JSON object": "Geçersiz veya çok büyük takvim JSON nesnesi",
++  "Calendar or live task not found": "Takvim veya etkin görev bulunamadı",
++  "Calendar operation failed; reload to check state": "Takvim işlemi başarısız; durumu kontrol etmek için yenileyin",
++  "Invalid calendar ID": "Geçersiz takvim kimliği",
++  "invalid calendar schedule input": "Geçersiz takvim planı girdisi",
++  "calendar schedule changed; reload before retrying": "Takvim değişti; tekrar denemeden önce yenileyin",
++  "live task not found": "Etkin görev bulunamadı",
++  "terminal tasks are not restarted by calendars": "Takvim bitmiş görevleri yeniden başlatmaz",
++  "manual run preserved current native admission": "Elle çalıştırma yerel kabulü korudu",
++  "native admission failed": "Yerel kabul başarısız",
++  "manual calendar run through native admission": "Elle takvim çalıştırması yerel kabulden geçti",
++  "calendar window transition": "Takvim penceresi geçişi",
++  "admitted to native FIFO queue": "Yerel FIFO kuyruğuna alındı",
++  "native task admission or lifecycle changed": "Görev kabulü veya yaşam döngüsü değişti",
++  "calendar window state": "Takvim penceresi durumu",
++  "configuration saved": "Yapılandırma kaydedildi",
++  "Monday": "Pazartesi",
++  "Tuesday": "Salı",
++  "Wednesday": "Çarşamba",
++  "Thursday": "Perşembe",
++  "Friday": "Cuma",
++  "Saturday": "Cumartesi",
++  "Sunday": "Pazar",
++  "End": "Bitiş",
++  "History": "Geçmiş",
++  "Action": "Eylem",
++  "Result": "Sonuç",
++  "Timezone": "Saat dilimi"
+ }
+diff --git a/web/src/i18n/locales/vi.json b/web/src/i18n/locales/vi.json
+index a0fd1d6f233d6bf38a8f0ca2467c23e1aca7c522..43d45f5eecf04f715d2064932f566213863b63cc 100644
+--- a/web/src/i18n/locales/vi.json
++++ b/web/src/i18n/locales/vi.json
+@@ -2985,5 +2985,77 @@
+   "Learning model unavailable; history was not queued": "Mô hình học không khả dụng; lịch sử chưa được xếp hàng",
+   "Index only: content was not injected; this does not prove a current finding. Full text remains in the memory center.": "Chỉ là chỉ mục: nội dung chưa được chèn và không chứng minh phát hiện hiện tại. Toàn văn ở trung tâm bộ nhớ.",
+   "Memory unavailable; continuing with original task context": "Bộ nhớ không khả dụng; tiếp tục với ngữ cảnh tác vụ gốc",
+-  "Memory revision or source was invalidated; start a new turn": "Phiên bản bộ nhớ hoặc nguồn đã mất hiệu lực; bắt đầu lượt mới"
++  "Memory revision or source was invalidated; start a new turn": "Phiên bản bộ nhớ hoặc nguồn đã mất hiệu lực; bắt đầu lượt mới",
++  "Calendar task plans": "Kế hoạch tác vụ theo lịch",
++  "One-shot and weekly windows using native task admission and FIFO capacity": "Cửa sổ một lần và hằng tuần dùng cơ chế tiếp nhận và hàng đợi FIFO gốc",
++  "Enter 1–100 distinct positive task IDs": "Nhập 1–100 ID tác vụ nguyên dương khác nhau",
++  "Calendar operation failed": "Thao tác lịch thất bại",
++  "Add calendar plan": "Thêm kế hoạch lịch",
++  "Edit calendar plan": "Sửa kế hoạch lịch",
++  "Calendar windows do not override manual pauses, terminal tasks, archived data or native task budgets. Missed startup windows are not replayed.": "Lịch không ghi đè tạm dừng thủ công, tác vụ đã kết thúc, dữ liệu lưu trữ hay ngân sách gốc. Không chạy bù cửa sổ đã lỡ khi khởi động.",
++  "Configured calendar plans": "Các kế hoạch lịch đã cấu hình",
++  "A window being open does not mean its tasks hold a concurrency slot. Inspect each task for queued or running state.": "Cửa sổ mở không có nghĩa tác vụ đã có suất chạy. Xem trạng thái xếp hàng hoặc đang chạy của từng tác vụ.",
++  "Calendar rule": "Quy tắc lịch",
++  "Next boundaries": "Mốc tiếp theo",
++  "Task IDs": "Danh sách ID tác vụ",
++  "Open ended": "Không có thời điểm kết thúc",
++  "Beijing time (Asia/Shanghai)": "Giờ Bắc Kinh (Asia/Shanghai)",
++  "Server timezone": "Múi giờ máy chủ",
++  "Run the bound tasks now? This explicitly resumes manual pauses until the next calendar end.": "Chạy ngay các tác vụ liên kết? Thao tác này chủ động gỡ tạm dừng thủ công đến mốc kết thúc lịch tiếp theo.",
++  "Run now": "Chạy ngay",
++  "No calendar plans configured": "Chưa có kế hoạch lịch",
++  "Disabling or deleting a plan stops its future automatic control. It does not start, resume or stop a task by itself.": "Tắt hoặc xóa kế hoạch sẽ dừng điều khiển tự động về sau; tự nó không bắt đầu, tiếp tục hay dừng tác vụ.",
++  "All times use the selected timezone. An end time before the start means the next day; 24:00 means the end of that date.": "Mọi giờ dùng múi giờ đã chọn. Giờ kết thúc sớm hơn giờ bắt đầu nghĩa là ngày kế tiếp; 24:00 là cuối ngày.",
++  "Enable calendar control": "Bật điều khiển theo lịch",
++  "Weekly": "Hằng tuần",
++  "One shot": "Một lần",
++  "Start date": "Ngày bắt đầu",
++  "Optional end date": "Ngày kết thúc tùy chọn",
++  "Start time": "Giờ bắt đầu",
++  "Optional end time (HH:MM or 24:00)": "Giờ kết thúc tùy chọn (HH:MM hoặc 24:00)",
++  "Task IDs (comma or space separated)": "ID tác vụ (phân cách bằng dấu phẩy hoặc khoảng trắng)",
++  "Allow this plan to resume the selected currently paused tasks": "Cho phép kế hoạch tiếp tục các tác vụ được chọn đang tạm dừng",
++  "Run immediately after creating an enabled plan": "Chạy ngay sau khi tạo kế hoạch đã bật",
++  "Arming paused tasks is explicit. Later manual pauses remain in force. Overlapping enabled calendars use the union of their open windows.": "Việc tiếp quản tác vụ tạm dừng cần bật rõ ràng. Tạm dừng thủ công về sau vẫn có hiệu lực. Lịch chồng nhau dùng hợp các cửa sổ mở.",
++  "Calendar plan saved": "Đã lưu kế hoạch lịch",
++  "Delete this calendar plan and its history?": "Xóa kế hoạch này cùng lịch sử?",
++  "Manual calendar run results": "Kết quả chạy lịch thủ công",
++  "Admitted": "Đã tiếp nhận",
++  "Not admitted": "Chưa được tiếp nhận",
++  "Calendar history": "Lịch sử kế hoạch",
++  "History records calendar transitions and native admission outcomes; it is not evidence that task work completed.": "Lịch sử ghi chuyển trạng thái và kết quả tiếp nhận gốc; không chứng minh tác vụ đã hoàn tất.",
++  "Waiting for calendar window": "Chờ cửa sổ lịch",
++  "Calendar window open": "Cửa sổ lịch đang mở",
++  "Outside calendar window": "Ngoài cửa sổ lịch",
++  "Calendar completed": "Lịch đã kết thúc",
++  "Calendar error": "Lỗi lịch",
++  "Calendar disabled": "Lịch đã tắt",
++  "Invalid or oversized calendar JSON object": "Đối tượng JSON lịch không hợp lệ hoặc quá lớn",
++  "Calendar or live task not found": "Không tìm thấy lịch hoặc tác vụ khả dụng",
++  "Calendar operation failed; reload to check state": "Thao tác lịch thất bại; tải lại để kiểm tra trạng thái",
++  "Invalid calendar ID": "ID lịch không hợp lệ",
++  "invalid calendar schedule input": "Tham số kế hoạch lịch không hợp lệ",
++  "calendar schedule changed; reload before retrying": "Lịch đã thay đổi; tải lại trước khi thử",
++  "live task not found": "Không tìm thấy tác vụ khả dụng",
++  "terminal tasks are not restarted by calendars": "Lịch không khởi động lại tác vụ đã kết thúc",
++  "manual run preserved current native admission": "Chạy thủ công giữ nguyên tiếp nhận gốc",
++  "native admission failed": "Tiếp nhận gốc thất bại",
++  "manual calendar run through native admission": "Chạy lịch thủ công qua tiếp nhận gốc",
++  "calendar window transition": "Chuyển cửa sổ lịch",
++  "admitted to native FIFO queue": "Đã vào hàng đợi FIFO gốc",
++  "native task admission or lifecycle changed": "Tiếp nhận hoặc vòng đời tác vụ đã thay đổi",
++  "calendar window state": "Trạng thái cửa sổ lịch",
++  "configuration saved": "Đã lưu cấu hình",
++  "Monday": "Thứ Hai",
++  "Tuesday": "Thứ Ba",
++  "Wednesday": "Thứ Tư",
++  "Thursday": "Thứ Năm",
++  "Friday": "Thứ Sáu",
++  "Saturday": "Thứ Bảy",
++  "Sunday": "Chủ Nhật",
++  "End": "Kết thúc",
++  "History": "Lịch sử",
++  "Action": "Hành động",
++  "Result": "Kết quả",
++  "Timezone": "Múi giờ"
+ }
+diff --git a/web/src/i18n/locales/zh-CN.json b/web/src/i18n/locales/zh-CN.json
+index abe9ff214813912866864d9aa25b96f9fa9659e9..703bd72833018c7b01fcde29e1a8b68370d807a3 100644
+--- a/web/src/i18n/locales/zh-CN.json
++++ b/web/src/i18n/locales/zh-CN.json
+@@ -2985,5 +2985,77 @@
+   "Learning model unavailable; history was not queued": "提炼模型不可用；本次未排队",
+   "Index only: content was not injected; this does not prove a current finding. Full text remains in the memory center.": "正文未注入，仅供历史索引；不作为当前目标事实或证据，完整内容见记忆中心。",
+   "Memory unavailable; continuing with original task context": "记忆读取暂不可用，本次继续使用原任务上下文",
+-  "Memory revision or source was invalidated; start a new turn": "记忆或来源已失效；本次请求停止，请开始新一轮对话"
++  "Memory revision or source was invalidated; start a new turn": "记忆或来源已失效；本次请求停止，请开始新一轮对话",
++  "Calendar task plans": "日历任务计划",
++  "One-shot and weekly windows using native task admission and FIFO capacity": "单次与每周窗口，沿用原生任务准入和 FIFO 并发队列",
++  "Enter 1–100 distinct positive task IDs": "请输入 1–100 个不同的正整数任务 ID",
++  "Calendar operation failed": "计划操作失败",
++  "Add calendar plan": "新增日历计划",
++  "Edit calendar plan": "编辑日历计划",
++  "Calendar windows do not override manual pauses, terminal tasks, archived data or native task budgets. Missed startup windows are not replayed.": "计划不会解除人工暂停、复活已结束任务、读取归档资料或绕过任务预算；重启不补跑错过的窗口。",
++  "Configured calendar plans": "已配置的日历计划",
++  "A window being open does not mean its tasks hold a concurrency slot. Inspect each task for queued or running state.": "窗口开放不代表任务已获得并发名额；请查看各任务的排队或运行状态。",
++  "Calendar rule": "计划规则",
++  "Next boundaries": "下次边界",
++  "Task IDs": "任务 ID 列表",
++  "Open ended": "无结束时间",
++  "Beijing time (Asia/Shanghai)": "北京时间（Asia/Shanghai）",
++  "Server timezone": "服务器时区",
++  "Run the bound tasks now? This explicitly resumes manual pauses until the next calendar end.": "现在运行绑定任务？此操作会明确恢复人工暂停，持续到下一个计划结束边界。",
++  "Run now": "立即运行",
++  "No calendar plans configured": "尚未配置日历计划",
++  "Disabling or deleting a plan stops its future automatic control. It does not start, resume or stop a task by itself.": "停用或删除计划会停止后续自动控制，本身不会启动、恢复或停止任务。",
++  "All times use the selected timezone. An end time before the start means the next day; 24:00 means the end of that date.": "时间均使用所选时区；结束早于开始表示跨至次日，24:00 表示当天结束。",
++  "Enable calendar control": "启用日历控制",
++  "Weekly": "按周",
++  "One shot": "单次",
++  "Start date": "开始日期",
++  "Optional end date": "可选结束日期",
++  "Start time": "开始时间",
++  "Optional end time (HH:MM or 24:00)": "可选结束时间（HH:MM 或 24:00）",
++  "Task IDs (comma or space separated)": "任务 ID（逗号或空格分隔）",
++  "Allow this plan to resume the selected currently paused tasks": "允许本计划恢复选中的当前暂停任务",
++  "Run immediately after creating an enabled plan": "创建已启用的计划后立即运行",
++  "Arming paused tasks is explicit. Later manual pauses remain in force. Overlapping enabled calendars use the union of their open windows.": "接管当前暂停任务需明确开启；后续人工暂停仍有效；重叠计划采用开放窗口的并集。",
++  "Calendar plan saved": "日历计划已保存",
++  "Delete this calendar plan and its history?": "删除此计划及其历史记录？",
++  "Manual calendar run results": "计划手动运行结果",
++  "Admitted": "已准入",
++  "Not admitted": "未准入",
++  "Calendar history": "计划历史",
++  "History records calendar transitions and native admission outcomes; it is not evidence that task work completed.": "历史记录计划边界和原生准入结果，不代表任务工作已完成。",
++  "Waiting for calendar window": "等待计划窗口",
++  "Calendar window open": "计划窗口开放",
++  "Outside calendar window": "计划窗口外",
++  "Calendar completed": "计划已结束",
++  "Calendar error": "计划错误",
++  "Calendar disabled": "计划已停用",
++  "Invalid or oversized calendar JSON object": "计划 JSON 无效或过大",
++  "Calendar or live task not found": "计划或可用任务不存在",
++  "Calendar operation failed; reload to check state": "计划操作失败，请刷新核对状态",
++  "Invalid calendar ID": "计划 ID 无效",
++  "invalid calendar schedule input": "计划参数无效",
++  "calendar schedule changed; reload before retrying": "计划已变化，请刷新后重试",
++  "live task not found": "任务不可用",
++  "terminal tasks are not restarted by calendars": "计划不会重启已结束任务",
++  "manual run preserved current native admission": "手动运行保留原生准入状态",
++  "native admission failed": "原生准入失败",
++  "manual calendar run through native admission": "手动计划运行已进入原生准入",
++  "calendar window transition": "计划窗口切换",
++  "admitted to native FIFO queue": "已进入原生 FIFO 队列",
++  "native task admission or lifecycle changed": "任务准入或生命周期已变化",
++  "calendar window state": "计划窗口状态",
++  "configuration saved": "配置已保存",
++  "Monday": "周一",
++  "Tuesday": "周二",
++  "Wednesday": "周三",
++  "Thursday": "周四",
++  "Friday": "周五",
++  "Saturday": "周六",
++  "Sunday": "周日",
++  "End": "结束",
++  "History": "历史",
++  "Action": "动作",
++  "Result": "结果",
++  "Timezone": "时区"
+ }
+diff --git a/web/src/lib/calendar-api.ts b/web/src/lib/calendar-api.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..fdd2abcd253730c0e41f990f1d16505e9809607c
+--- /dev/null
++++ b/web/src/lib/calendar-api.ts
+@@ -0,0 +1,41 @@
++import {http} from "@/lib/api";
++export interface CalendarInput {
++  version?:number;
++  name:string;
++  remark:string;
++  enabled:boolean;
++  timezone_mode:"beijing"|"system";
++  schedule_type:"once"|"weekly";
++  run_date:string;
++  end_date:string;
++  weekdays:number[];
++  start_time:string;
++  end_time:string;
++  start_immediately:boolean;
++  arm_paused:boolean;
++  task_ids:number[];
++}
++export interface CalendarPlan extends Omit<CalendarInput,"arm_paused">{
++  id:number;
++  version:number;
++  status:string;
++  last_window_key:string;
++  last_transition_at?:string;
++  last_error:string;
++  created_at:string;
++  updated_at:string;
++  next_start?:string;
++  next_end?:string;
++  timezone:string;
++  history?:CalendarHistory[];
++}
++export interface CalendarHistory {id:number;task_id?:number;action:string;success:boolean;message:string;created_at:string}
++export interface CalendarRunResult{task_id:number;ok:boolean;queued?:boolean;message:string}
++export const calendarAPI={
++ list:()=>http<{schedules:CalendarPlan[]}>("/schedules"),
++ get:(id:number)=>http<CalendarPlan>(`/schedules/${id}`),
++ save:(id:number|undefined,value:CalendarInput)=>http<CalendarPlan>(id?`/schedules/${id}`:"/schedules",{method:id?"PUT":"POST",body:JSON.stringify(value)}),
++ enabled:(id:number,version:number,enabled:boolean)=>http<CalendarPlan>(`/schedules/${id}/enabled`,{method:"POST",body:JSON.stringify({version,enabled})}),
++ remove:(id:number,version:number)=>http<{deleted:boolean}>(`/schedules/${id}?version=${version}`,{method:"DELETE"}),
++ run:(id:number,version:number)=>http<{results:CalendarRunResult[]}>(`/schedules/${id}/run`,{method:"POST",body:JSON.stringify({version})}),
++};
+diff --git a/web/src/navigation/sidebar/sidebar-items.ts b/web/src/navigation/sidebar/sidebar-items.ts
+index 549c0d3f196c32e01be25aebeb2d878578fa0bc4..6103553729c17cd54594a9deb8a72b8c451ecb58 100644
+--- a/web/src/navigation/sidebar/sidebar-items.ts
++++ b/web/src/navigation/sidebar/sidebar-items.ts
+@@ -7,6 +7,7 @@ import {
+   Brain,
+   Bug,
+   ClipboardList,
++  CalendarClock,
+   FolderOpen,
+   FolderSync,
+   Globe,
+@@ -84,6 +85,7 @@ export const sidebarItems: NavGroup[] = [
+       { id: "workspace", title: t("Workspace"), url: "/function/workspace", icon: FolderOpen },
+       { id: "references", title: t("Reference library"), url: "/function/references", icon: BookOpen },
+       { id: "memories", title: t("Experience and memory"), url: "/function/memories", icon: Brain },
++      { id: "schedules", title: t("Calendar task plans"), url: "/function/schedules", icon: CalendarClock },
+     ],
+   },
+   {
+-- 
+2.54.0 (Apple Git-157)
+
