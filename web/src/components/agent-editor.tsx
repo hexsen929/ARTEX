@@ -280,7 +280,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const isCustom = !!detail && !detail.agent?.builtin;
 
   return (
-    <Tabs defaultValue="prompt" className="flex min-h-0 flex-1 flex-col">
+    <Tabs defaultValue="prompt" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <TabsList className="mx-4 mt-2 h-auto! max-w-[calc(100%-2rem)] flex-wrap justify-start gap-y-1">
         <TabsTrigger value="prompt">{t("Config & Prompt")}</TabsTrigger>
         <TabsTrigger value="wrapup">{t("Wrap-up Prompt")}</TabsTrigger>
@@ -292,15 +292,15 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
 
       {/* config + prompt */}
       <TabsContent value="prompt" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-        <div className="grid gap-4">
+        <div className="grid min-w-0 gap-4">
           {(showLLM || showConfig || showWebSearch || showInteractiveShell) && (
-            <div className="grid gap-3 rounded-md border p-3">
+            <div className="grid min-w-0 gap-3 rounded-md border p-3">
               {showLLM && (
-                <div className="grid gap-1.5">
+                <div className="grid min-w-0 gap-1.5">
                   <Label htmlFor="llm-profile" className="text-xs">{t("Default model (LLM profile)")}</Label>
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex min-w-0 flex-wrap items-center gap-3">
                     <Select value={llmProfileId || "__follow__"} onValueChange={(v) => setLlmProfileId(v === "__follow__" ? "" : v)}>
-                      <SelectTrigger id="llm-profile" className="h-8 w-full sm:w-72">
+                      <SelectTrigger id="llm-profile" className="h-8 min-w-0 w-full max-w-full sm:w-72">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>

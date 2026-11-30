@@ -135,6 +135,7 @@ try {
     await page.getByRole("alertdialog").waitFor();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await sheet.waitFor({ state: "visible" });
+    assert.equal(await sheet.getAttribute("data-state"), "open", "cancelling preserves the open editor state");
     await withinViewport(editorDelete, "cancel keeps the editor open");
     assert.equal(deletes, 0, "cancelling inside the editor does not delete");
     await page.keyboard.press("Escape");
@@ -154,6 +155,7 @@ try {
     await visit("/system/agents/");
     await page.locator('button').filter({ hasText: "Synthetic layout fixture" }).click();
     await withinViewport(page.locator('[data-slot="sheet-content"]'), "agent editor", Math.min(width, 380));
+    await withinViewport(page.locator('#llm-profile'), "agent model selector");
     await page.keyboard.press("Escape");
 
     await visit("/system/llm/");
