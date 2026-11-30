@@ -121,7 +121,6 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-
 // nilIfZero 把 0 转成 NULL（可空外键列）。
 func nilIfZero(v int64) any {
 	if v == 0 {

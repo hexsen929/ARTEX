@@ -23,8 +23,8 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/egress"
-	"github.com/Autumn-27/artex/server"
 	"github.com/Autumn-27/artex/selfupdate"
+	"github.com/Autumn-27/artex/server"
 )
 
 // configSnapshot is the single startup log line describing the effective
