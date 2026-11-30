@@ -55,7 +55,7 @@ export function UpdateCard() {
   const [savedNetwork, setSavedNetwork] = React.useState<UpdateSettings | null>(null);
   const [savingNetwork, setSavingNetwork] = React.useState(false);
   const [networkError, setNetworkError] = React.useState("");
-  const streamRef = React.useRef<EventSource | null>(null);
+  const streamRef = React.useRef<ReturnType<typeof openSSE> | null>(null);
   const streamVersion = React.useRef(0);
   const checkVersion = React.useRef(0);
   const alive = React.useRef(true);

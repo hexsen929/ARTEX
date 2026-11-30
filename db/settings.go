@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"strconv"
 )
@@ -36,11 +37,16 @@ func sealSetting(key, value string) (string, error) {
 
 // SetSetting upserts a setting value.
 func (d *DB) SetSetting(key, value string) error {
+	return d.SetSettingContext(context.Background(), key, value)
+}
+
+// SetSettingContext preserves cancellation and native encryption on setting writes.
+func (d *DB) SetSettingContext(ctx context.Context, key, value string) error {
 	value, err := sealSetting(key, value)
 	if err != nil {
 		return err
 	}
-	_, err = d.Exec(`
+	_, err = d.ExecContext(ctx, `
 INSERT INTO settings(key, value) VALUES ($1, $2)
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, key, value)
 	return err

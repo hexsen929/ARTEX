@@ -46,7 +46,9 @@ func (s *Server) initStage(dataDir string) {
 		filepath.Join(baseDir, jwtKeyFilename), filepath.Join(keyDir, jwtKeyFilename),
 		filepath.Join(dataDir, "config.json"), filepath.Join(dataDir, ".env"),
 		filepath.Join(dataDir, "browser-mcp-proxy.json"),
-		filepath.Join(dataDir, jwtKeyFilename)}
+		filepath.Join(dataDir, jwtKeyFilename),
+		filepath.Join(baseDir, "secret.key"), filepath.Join(keyDir, "secret.key"),
+		filepath.Join(baseDir, "gate.key"), filepath.Join(keyDir, "gate.key")}
 	protectedDirs := []string{}
 	if s.m != nil && s.m.dir != "" {
 		protectedFiles = append(protectedFiles, filepath.Join(s.m.dir, "browser-mcp-proxy.json"))
@@ -169,7 +171,7 @@ func (s *Server) stageCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req stageCreateReq
-	if err := decode(r, &req); err != nil {
+	if err := decode(w, r, &req); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}

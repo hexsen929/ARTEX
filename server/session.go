@@ -541,11 +541,11 @@ func (s *Server) lookupSession(id int64) (session.Session, error) {
 // blackboard inheritance alone never grants access to a parent session.
 func (s *Server) lookupTaskSession(ctx context.Context, id int64) (session.Session, error) {
 	ri := agent.RunInfoFrom(ctx)
-	binding, bound := ctx.Value(operatorRemoteBindingKey{}).(operatorRemoteBinding)
-	if bound && binding.Kind == "webshell" && (binding.SessionID != id || binding.TaskID != ri.TaskID) {
-		return nil, fmt.Errorf("此 WebShell 对话仅绑定会话 %d", binding.SessionID)
+	binding, bound := ctx.Value(remoteBindingContextKey{}).(*remoteConversation)
+	if bound && binding != nil && binding.Kind == "webshell" && (binding.ResourceID != id || binding.TaskID.Int64 != ri.TaskID) {
+		return nil, fmt.Errorf("此 WebShell 对话仅绑定会话 %d", binding.ResourceID)
 	}
-	globalBound := bound && binding.Kind == "webshell" && binding.TaskID == 0 && binding.SessionID == id && id > 0
+	globalBound := bound && binding != nil && binding.Kind == "webshell" && !binding.TaskID.Valid && binding.ResourceID == id && id > 0
 	if (ri.TaskID <= 0 && !globalBound) || s.sessStore == nil {
 		return nil, fmt.Errorf("会话操作需要有效任务上下文")
 	}
