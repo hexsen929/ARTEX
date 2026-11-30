@@ -1,0 +1,135 @@
+From ff7b697230440b2ddf8c9accb45a1cecc21b3946 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 12:25:46 +0800
+Subject: [PATCH] Preserve native finding registration when optional
+ reproduction metadata is invalid
+
+---
+ agent/reproduction.go           | 34 +++++++++++++++++++++++++++
+ agent/reproduction_port_test.go | 41 +++++++++++++++++++++++++++++++++
+ agent/tools.go                  |  6 ++++-
+ 3 files changed, 80 insertions(+), 1 deletion(-)
+ create mode 100644 agent/reproduction_port_test.go
+
+diff --git a/agent/reproduction.go b/agent/reproduction.go
+index 0bb3c9ce..0c15939e 100644
+--- a/agent/reproduction.go
++++ b/agent/reproduction.go
+@@ -1,5 +1,7 @@
+ package agent
+ 
++import "github.com/Autumn-27/artex/db"
++
+ func ReproductionSchema() map[string]any {
+ 	return map[string]any{"type": "object", "description": "Optional saved observations, not a new probe or verification claim. Reference only traffic already bound to this finding.", "properties": map[string]any{
+ 		"entry_point": str("Observed entry point"), "provenance": str("Source of these saved observations"),
+@@ -9,3 +11,35 @@ func ReproductionSchema() map[string]any {
+ 		}, "title")},
+ 	}, "required": []string{"steps"}}
+ }
++
++// Keep optional presentation data from discarding a native finding. Explicit
++// edits still reject invalid steps; an agent report omits malformed optional
++// data with a visible note and preserves the base registration contract.
++func normalizeReportedReproduction(r *db.Reproduction, refs []db.TrafficRef) (*db.Reproduction, string) {
++	if r == nil {
++		return nil, ""
++	}
++	if r.Validate() != nil {
++		return nil, "Optional structured reproduction was omitted because it was invalid; the native finding was preserved."
++	}
++	allowed := map[string]bool{}
++	for _, ref := range refs {
++		allowed[ref.TrafficID] = true
++	}
++	omitted := false
++	for i := range r.Steps {
++		kept := []string{}
++		for _, id := range r.Steps[i].TrafficIDs {
++			if allowed[id] {
++				kept = append(kept, id)
++			} else {
++				omitted = true
++			}
++		}
++		r.Steps[i].TrafficIDs = kept
++	}
++	if omitted {
++		return r, "Unbound traffic IDs were omitted from the saved reproduction; the native finding and observed steps were preserved."
++	}
++	return r, ""
++}
+diff --git a/agent/reproduction_port_test.go b/agent/reproduction_port_test.go
+new file mode 100644
+index 00000000..8b90fccf
+--- /dev/null
++++ b/agent/reproduction_port_test.go
+@@ -0,0 +1,41 @@
++package agent
++
++import (
++	"encoding/json"
++	"github.com/Autumn-27/artex/db"
++	"strings"
++	"testing"
++)
++
++func TestReportFindingOptionalReproductionPreservesNativeRegistration(t *testing.T) {
++	old := FindingTrafficBindingEnabled()
++	SetFindingTrafficBindingEnabled(func() bool { return true })
++	t.Cleanup(func() { SetFindingTrafficBindingEnabled(old) })
++	d := testDB(t)
++	defer d.Close()
++	task, err := d.CreateTask("saved reproduction fixture", "synthetic", nil, 0, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer func() { _, _ = d.DeleteFindingsByTask(task.ID); _ = d.DeleteTask(task.ID) }()
++	ts := NewToolSet(nil, "")
++	ts.ts, ts.taskID = d.Exploration(task.ExplorationID), task.ID
++	for _, input := range []string{`{"steps":[]}`, `{"entry_point":"fixture.invalid","steps":[{"title":"Observed fixture","traffic_ids":["not-bound-to-this-finding"]}]}`} {
++		raw := json.RawMessage(`{"vulnclass":"fixture","severity":"low","summary":"observed fixture","evidence":"synthetic actual output","reproduction":` + input + `}`)
++		res, err := ts.addFinding().Call(t.Context(), raw, nil)
++		if err != nil || !strings.HasPrefix(res.Flatten(), "finding recorded: ") || !strings.Contains(res.Flatten(), "omitted") {
++			t.Fatal("optional steps discarded native finding or hid degradation", res.Flatten(), err)
++		}
++		var recorded db.RecordedFinding
++		if err = json.Unmarshal([]byte(strings.SplitN(res.Flatten(), "\n", 2)[1]), &recorded); err != nil {
++			t.Fatal(err)
++		}
++		f, err := d.GetFinding(recorded.FindingID)
++		if err != nil || f == nil || f.Evidence != "synthetic actual output" || f.VerificationStatus != db.VerificationUnverified || f.PoELevel != 0 {
++			t.Fatal("native finding contract changed", f, err)
++		}
++		if f.Reproduction != nil && len(f.Reproduction.Steps[0].TrafficIDs) > 0 {
++			t.Fatal("invented source was stored")
++		}
++	}
++}
+diff --git a/agent/tools.go b/agent/tools.go
+index 2a6c9554..ce2cbc50 100644
+--- a/agent/tools.go
++++ b/agent/tools.go
+@@ -1786,7 +1786,8 @@ func (t *ToolSet) addFinding() actool.CoreTool {
+ 				return actool.Errorf(err.Error()), nil
+ 			}
+ 		}
+-		input := db.RecordFindingInput{Reproduction: a.Reproduction, TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs), Counterevidence: a.Counterevidence, ConfidenceRationale: a.ConfidenceRationale}
++		reproduction, reproductionNote := normalizeReportedReproduction(a.Reproduction, refs)
++		input := db.RecordFindingInput{Reproduction: reproduction, TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs), Counterevidence: a.Counterevidence, ConfidenceRationale: a.ConfidenceRationale}
+ 		// Advisory dedup (agent/triage.go): a decision model answers "same defect as
+ 		// an already registered finding?" in one small request instead of a
+ 		// main-model turn. A confident duplicate is not registered a second time —
+@@ -1873,6 +1874,9 @@ func (t *ToolSet) addFinding() actool.CoreTool {
+ 				result.EvidenceNote = ignoredHintNote
+ 			}
+ 		}
++		if reproductionNote != "" {
++			result.EvidenceNote = strings.TrimSpace(result.EvidenceNote + " " + reproductionNote)
++		}
+ 		raw, _ := json.Marshal(result)
+ 		return actool.Text(fmt.Sprintf("finding recorded: %d\n%s", recorded.NodeID, raw)), nil
+ 	})
+-- 
+2.54.0 (Apple Git-157)
+
