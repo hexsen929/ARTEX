@@ -74,6 +74,7 @@ export default function MCPPage() {
   const [refreshing, setRefreshing] = React.useState(false);
   const [pendingDelete, setPendingDelete] = React.useState<MCPServer | null>(null);
   const [deleting, setDeleting] = React.useState(false);
+  const deleteTrigger = React.useRef<HTMLButtonElement | null>(null);
 
   const load = React.useCallback(async () => {
     const generation = ++loadGeneration.current;
@@ -478,7 +479,7 @@ export default function MCPPage() {
                     variant="outline"
                     aria-label={t('Delete MCP server "{name}"?', { name: s.name })}
                     title={t("Delete")}
-                    onClick={() => setPendingDelete(s)}
+                    onClick={(event) => { deleteTrigger.current = event.currentTarget; setPendingDelete(s); }}
                   >
                     <Trash2Icon className="text-destructive" />
                   </Button>
@@ -566,7 +567,7 @@ export default function MCPPage() {
           )}
           <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-background px-4 py-3">
             {editing ? (
-              <Button variant="destructive" onClick={() => setPendingDelete(editing)}>
+              <Button variant="destructive" onClick={(event) => { deleteTrigger.current = event.currentTarget; setPendingDelete(editing); }}>
                 <Trash2Icon /> {t("Delete")}
               </Button>
             ) : <span />}
@@ -580,7 +581,10 @@ export default function MCPPage() {
       </Sheet>
 
       <AlertDialog open={!!pendingDelete} onOpenChange={(value) => { if (!value && !deleting) setPendingDelete(null); }}>
-        <AlertDialogContent>
+        <AlertDialogContent onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (deleteTrigger.current?.isConnected) deleteTrigger.current.focus();
+        }}>
           <AlertDialogHeader>
             <AlertDialogTitle>
               {pendingDelete && t('Delete MCP server "{name}"?', { name: pendingDelete.name })}
