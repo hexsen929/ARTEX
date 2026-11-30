@@ -1,0 +1,56 @@
+name: Native macOS isolation acceptance
+on:
+  push:
+    branches: [codex/macos-isolation-ci-20261201]
+    paths: ['.github/workflows/macos-native.yml']
+permissions:
+  contents: read
+env:
+  CANDIDATE: eeff3e5c1b1d7550ce8ba25d1041753f85e80b2d
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: hexsen929/ARTEX
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Compile and enforce formatting
+        run: |
+          test -z "$(gofmt -l $(git ls-files '*.go'))"
+          go build ./...
+          go vet ./nativeexec ./agent ./server
+      - name: Native kernel and execution entry acceptance
+        run: |
+          set -o pipefail
+          go test -p 1 -count=1 -v ./nativeexec ./server -run '^(TestPolicy|TestDarwin)' | tee native-results.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-results-${{ matrix.os }}
+          path: native-results.log
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: hexsen929/ARTEX
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Build and preserve existing executor behavior
+        run: |
+          go build ./...
+          go test -count=1 ./nativeexec ./agent ./server -run '^(TestPolicy|TestExec|TestResolveExec|TestRunAsFile|TestIsolation|TestFileTool|TestConfined|TestOpenScan|TestOpenBbot)'
