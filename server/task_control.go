@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/artex/agent"
@@ -116,6 +117,12 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
 			return out, fmt.Errorf("cannot pause a task in a terminal state")
 		}
 		if lifecycle.Paused {
+			if pauseCause != calendarPauseCause {
+				id, _ := strconv.ParseInt(t.ID, 10, 64)
+				if _, err := s.m.pg.Exec(`UPDATE tasks SET calendar_paused=false,calendar_manual_until=NULL WHERE id=$1 AND paused AND calendar_paused`, id); err != nil {
+					return out, fmt.Errorf("calendar pause ownership could not be released")
+				}
+			}
 			return out, fmt.Errorf("task is already paused")
 		}
 		if pauseCause == calendarPauseCause {

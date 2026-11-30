@@ -103,7 +103,7 @@ func TestCalendarNativePauseOwnershipManualOverrideAndWindowEnd(t *testing.T) {
 	}
 	id, _ := strconv.ParseInt(task.ID, 10, 64)
 	_, until, err := s.m.pg.CalendarTaskState(context.Background(), id)
-	if err != nil || until == nil || until.Format(time.RFC3339) != "2026-11-30T23:00:00+08:00" {
+	if err != nil || until == nil || !until.Equal(calendarTestTime("2026-11-30T23:00:00+08:00")) {
 		t.Fatal("manual override deadline", until, err)
 	}
 	now.Set(calendarTestTime("2026-11-30T23:00:00+08:00"))
@@ -234,5 +234,23 @@ func TestCalendarAPIAuthenticationVersionsAndRunThroughNativeAdmission(t *testin
 	code, out = pocRequest(t, s, token, http.MethodDelete, fmt.Sprintf("%s?version=%d", path, latest), nil)
 	if code != 200 {
 		t.Fatal(code, out)
+	}
+}
+
+func TestCalendarRepeatedManualPauseRevokesAutomaticResume(t *testing.T) {
+	s, clock := calendarTestFixture(t)
+	task := calendarFixtureTask(t, s)
+	calendarFixturePlan(t, s, "18:00", "23:00", false, task)
+	calendarFixtureTick(s, clock.Now())
+	if !task.lifecycleSnapshot().Paused {
+		t.Fatal("task not calendar-paused")
+	}
+	if _, err := s.applyTaskControl(task, "pause"); err == nil {
+		t.Fatal("native already-paused response changed")
+	}
+	clock.Set(calendarTestTime("2026-11-30T18:00:05+08:00"))
+	calendarFixtureTick(s, clock.Now())
+	if !task.lifecycleSnapshot().Paused {
+		t.Fatal("calendar lifted an explicit repeated pause")
 	}
 }
