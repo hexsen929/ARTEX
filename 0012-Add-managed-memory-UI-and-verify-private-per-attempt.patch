@@ -1,0 +1,936 @@
+From 473b44dc483159a58ee1955d81452cf5961b0b99 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 09:30:25 +0800
+Subject: [PATCH] Add managed memory UI and verify private per-attempt recall
+ across retries and side snapshots
+
+
+diff --git a/agent/memory_transport_test.go b/agent/memory_transport_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..5c0a8e67388ccdb064a41bbb5fae4df38afdbe65
+--- /dev/null
++++ b/agent/memory_transport_test.go
+@@ -0,0 +1,46 @@
++package agent
++
++import (
++	"context"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/Autumn-27/artex/memcontext"
++	"github.com/Autumn-27/norma/llm"
++)
++
++func TestMemoryActualRetryRevalidatesBeforeSendingBody(t *testing.T) {
++	var requests, checks atomic.Int32
++	var invalid atomic.Bool
++	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		requests.Add(1)
++		invalid.Store(true)
++		w.Header().Set("Content-Type", "application/json")
++		w.WriteHeader(503)
++		io.WriteString(w, `{"error":{"message":"synthetic retry trigger"}}`)
++	}))
++	defer upstream.Close()
++	cfg := ConfigFrom("openai", "fixture", upstream.URL, "synthetic-fixture-key", "")
++	cfg.Retry.ConnectAttempts = 3
++	cfg.Retry.ConnectInterval = time.Millisecond
++	provider, err := cfg.NewProvider()
++	if err != nil {
++		t.Fatal(err)
++	}
++	ctx, cancel := memcontext.WithRecall(t.Context(), []memcontext.Reference{{ID: 7, Version: 1}}, func(context.Context) error {
++		checks.Add(1)
++		if invalid.Load() {
++			return &memcontext.StaleError{}
++		}
++		return nil
++	})
++	defer cancel()
++	_, _, _, err = provider.Complete(ctx, llm.CompletionRequest{Messages: []llm.Message{llm.UserText("synthetic fixture")}})
++	if err == nil || requests.Load() != 1 || checks.Load() < 2 || memcontext.ErrorFrom(ctx) == nil {
++		t.Fatal("stale body retried", requests.Load(), checks.Load(), err)
++	}
++}
+diff --git a/db/memory_port_test.go b/db/memory_port_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..30b960aa9187926b4763a4bff1f661aa316210cb
+--- /dev/null
++++ b/db/memory_port_test.go
+@@ -0,0 +1,51 @@
++package db
++
++import (
++	"context"
++	"errors"
++	"testing"
++	"time"
++)
++
++func TestMemoryNativePortRoleRevocationAndExpiry(t *testing.T) {
++	d := memoryFixtureDB(t)
++	task := memoryFixtureTask(t, d)
++	entry, err := d.CreateManualMemory(t.Context(), MemoryInput{Title: "role fixture", Content: "synthetic compatibility method", Kind: "procedure", OriginTaskID: task.ID, AllowedRoles: []string{"worker"}})
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, tc := range []struct {
++		role  string
++		count int
++	}{{"worker", 1}, {"planner", 0}} {
++		entries, _, err := d.SearchMemory(t.Context(), MemorySearchInput{TaskID: task.ID, AgentKey: tc.role, Query: "compatibility"})
++		if err != nil || len(entries) != tc.count {
++			t.Fatal(tc, entries, err)
++		}
++	}
++	settings, err := d.GetMemorySettings(t.Context())
++	if err != nil {
++		t.Fatal(err)
++	}
++	admission := MemoryAdmission{TaskID: task.ID, AgentKey: "worker", SettingsEpoch: settings.Epoch, References: []MemoryRef{{ID: entry.ID, Version: entry.Version}}}
++	if err = d.ValidateMemoryAdmission(t.Context(), admission); err != nil {
++		t.Fatal(err)
++	}
++	in := MemoryInput{Title: entry.Title, Content: entry.Content, Kind: entry.Kind, State: "active", OriginTaskID: task.ID, AllowedRoles: []string{"planner"}}
++	entry, err = d.EditMemoryEntry(t.Context(), entry.ID, in, entry.Version)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = d.ValidateMemoryAdmission(t.Context(), admission); !errors.Is(err, ErrMemoryStale) {
++		t.Fatal("role revocation ignored", err)
++	}
++	expired := time.Now().Add(-time.Second)
++	in.ExpiresAt = &expired
++	if _, err = d.EditMemoryEntry(t.Context(), entry.ID, in, entry.Version); err != nil {
++		t.Fatal(err)
++	}
++	entries, _, err := d.SearchMemory(context.Background(), MemorySearchInput{TaskID: task.ID, AgentKey: "planner", Query: "compatibility"})
++	if err != nil || len(entries) != 0 {
++		t.Fatal("expired memory recalled", entries, err)
++	}
++}
+diff --git a/llmrec/memory_privacy_test.go b/llmrec/memory_privacy_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..03ed5a6f98cddc804bfb72198fdbf537639713e0
+--- /dev/null
++++ b/llmrec/memory_privacy_test.go
+@@ -0,0 +1,84 @@
++package llmrec
++
++import (
++	"context"
++	"fmt"
++	"github.com/Autumn-27/artex/db"
++	"iter"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/Autumn-27/artex/memcontext"
++	"github.com/Autumn-27/norma/llm"
++)
++
++type memoryPrivacyProbe struct{ t *testing.T }
++
++func (p memoryPrivacyProbe) Complete(ctx context.Context, request llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
++	if CaptureFrom(ctx) != nil {
++		p.t.Fatal("memory scope retained raw capture")
++	}
++	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("synthetic private response")}}, "stop", llm.Usage{InputTokens: 7, OutputTokens: 3}, nil
++}
++func (p memoryPrivacyProbe) Stream(ctx context.Context, request llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
++	return func(yield func(llm.StreamEvent, error) bool) {
++		if CaptureFrom(ctx) != nil {
++			p.t.Fatal("memory stream retained raw capture")
++		}
++		yield(llm.StreamEvent{Type: llm.SEMessageStop}, nil)
++	}
++}
++func TestMemoryRecallSuppressesEnclosingWireCaptureWithoutChangingOrdinaryCalls(t *testing.T) {
++	ctx, capture := NewCapture(t.Context())
++	if CaptureFrom(ctx) != capture {
++		t.Fatal("ordinary capture changed")
++	}
++	ctx = memcontext.WithMetadataOnly(ctx)
++	if CaptureFrom(ctx) != nil {
++		t.Fatal("private capture exposed")
++	}
++	recorder := Wrap(memoryPrivacyProbe{t}, nil, "fixture", "fixture", "", "", func() bool { return true })
++	request := llm.CompletionRequest{System: []string{memcontext.FormatBlock("synthetic private note", []memcontext.Reference{{ID: 7, Version: 1}})}}
++	message, _, usage, err := recorder.Complete(ctx, request)
++	if err != nil || usage.InputTokens != 7 || !strings.Contains(message.Text(), "private response") {
++		t.Fatal("business response or usage changed", err)
++	}
++	for _, err := range recorder.Stream(ctx, request) {
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	if capture.RawRequest() != "" || capture.RawResponse() != "" {
++		t.Fatal("private memory copied into debug capture")
++	}
++}
++
++func TestMemoryRecordingKeepsUsageWithoutPersistingBodies(t *testing.T) {
++	dsn, _, err := db.DSN()
++	if err != nil {
++		db.SkipPGUnavailable(t, err)
++	}
++	pg, err := db.Open(dsn)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer pg.Close()
++	name := fmt.Sprintf("memory-private-%d", time.Now().UnixNano())
++	defer pg.Exec(`DELETE FROM llm_records WHERE profile_name=$1`, name)
++	defer pg.Exec(`DELETE FROM llm_usage WHERE profile_name=$1`, name)
++	recorder := Wrap(memoryPrivacyProbe{t}, pg, "fixture", name, "", "", func() bool { return true })
++	ctx, cancel := memcontext.WithRecall(t.Context(), []memcontext.Reference{{ID: 7, Version: 1}}, func(context.Context) error { return nil })
++	defer cancel()
++	request := llm.CompletionRequest{System: []string{memcontext.FormatBlock("synthetic private recall", memcontext.References(ctx))}}
++	if _, _, _, err = recorder.Complete(ctx, request); err != nil {
++		t.Fatal(err)
++	}
++	var bodies, usage int
++	if err = pg.QueryRow(`SELECT count(*) FROM llm_records WHERE profile_name=$1`, name).Scan(&bodies); err != nil || bodies != 0 {
++		t.Fatal("memory bodies persisted", bodies, err)
++	}
++	if err = pg.QueryRow(`SELECT count(*) FROM llm_usage WHERE profile_name=$1 AND input_tokens=7 AND output_tokens=3`, name).Scan(&usage); err != nil || usage != 1 {
++		t.Fatal("memory usage lost", usage, err)
++	}
++}
+diff --git a/packaging/local-capabilities/memory.md b/packaging/local-capabilities/memory.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..388ef8eaf0dfc01cd62a03e59fbb09a7e5a5063c
+--- /dev/null
++++ b/packaging/local-capabilities/memory.md
+@@ -0,0 +1,56 @@
++# Optional managed long-term memory
++
++The independent `/function/memories` page and `/api/memories/*` routes manage
++reference experience beside BaaRai's existing RSI lessons. Recall, automatic
++learning and global sharing all start disabled in migration 0022. Existing
++RSI extraction, off/shadow/inject modes, tool permissions, task engine, model
++routing and retry settings retain their original behavior.
++
++Manual notes support task/conversation provenance, environment/method/diagnostic
++or task-only target records, applicability, tags, allowed recall roles, expiry,
++versioned editing, disable and deletion. Edits never sever automatic provenance.
++Deletion retains source suppression metadata so an old completed stage cannot
++silently recreate a removed note. Source changes and task archival/deletion
++invalidate dependent entries. Target notes are restricted to their original task.
++Cross-task general experience requires the explicit global-sharing setting.
++
++Automatic learning operates on completed native intent/task stages, settled for
++at least 30 seconds. Only bounded complete fact summaries with native IDs and
++applicability conditions enter the extraction input. It does not ingest raw
++HTTP, tool bodies, task instructions, full transcripts or generated digests.
++One extraction call receives no tools and can propose at most three short notes.
++Candidate evidence IDs and all supplied technical conditions are rechecked;
++notes remain historical, unverified experience rather than new findings.
++
++The persistent queue keeps source version/fingerprint, configuration epoch,
++lease token, bounded retries, recovery and safe result categories. Starts and
++actual HTTP attempts have separate hourly ledgers. Every SDK retry checks the
++current source/settings/lease immediately before transport. A revoked source or
++old lease cannot publish a late result or regain ownership after takeover.
++Explicit history review advances through at most 50 stage identities per page;
++an empty page can still have a continuation cursor. Queueing is not completion.
++
++Primary Planner/Worker/MainAgent/chat calls retrieve fresh notes per completion,
++without modifying the harness's saved system prompt. Current task/conversation,
++role, source, revision and expiry are checked again after model queueing at each
++real HTTP attempt. A request already admitted and in flight cannot be recalled.
++The formatted UTF-8 byte budget gives the existing RSI block priority and omits
++exact duplicate lesson content; it is a conservative byte cap, not a tokenizer.
++
++Temporary memory/extraction calls suppress normalized body and raw-wire recording
++while keeping usage/context-size metering. Side-question checkpoint copies strip
++only the dedicated transient memory segment. Ordinary request/recording behavior
++is unchanged when no memory is involved. Configured model keys and common secret
++patterns are checked without logging compared values. These checks are bounded
++screening, not proof that arbitrary prose contains no secret.
++
++The task archive format remains 4. Global memory tables are deliberately outside
++individual task archives. Native completion-generation metadata is defaulted for
++old archive rows and retained during restoration; reference-library documents
++continue to use the existing format-4 path. No historical memory is imported from
++the installed application automatically.
++
++The new feature does not grant additional target access or execution tools. It
++uses the existing selected concrete model/profile for extraction and preserves
++BaaRai's model failure behavior outside memory-specific contexts. No instruction
++file or config.toml integration is added.
+diff --git a/server/memory.go b/server/memory.go
+index 9c5f0d4b858eead816ed45363a80fb3dd31f1b14..9a9075c3b268bd92e138501a17a0c7893fdc4560 100644
+--- a/server/memory.go
++++ b/server/memory.go
+@@ -41,12 +41,12 @@ func decodeMemoryRequest(w http.ResponseWriter, r *http.Request, target any) boo
+ 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 24<<10))
+ 	d.DisallowUnknownFields()
+ 	if err := d.Decode(target); err != nil {
+-		writeErr(w, http.StatusBadRequest, "记忆请求格式无效或正文过大")
++		writeErr(w, http.StatusBadRequest, "Invalid or oversized memory JSON object")
+ 		return false
+ 	}
+ 	var extra any
+ 	if d.Decode(&extra) != io.EOF {
+-		writeErr(w, http.StatusBadRequest, "请求只接受一个 JSON 对象")
++		writeErr(w, http.StatusBadRequest, "Exactly one memory JSON object is required")
+ 		return false
+ 	}
+ 	return true
+@@ -55,21 +55,21 @@ func decodeMemoryRequest(w http.ResponseWriter, r *http.Request, target any) boo
+ func memoryAPIError(w http.ResponseWriter, err error) {
+ 	switch {
+ 	case errors.Is(err, db.ErrMemoryConflict), errors.Is(err, db.ErrMemoryStale):
+-		writeErr(w, http.StatusConflict, "记忆或来源已变化，请刷新后重试")
++		writeErr(w, http.StatusConflict, "Memory entry or source changed; reload before retrying")
+ 	case errors.Is(err, sql.ErrNoRows):
+-		writeErr(w, http.StatusNotFound, "记忆或来源不存在")
++		writeErr(w, http.StatusNotFound, "Memory entry or source not found")
+ 	case errors.Is(err, db.ErrMemoryInput), errors.Is(err, longmemory.ErrInvalid), errors.Is(err, longmemory.ErrSensitive):
+-		writeErr(w, http.StatusBadRequest, "记忆内容无效、包含敏感信息或指令性内容，本次未保存")
++		writeErr(w, http.StatusBadRequest, "Memory content is invalid, sensitive or instruction-like; not saved")
+ 	default:
+ 		// Driver/provider errors can contain source fragments or credentials.
+-		writeErr(w, http.StatusServiceUnavailable, "记忆服务暂不可用；写入结果请重新读取核对")
++		writeErr(w, http.StatusServiceUnavailable, "Memory service unavailable; reload to check an uncertain write")
+ 	}
+ }
+ 
+ func memoryID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+ 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+ 	if err != nil || id <= 0 {
+-		writeErr(w, http.StatusBadRequest, "记忆 ID 无效")
++		writeErr(w, http.StatusBadRequest, "Invalid memory ID")
+ 		return 0, false
+ 	}
+ 	return id, true
+@@ -123,7 +123,7 @@ func (s *Server) memorySettingsView(settings db.MemorySettings) memorySettingsVi
+ 	_, _, err := s.memoryModel(settings)
+ 	v := memorySettingsView{MemorySettings: settings, ModelAvailable: err == nil}
+ 	if err != nil {
+-		v.ModelError = "未配置可用的提炼模型；已有记忆仍可检索，自动学习等待模型可用"
++		v.ModelError = "Learning model unavailable; stored memory remains searchable"
+ 	}
+ 	return v
+ }
+@@ -156,7 +156,7 @@ func (s *Server) putMemorySettings(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 	if settings.Enabled && settings.AutoExtract && settings.ProfileID > 0 {
+ 		if _, _, err := s.memoryModel(settings); err != nil {
+-			writeErr(w, http.StatusBadRequest, "所选记忆提炼模型不可用，请选择有效配置")
++			writeErr(w, http.StatusBadRequest, "Selected memory model is unavailable; choose a valid profile")
+ 			return
+ 		}
+ 	}
+@@ -446,11 +446,11 @@ func (s *Server) extractMemoryHistory(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+ 	if !settings.Enabled || !settings.AutoExtract {
+-		writeErr(w, http.StatusConflict, "请先开启记忆和自动提炼；本次未排队")
++		writeErr(w, http.StatusConflict, "Enable memory and completed-stage learning before queueing history")
+ 		return
+ 	}
+ 	if _, _, err := s.memoryModel(settings); err != nil {
+-		writeErr(w, http.StatusServiceUnavailable, "提炼模型不可用；本次未排队")
++		writeErr(w, http.StatusServiceUnavailable, "Learning model unavailable; history was not queued")
+ 		return
+ 	}
+ 	progress, err := pg.QueueMemoryHistoryPage(r.Context(), input.TaskID, input.Cursor)
+@@ -541,6 +541,10 @@ func (s *Server) wireMemoryRecall() {
+ 
+ func (s *Server) recallMemory(ctx context.Context, info agent.RunInfo, role string, req llm.CompletionRequest) (agent.MemoryRecallResult, error) {
+ 	empty := agent.MemoryRecallResult{}
++	currentSettings, settingsErr := s.m.pg.GetMemorySettings(ctx)
++	if settingsErr != nil || !currentSettings.Enabled {
++		return empty, nil
++	}
+ 	if role == "credential_processor" || role == "asset_mapper" {
+ 		return empty, nil
+ 	}
+@@ -563,7 +567,7 @@ func (s *Server) recallMemory(ctx context.Context, info agent.RunInfo, role stri
+ 		ForRecall: true,
+ 	})
+ 	if err != nil {
+-		return empty, errors.New("记忆读取暂不可用，本次继续使用原任务上下文")
++		return empty, errors.New("Memory unavailable; continuing with original task context")
+ 	}
+ 	if !settings.Enabled || len(entries) == 0 {
+ 		return empty, nil
+@@ -625,7 +629,7 @@ func (s *Server) recallMemory(ctx context.Context, info agent.RunInfo, role stri
+ 			index := map[string]any{"id": entry.ID, "title": entry.Title, "kind": entry.Kind,
+ 				"origin_task_id": entry.OriginTaskID, "origin_conversation_id": entry.OriginConversationID,
+ 				"representation": "index_only", "content_omitted": true,
+-				"notice": "正文未注入，仅供历史索引；不作为当前目标事实或证据，完整内容见记忆中心。"}
++				"notice": "Index only: content was not injected; this does not prove a current finding. Full text remains in the memory center."}
+ 			next = append(append([]map[string]any(nil), selected...), index)
+ 			body, marshalErr = json.Marshal(next)
+ 			if marshalErr != nil || len(memcontext.FormatBlock(string(body), nextRefs)) > budget {
+@@ -646,8 +650,11 @@ func (s *Server) recallMemory(ctx context.Context, info agent.RunInfo, role stri
+ 	return agent.MemoryRecallResult{Block: block, References: refs, Revalidate: func(callCtx context.Context) error {
+ 		checkCtx, cancel := context.WithTimeout(callCtx, 2*time.Second)
+ 		defer cancel()
++		if s.memoryKnownSecret(block) {
++			return errors.New("memory content matches newly configured credentials")
++		}
+ 		if err := s.m.pg.ValidateMemoryAdmission(checkCtx, admission); err != nil {
+-			return errors.New("记忆或来源已失效；本次请求停止，请开始新一轮对话")
++			return errors.New("Memory revision or source was invalidated; start a new turn")
+ 		}
+ 		return nil
+ 	}}, nil
+diff --git a/sidequestion/capture.go b/sidequestion/capture.go
+index da03eebcab2181b007cdf0ebcdae9285c164eaf2..6eb864848d5b4fe4ee911187fc1c9c57fb0958f1 100644
+--- a/sidequestion/capture.go
++++ b/sidequestion/capture.go
+@@ -6,6 +6,7 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"fmt"
++	"github.com/Autumn-27/artex/memcontext"
+ 	"iter"
+ 	"strings"
+ 	"sync"
+@@ -53,6 +54,7 @@ type Snapshot struct {
+ }
+ 
+ func CloneRequest(req llm.CompletionRequest) (llm.CompletionRequest, error) {
++	req.System = memcontext.StripSystem(req.System)
+ 	b, err := json.Marshal(req)
+ 	if err != nil {
+ 		return llm.CompletionRequest{}, err
+diff --git a/sidequestion/memory_capture_test.go b/sidequestion/memory_capture_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..349c6435c11f9d3feee3276ebe8a88d5c12f2a20
+--- /dev/null
++++ b/sidequestion/memory_capture_test.go
+@@ -0,0 +1,21 @@
++package sidequestion
++
++import (
++	"github.com/Autumn-27/artex/memcontext"
++	"github.com/Autumn-27/norma/llm"
++	"strings"
++	"testing"
++)
++
++func TestMemoryTransientContextExcludedFromSideSnapshotCopy(t *testing.T) {
++	block := memcontext.FormatBlock("synthetic private recall", []memcontext.Reference{{ID: 7, Version: 1}})
++	system := []string{"baseline", block, "ordinary later segment"}
++	request := llm.CompletionRequest{System: system, Messages: []llm.Message{llm.UserText("ordinary question")}}
++	cloned, err := CloneRequest(request)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(cloned.System) != 2 || strings.Contains(strings.Join(cloned.System, "\n"), "private recall") || len(request.System) != 3 || request.System[1] != block {
++		t.Fatal("checkpoint copied transient memory or changed the live request")
++	}
++}
+diff --git a/web/src/app/(main)/function/memories/page.tsx b/web/src/app/(main)/function/memories/page.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..cde873186cbe8b0c5ab76dca0da786ec7bf4237d
+--- /dev/null
++++ b/web/src/app/(main)/function/memories/page.tsx
+@@ -0,0 +1,107 @@
++"use client";
++
++import * as React from "react";
++import { Brain, ChevronLeft, ChevronRight, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
++import { toast } from "sonner";
++import { Badge } from "@/components/ui/badge";
++import { Button } from "@/components/ui/button";
++import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
++import { Input } from "@/components/ui/input";
++import { Label } from "@/components/ui/label";
++import { Switch } from "@/components/ui/switch";
++import { Textarea } from "@/components/ui/textarea";
++import { t, intlLocale } from "@/i18n";
++import { api } from "@/lib/api";
++import { memoryAPI, type MemoryEntry, type MemoryInput, type MemoryLearning, type MemorySettings, type MemoryUsage } from "@/lib/memory-api";
++import type { LLMProfile } from "@/lib/types";
++
++const kindLabels: Record<string,string> = {environment:"Environment experience",procedure:"Method experience",lesson:"Diagnostic experience",target:"Target note (original task only)"};
++const statusLabels: Record<string,string> = {active:"Active",disabled:"Disabled",expired:"Expired",source_invalid:"Source invalidated"};
++const learningLabels: Record<string,string> = {disabled:"Automatic learning is disabled",model_unavailable:"Learning model unavailable",waiting_stage:"Waiting for a completed stage",queued:"Learning stages queued",running:"Learning is running",budget_wait:"Waiting for learning budget",retry_wait:"Waiting for bounded retry",idle:"No stages waiting"};
++const newNote = (): MemoryInput => ({title:"",content:"",kind:"lesson",status:"active",applicability:"",confidence:"unverified",target:"",tags:[],allowed_roles:[],origin_task_id:0,origin_conversation_id:0,agent_key:"",session_id:"",expires_at:null});
++const failed = (error:unknown) => t(error instanceof Error ? error.message : "Memory operation failed");
++const selectClass = "h-9 rounded-md border bg-background px-3 text-sm";
++const stamp = (raw?:string|null) => raw ? new Date(raw).toLocaleString(intlLocale) : "—";
++
++export default function MemoriesPage(){
++  const [items,setItems] = React.useState<MemoryEntry[]>([]);
++  const [total,setTotal] = React.useState(0);
++  const [offset,setOffset] = React.useState(0);
++  const [filters,setFilters] = React.useState({q:"",kind:"",status:""});
++  const [query,setQuery] = React.useState(filters);
++  const [settings,setSettings] = React.useState<MemorySettings|null>(null);
++  const [learning,setLearning] = React.useState<MemoryLearning|null>(null);
++  const [usage,setUsage] = React.useState<MemoryUsage[]>([]);
++  const [profiles,setProfiles] = React.useState<LLMProfile[]>([]);
++  const [edit,setEdit] = React.useState<MemoryInput|null>(null);
++  const [editing,setEditing] = React.useState<MemoryEntry|null>(null);
++  const [tagText,setTagText] = React.useState("");
++  const [roleText,setRoleText] = React.useState("");
++  const [task,setTask] = React.useState("0");
++  const [cursor,setCursor] = React.useState("");
++  const [historyProgress,setHistoryProgress] = React.useState("");
++  const [busy,setBusy] = React.useState(false);
++  const [loading,setLoading] = React.useState(false);
++  const [error,setError] = React.useState("");
++  const serial = React.useRef(0);
++  const load = React.useCallback(async()=>{
++    const id=++serial.current;setLoading(true);setError("");
++    try{
++      const [list,current,status,audit,models] = await Promise.all([memoryAPI.list({...query,limit:20,offset}),memoryAPI.settings(),memoryAPI.learning(),memoryAPI.usage(),api.llmProfiles()]);
++      if(id!==serial.current)return;
++      setItems(list.items);setTotal(list.total);setSettings(current);setLearning(status);setUsage(audit.items);setProfiles(models);
++    }catch(failure){if(id===serial.current)setError(failed(failure));}
++    finally{if(id===serial.current)setLoading(false);}
++  },[query,offset]);
++  React.useEffect(()=>{void load();return()=>{serial.current++;};},[load]);
++  async function action(run:()=>Promise<unknown>){setBusy(true);try{await run();await load();}catch(failure){toast.error(failed(failure));}finally{setBusy(false);}}
++  function open(entry:MemoryEntry|null){
++    setEditing(entry);setEdit(entry ? {title:entry.title,content:entry.content,kind:entry.kind,status:entry.status,applicability:entry.applicability,confidence:entry.confidence,target:entry.target,tags:entry.tags,allowed_roles:entry.allowed_roles,origin_task_id:entry.origin_task_id,origin_conversation_id:entry.origin_conversation_id,agent_key:entry.agent_key,session_id:entry.session_id,expires_at:entry.expires_at} : newNote());
++    setTagText(entry?.tags.join(", ")??"");setRoleText(entry?.allowed_roles.join(", ")??"");
++  }
++  async function save(){
++    if(!edit)return;
++    const input={...edit,tags:tagText.split(",").map(x=>x.trim()).filter(Boolean),allowed_roles:roleText.split(",").map(x=>x.trim()).filter(Boolean)};
++    await action(async()=>{
++      const saved=editing ? await memoryAPI.update(editing.id,{version:editing.version,title:input.title,content:input.content,kind:input.kind,status:input.status==="expired"?"active":input.status,applicability:input.applicability,confidence:input.confidence,target:input.target,tags:input.tags,allowed_roles:input.allowed_roles,expires_at:input.expires_at}) : await memoryAPI.create(input);
++      open(saved);toast.success(t("Memory entry saved"));
++    });
++  }
++  return <div className="flex flex-col gap-4 p-4 lg:p-6">
++    <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="flex items-center gap-2 font-semibold text-2xl"><Brain className="size-6"/>{t("Experience and memory")}</h1><p className="mt-1 text-muted-foreground text-sm">{t("Managed experience with source, role, version and expiry checks")}</p></div><div className="flex gap-2"><Button variant="outline" disabled={loading} onClick={()=>void load()}><RefreshCw className="size-4"/>{t("Refresh")}</Button><Button onClick={()=>open(null)}><Plus className="size-4"/>{t("Add memory entry")}</Button></div></div>
++    <p className="text-muted-foreground text-sm">{t("Memory is historical reference data. Current task facts, evidence and BaaRai execution rules remain authoritative.")}</p>
++    {error&&<p role="alert" className="text-destructive text-sm">{error}</p>}
++    {settings&&<Card><CardHeader><CardTitle>{t("Optional memory settings")}</CardTitle><CardDescription>{t("Recall, automatic extraction and global sharing start disabled. RSI lessons retain their existing mode.")}</CardDescription></CardHeader><CardContent className="space-y-4">
++      <div className="flex flex-wrap gap-5">{([['enabled','Enable memory recall'],['auto_extract','Enable completed-stage learning'],['global_share','Share general experience across tasks']] as const).map(([key,label])=><div key={key} className="flex items-center gap-2"><Switch id={`memory-${key}`} checked={settings[key]} onCheckedChange={(value)=>setSettings({...settings,[key]:value})}/><Label htmlFor={`memory-${key}`}>{t(label)}</Label></div>)}</div>
++      <div className="grid gap-3 md:grid-cols-3"><div><Label htmlFor="memory-profile">{t("Learning model profile")}</Label><select id="memory-profile" className={`${selectClass} w-full`} value={settings.profile_id} onChange={e=>setSettings({...settings,profile_id:Number(e.target.value)})}><option value={0}>{t("Current global model")}</option>{profiles.map(profile=><option key={profile.id} value={profile.id}>{profile.name} · {profile.model}</option>)}</select></div>
++        {([['max_entries','Recall entry limit',1,10],['max_tokens','Recall byte budget',1024,2000],['max_jobs_per_hour','Learning calls per hour',1,60],['retention_days','Default retention days',1,3650]] as const).map(([key,label,min,max])=><div key={key}><Label htmlFor={`memory-${key}`}>{t(label)}</Label><Input id={`memory-${key}`} type="number" min={min} max={max} value={settings[key]} onChange={e=>setSettings({...settings,[key]:Number(e.target.value)})}/></div>)}</div>
++      <p className="text-muted-foreground text-xs">{t("The byte budget includes the formatted memory block; existing RSI lesson content gets priority. Every extraction HTTP retry consumes the learning budget.")}</p>
++      {!settings.model_available&&<p className="text-muted-foreground text-sm">{t("Learning model unavailable; stored memory remains searchable")}</p>}
++      <Button disabled={busy} onClick={()=>void action(async()=>{await memoryAPI.saveSettings(settings);setCursor("");toast.success(t("Memory settings saved"));})}><Save className="size-4"/>{t("Save memory settings")}</Button>
++    </CardContent></Card>}
++    <Card><CardHeader><CardTitle>{t("Memory entries")}</CardTitle></CardHeader><CardContent>
++      <form className="flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();setOffset(0);setQuery({...filters});}}><Input className="min-w-48 flex-1" aria-label={t("Memory query")} placeholder={t("Search title, content or tags")} value={filters.q} onChange={e=>setFilters({...filters,q:e.target.value})}/><select className={selectClass} aria-label={t("Memory kind")} value={filters.kind} onChange={e=>setFilters({...filters,kind:e.target.value})}><option value="">{t("All kinds")}</option>{Object.entries(kindLabels).map(([value,label])=><option key={value} value={value}>{t(label)}</option>)}</select><select className={selectClass} aria-label={t("Memory status")} value={filters.status} onChange={e=>setFilters({...filters,status:e.target.value})}><option value="">{t("All statuses")}</option>{Object.entries(statusLabels).map(([value,label])=><option key={value} value={value}>{t(label)}</option>)}</select><Button type="submit" disabled={loading}>{t("Search")}</Button></form>
++      <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="p-2">{t("Title")}</th><th className="p-2">{t("Kind")}</th><th className="p-2">{t("Status")}</th><th className="p-2">{t("Source")}</th><th className="p-2">{t("Expiry")}</th><th className="p-2">{t("Actions")}</th></tr></thead><tbody>{items.map(entry=><tr className="border-b" key={entry.id}><td className="max-w-md p-2"><button className="text-left font-medium hover:underline" onClick={()=>open(entry)}>{entry.title}</button><p className="truncate text-muted-foreground text-xs">{entry.applicability}</p></td><td className="p-2">{t(kindLabels[entry.kind]??entry.kind)}</td><td className="p-2"><Badge variant="outline">{t(statusLabels[entry.status]??entry.status)}</Badge></td><td className="p-2 text-xs">{entry.automatic ? t("Learned") : t("Manual")} · {entry.source_kind} {entry.source_id}<p>{t("Task ID")} {entry.origin_task_id||"—"} · {t("Version")} {entry.version}</p></td><td className="p-2 text-xs">{stamp(entry.expires_at)}</td><td className="p-2"><Button size="sm" variant="outline" disabled={busy||!["active","disabled"].includes(entry.status)} onClick={()=>void action(async()=>{await memoryAPI.update(entry.id,{version:entry.version,status:entry.status==="active"?"disabled":"active"});})}>{entry.status==="active"?t("Disable"):t("Enable")}</Button></td></tr>)}</tbody></table></div>
++      {!loading&&items.length===0&&<p className="py-6 text-center text-muted-foreground text-sm">{t("No memory entries match these filters")}</p>}
++      <div className="mt-3 flex items-center justify-between"><p className="text-muted-foreground text-xs">{t("{count} memory entries",{count:total})}</p><div className="flex gap-2"><Button size="sm" variant="outline" disabled={offset===0||loading} onClick={()=>setOffset(Math.max(0,offset-20))}><ChevronLeft className="size-4"/>{t("Previous")}</Button><Button size="sm" variant="outline" disabled={offset+20>=total||loading} onClick={()=>setOffset(offset+20)}>{t("Next")}<ChevronRight className="size-4"/></Button></div></div>
++    </CardContent></Card>
++    {edit&&<Card><CardHeader><CardTitle>{editing?t("Edit memory entry"):t("Add memory entry")}</CardTitle><CardDescription>{t("Edits preserve original provenance. Source-invalid automatic notes cannot be reactivated.")}</CardDescription></CardHeader><CardContent className="space-y-3">
++      <div className="grid gap-3 md:grid-cols-2"><div><Label htmlFor="memory-title">{t("Title")}</Label><Input id="memory-title" value={edit.title} onChange={e=>setEdit({...edit,title:e.target.value})}/></div><div><Label htmlFor="memory-kind">{t("Memory kind")}</Label><select id="memory-kind" className={`${selectClass} w-full`} value={edit.kind} onChange={e=>setEdit({...edit,kind:e.target.value,target:e.target.value==="target"?edit.target:""})}>{Object.entries(kindLabels).map(([value,label])=><option key={value} value={value}>{t(label)}</option>)}</select></div>
++        <div><Label htmlFor="memory-origin-task">{t("Origin task ID (0 = none)")}</Label><Input id="memory-origin-task" type="number" min={0} disabled={!!editing} value={edit.origin_task_id} onChange={e=>setEdit({...edit,origin_task_id:Number(e.target.value)})}/></div><div><Label htmlFor="memory-origin-conv">{t("Origin conversation ID (0 = none)")}</Label><Input id="memory-origin-conv" type="number" min={0} disabled={!!editing} value={edit.origin_conversation_id} onChange={e=>setEdit({...edit,origin_conversation_id:Number(e.target.value)})}/></div>
++        {edit.kind==="target"&&<div><Label htmlFor="memory-target">{t("Target context")}</Label><Input id="memory-target" value={edit.target} onChange={e=>setEdit({...edit,target:e.target.value})}/></div>}
++        <div><Label htmlFor="memory-tags">{t("Tags (comma separated)")}</Label><Input id="memory-tags" value={tagText} onChange={e=>setTagText(e.target.value)}/></div><div><Label htmlFor="memory-roles">{t("Allowed roles (empty = eligible roles)")}</Label><Input id="memory-roles" placeholder="worker, planner" value={roleText} onChange={e=>setRoleText(e.target.value)}/></div>
++        <div><Label htmlFor="memory-expiry">{t("Expiry (ISO 8601; blank = no expiry)")}</Label><Input id="memory-expiry" value={edit.expires_at??""} placeholder="2027-01-01T00:00:00Z" onChange={e=>setEdit({...edit,expires_at:e.target.value||null})}/></div>
++      </div><Label htmlFor="memory-applicability">{t("Applicability")}</Label><Textarea id="memory-applicability" value={edit.applicability} onChange={e=>setEdit({...edit,applicability:e.target.value})}/><Label htmlFor="memory-content">{t("Experience content")}</Label><Textarea id="memory-content" className="min-h-44" value={edit.content} onChange={e=>setEdit({...edit,content:e.target.value})}/>
++      <p className="text-muted-foreground text-xs">{t("New entries use the configured default retention when no expiry is supplied. Existing expiry changes require an explicit save.")}</p>
++      {editing&&<p className="text-muted-foreground text-xs">{t("Source")}: {editing.source_kind||t("Manual")} {editing.source_id} · {t("Evidence IDs")}: {editing.evidence_ids?.join(", ")||"—"} · {t("Reference reuses")}: {editing.use_count}</p>}
++      <div className="flex gap-2"><Button disabled={busy||!edit.title.trim()||!edit.content.trim()||editing?.status==="source_invalid"} onClick={()=>void save()}><Save className="size-4"/>{t("Save")}</Button><Button variant="outline" onClick={()=>{setEdit(null);setEditing(null);}}>{t("Close")}</Button>{editing&&<Button variant="destructive" disabled={busy} onClick={()=>{if(window.confirm(t("Delete this memory entry?")))void action(async()=>{await memoryAPI.remove(editing.id,editing.version);setEdit(null);setEditing(null);});}}><Trash2 className="size-4"/>{t("Delete")}</Button>}</div>
++    </CardContent></Card>}
++    <Card><CardHeader><CardTitle>{t("Learning progress")}</CardTitle><CardDescription>{t("Only completed task or intent stages are summarized. Raw traffic, transcripts and task instructions are not learning sources.")}</CardDescription></CardHeader><CardContent className="space-y-3">
++      {learning&&<><Badge variant="outline">{t(learningLabels[learning.status]??learning.status)}</Badge><p className="text-sm">{t("Queued {queued} · running {running} · processed {processed} · stored entries {entries}",{queued:learning.queued,running:learning.running,processed:learning.processed,entries:learning.entry_count})}</p><p className="text-muted-foreground text-xs">{t("HTTP attempts {attempts}/{limit} this hour; retryable {retryable}, stopped {stopped}",{attempts:learning.attempts_last_hour,limit:learning.max_calls_per_hour,retryable:learning.retryable_failed,stopped:learning.stopped_failed})}</p>{learning.last_result&&<p className="text-muted-foreground text-xs">{t("Last outcome")}: {learning.last_result}</p>}</>}
++      <div className="flex flex-wrap items-center gap-2"><Label htmlFor="memory-history-task">{t("History task ID (0 = all eligible stages)")}</Label><Input id="memory-history-task" className="w-36" value={task} inputMode="numeric" onChange={e=>{setTask(e.target.value);setCursor("");setHistoryProgress("");}}/><Button variant="outline" disabled={busy||!settings?.enabled||!settings.auto_extract||!/^\d+$/.test(task)} onClick={()=>void action(async()=>{const id=Number(task);if(!Number.isSafeInteger(id))throw new Error(t("Invalid task ID"));const progress=await memoryAPI.extract(id,cursor);setCursor(progress.next_cursor);setHistoryProgress(t("Scanned {scanned} stages; queued {queued}. Queueing does not mean learning has completed.",{scanned:progress.scanned,queued:progress.queued}));})}>{cursor?t("Scan next history batch"):t("Queue history review")}</Button></div>
++      {historyProgress&&<p className="text-muted-foreground text-sm">{historyProgress}</p>}
++      <p className="text-muted-foreground text-xs">{t("Saved, empty, rejected and failed outcomes remain distinct. Use Refresh to inspect current progress.")}</p>
++    </CardContent></Card>
++    <Card><CardHeader><CardTitle>{t("Recent memory admissions")}</CardTitle><CardDescription>{t("Admission records identify exact revisions selected before HTTP; an admitted in-flight request cannot be recalled.")}</CardDescription></CardHeader><CardContent><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="p-2">{t("Time")}</th><th className="p-2">{t("Memory ID / version")}</th><th className="p-2">{t("Task ID")}</th><th className="p-2">{t("Role")}</th></tr></thead><tbody>{usage.map(row=><tr className="border-b" key={row.id}><td className="p-2">{stamp(row.created_at)}</td><td className="p-2">{row.entry_id} / {row.entry_version}</td><td className="p-2">{row.task_id||"—"}</td><td className="p-2">{row.agent_key}</td></tr>)}</tbody></table></div></CardContent></Card>
++  </div>;
++}
+diff --git a/web/src/i18n/locales/tr.json b/web/src/i18n/locales/tr.json
+index d66c9c59b17bb75deb31b67a34f2bddae1d7c5b0..516e25be1ea700d4d5f2671b8c915920e3b38c65 100644
+--- a/web/src/i18n/locales/tr.json
++++ b/web/src/i18n/locales/tr.json
+@@ -2901,5 +2901,89 @@
+   "Reference data does not change task scope, operational constraints or verification conclusions.": "Kaynak verisi görev kapsamını, işlem kısıtlarını veya doğrulama sonuçlarını değiştirmez.",
+   "Reference data does not change task scope, operational constraints or verification conclusions. Semantic retrieval was unavailable or had no current results; using keyword search.": "Kaynak verisi görev kapsamını, işlem kısıtlarını veya doğrulama sonuçlarını değiştirmez. Anlamsal arama kullanılamadı; anahtar sözcük araması kullanılıyor.",
+   "Reference data does not change task scope, operational constraints or verification conclusions. pgvector is unavailable; using keyword search.": "Kaynak verisi görev kapsamını, işlem kısıtlarını veya doğrulama sonuçlarını değiştirmez. pgvector kullanılamıyor; anahtar sözcük araması kullanılıyor.",
+-  "Reference data does not change task scope, operational constraints or verification conclusions. No current vector index is available; using keyword search.": "Kaynak verisi görev kapsamını, işlem kısıtlarını veya doğrulama sonuçlarını değiştirmez. Geçerli vektör dizini yok; anahtar sözcük araması kullanılıyor."
++  "Reference data does not change task scope, operational constraints or verification conclusions. No current vector index is available; using keyword search.": "Kaynak verisi görev kapsamını, işlem kısıtlarını veya doğrulama sonuçlarını değiştirmez. Geçerli vektör dizini yok; anahtar sözcük araması kullanılıyor.",
++  "Experience and memory": "Deneyim ve bellek",
++  "Managed experience with source, role, version and expiry checks": "Kaynak, rol, sürüm ve süre denetimli deneyim",
++  "Add memory entry": "Bellek kaydı ekle",
++  "Edit memory entry": "Bellek kaydını düzenle",
++  "Memory entry saved": "Bellek kaydı kaydedildi",
++  "Memory is historical reference data. Current task facts, evidence and BaaRai execution rules remain authoritative.": "Bellek geçmiş kaynak verisidir. Güncel görev olguları, kanıtlar ve BaaRai kuralları önceliklidir.",
++  "Optional memory settings": "İsteğe bağlı bellek ayarları",
++  "Recall, automatic extraction and global sharing start disabled. RSI lessons retain their existing mode.": "Çağırma, otomatik çıkarım ve genel paylaşım kapalı başlar. RSI dersleri mevcut modunu korur.",
++  "Enable memory recall": "Bellek çağırmayı etkinleştir",
++  "Enable completed-stage learning": "Biten aşamalardan öğrenmeyi etkinleştir",
++  "Share general experience across tasks": "Genel deneyimi görevler arasında paylaş",
++  "Learning model profile": "Öğrenme modeli profili",
++  "Current global model": "Geçerli genel model",
++  "Recall entry limit": "Çağırma kayıt sınırı",
++  "Recall byte budget": "Çağırma bayt bütçesi",
++  "Learning calls per hour": "Saatlik öğrenme çağrıları",
++  "Default retention days": "Varsayılan saklama günleri",
++  "The byte budget includes the formatted memory block; existing RSI lesson content gets priority. Every extraction HTTP retry consumes the learning budget.": "Bayt bütçesi biçimli bellek bloğunu içerir; RSI içeriği önceliklidir. Her HTTP yeniden denemesi bütçeden düşer.",
++  "Learning model unavailable; stored memory remains searchable": "Öğrenme modeli yok; kayıtlı bellek aranabilir",
++  "Save memory settings": "Bellek ayarlarını kaydet",
++  "Memory settings saved": "Bellek ayarları kaydedildi",
++  "Memory entries": "Bellek kayıtları",
++  "Memory query": "Bellek sorgusu",
++  "Search title, content or tags": "Başlık, içerik veya etiket ara",
++  "Memory kind": "Bellek türü",
++  "All kinds": "Tüm türler",
++  "Memory status": "Bellek durumu",
++  "Environment experience": "Araç ve ortam deneyimi",
++  "Method experience": "Yöntem deneyimi",
++  "Diagnostic experience": "Tanılama deneyimi",
++  "Target note (original task only)": "Hedef notu (yalnız ilk görev)",
++  "Expired": "Süresi doldu",
++  "Source invalidated": "Kaynak geçersiz",
++  "Expiry": "Son geçerlilik",
++  "Learned": "Öğrenilmiş",
++  "Disable": "Devre dışı bırak",
++  "No memory entries match these filters": "Bu filtrelerle eşleşen bellek yok",
++  "{count} memory entries": "{count} bellek kaydı",
++  "Edits preserve original provenance. Source-invalid automatic notes cannot be reactivated.": "Düzenlemeler kaynağı korur. Geçersiz kaynaklı otomatik notlar etkinleşmez.",
++  "Origin task ID (0 = none)": "Kaynak görev kimliği (0 = yok)",
++  "Origin conversation ID (0 = none)": "Kaynak konuşma kimliği (0 = yok)",
++  "Target context": "Hedef bağlamı",
++  "Tags (comma separated)": "Etiketler (virgülle ayrılmış)",
++  "Allowed roles (empty = eligible roles)": "İzinli roller (boş = uygun roller)",
++  "Expiry (ISO 8601; blank = no expiry)": "Son geçerlilik (ISO 8601; boş = süresiz)",
++  "Experience content": "Deneyim içeriği",
++  "New entries use the configured default retention when no expiry is supplied. Existing expiry changes require an explicit save.": "Yeni kayıtta süre yoksa varsayılan kullanılır; mevcut süre değişikliği kaydedilmelidir.",
++  "Evidence IDs": "Kanıt kimlikleri",
++  "Delete this memory entry?": "Bu bellek kaydı silinsin mi?",
++  "Learning progress": "Öğrenme durumu",
++  "Only completed task or intent stages are summarized. Raw traffic, transcripts and task instructions are not learning sources.": "Yalnız biten görev veya niyet aşamaları özetlenir. Ham trafik, dökümler ve görev talimatları kaynak değildir.",
++  "Automatic learning is disabled": "Otomatik öğrenme kapalı",
++  "Learning model unavailable": "Öğrenme modeli yok",
++  "Waiting for a completed stage": "Biten aşama bekleniyor",
++  "Learning stages queued": "Öğrenme aşamaları kuyrukta",
++  "Learning is running": "Öğrenme sürüyor",
++  "Waiting for learning budget": "Öğrenme bütçesi bekleniyor",
++  "Waiting for bounded retry": "Sınırlı yeniden deneme bekleniyor",
++  "No stages waiting": "Bekleyen aşama yok",
++  "Queued {queued} · running {running} · processed {processed} · stored entries {entries}": "Kuyruk {queued} · çalışan {running} · işlenen {processed} · kayıt {entries}",
++  "HTTP attempts {attempts}/{limit} this hour; retryable {retryable}, stopped {stopped}": "Bu saat HTTP {attempts}/{limit}; denenebilir {retryable}, durmuş {stopped}",
++  "Last outcome": "Son sonuç",
++  "History task ID (0 = all eligible stages)": "Geçmiş görev kimliği (0 = tüm uygun aşamalar)",
++  "Invalid task ID": "Geçersiz görev kimliği",
++  "Scan next history batch": "Sonraki geçmiş grubunu tara",
++  "Queue history review": "Geçmiş incelemesini kuyruğa al",
++  "Scanned {scanned} stages; queued {queued}. Queueing does not mean learning has completed.": "{scanned} aşama tarandı, {queued} kuyrukta. Kuyruk öğrenmenin bittiği anlamına gelmez.",
++  "Saved, empty, rejected and failed outcomes remain distinct. Use Refresh to inspect current progress.": "Kayıt, boş, reddedilen ve başarısız sonuçlar ayrıdır. Güncel durum için yenileyin.",
++  "Recent memory admissions": "Son bellek kabulleri",
++  "Admission records identify exact revisions selected before HTTP; an admitted in-flight request cannot be recalled.": "Kabul kaydı HTTP öncesi seçilen sürümü belirtir; başlamış istek geri alınamaz.",
++  "Memory ID / version": "Bellek kimliği / sürüm",
++  "Invalid or oversized memory JSON object": "Geçersiz veya çok büyük bellek JSON nesnesi",
++  "Exactly one memory JSON object is required": "Yalnız bir bellek JSON nesnesi gereklidir",
++  "Memory entry or source changed; reload before retrying": "Bellek kaydı veya kaynak değişti; yeniden deneyinmeden önce yenileyin",
++  "Memory entry or source not found": "Bellek kaydı veya kaynak bulunamadı",
++  "Memory content is invalid, sensitive or instruction-like; not saved": "Bellek içeriği geçersiz, hassas veya talimat niteliğinde; kaydedilmedi",
++  "Memory service unavailable; reload to check an uncertain write": "Bellek hizmeti kullanılamıyor; belirsiz yazma sonucunu kontrol etmek için yenileyin",
++  "Invalid memory ID": "Geçersiz bellek kimliği",
++  "Selected memory model is unavailable; choose a valid profile": "Seçilen bellek modeli kullanılamıyor; geçerli profil seçin",
++  "Enable memory and completed-stage learning before queueing history": "Geçmişi kuyruğa almadan önce belleği ve tamamlanan aşama öğrenmesini açın",
++  "Learning model unavailable; history was not queued": "Öğrenme modeli kullanılamıyor; geçmiş kuyruğa alınmadı",
++  "Index only: content was not injected; this does not prove a current finding. Full text remains in the memory center.": "Yalnız dizin: içerik eklenmedi; güncel bulguyu kanıtlamaz. Tam metin bellek merkezindedir.",
++  "Memory unavailable; continuing with original task context": "Bellek kullanılamıyor; asıl görev bağlamıyla devam ediliyor",
++  "Memory revision or source was invalidated; start a new turn": "Bellek sürümü veya kaynak geçersiz oldu; yeni tur başlatın"
+ }
+diff --git a/web/src/i18n/locales/vi.json b/web/src/i18n/locales/vi.json
+index b79ea5fe2ca841026b384a7a3ed597e63bb12571..a0fd1d6f233d6bf38a8f0ca2467c23e1aca7c522 100644
+--- a/web/src/i18n/locales/vi.json
++++ b/web/src/i18n/locales/vi.json
+@@ -2901,5 +2901,89 @@
+   "Reference data does not change task scope, operational constraints or verification conclusions.": "Dữ liệu tham khảo không thay đổi phạm vi, ràng buộc hay kết luận xác minh.",
+   "Reference data does not change task scope, operational constraints or verification conclusions. Semantic retrieval was unavailable or had no current results; using keyword search.": "Dữ liệu tham khảo không thay đổi phạm vi, ràng buộc hay kết luận xác minh. Truy xuất ngữ nghĩa không khả dụng; dùng tìm từ khóa.",
+   "Reference data does not change task scope, operational constraints or verification conclusions. pgvector is unavailable; using keyword search.": "Dữ liệu tham khảo không thay đổi phạm vi, ràng buộc hay kết luận xác minh. pgvector không khả dụng; dùng tìm từ khóa.",
+-  "Reference data does not change task scope, operational constraints or verification conclusions. No current vector index is available; using keyword search.": "Dữ liệu tham khảo không thay đổi phạm vi, ràng buộc hay kết luận xác minh. Không có chỉ mục vectơ hiện hành; dùng tìm từ khóa."
++  "Reference data does not change task scope, operational constraints or verification conclusions. No current vector index is available; using keyword search.": "Dữ liệu tham khảo không thay đổi phạm vi, ràng buộc hay kết luận xác minh. Không có chỉ mục vectơ hiện hành; dùng tìm từ khóa.",
++  "Experience and memory": "Kinh nghiệm và bộ nhớ",
++  "Managed experience with source, role, version and expiry checks": "Quản lý kinh nghiệm theo nguồn, vai trò, phiên bản và thời hạn",
++  "Add memory entry": "Thêm mục ghi nhớ",
++  "Edit memory entry": "Sửa mục ghi nhớ",
++  "Memory entry saved": "Đã lưu mục ghi nhớ",
++  "Memory is historical reference data. Current task facts, evidence and BaaRai execution rules remain authoritative.": "Bộ nhớ là dữ liệu tham khảo lịch sử. Sự kiện, bằng chứng và quy tắc BaaRai hiện tại được ưu tiên.",
++  "Optional memory settings": "Cài đặt bộ nhớ tùy chọn",
++  "Recall, automatic extraction and global sharing start disabled. RSI lessons retain their existing mode.": "Gọi lại, trích xuất tự động và chia sẻ toàn cục mặc định tắt. RSI lessons giữ nguyên chế độ.",
++  "Enable memory recall": "Bật gọi lại bộ nhớ",
++  "Enable completed-stage learning": "Bật học từ giai đoạn đã kết thúc",
++  "Share general experience across tasks": "Chia sẻ kinh nghiệm chung giữa các tác vụ",
++  "Learning model profile": "Cấu hình mô hình trích xuất",
++  "Current global model": "Mô hình toàn cục hiện tại",
++  "Recall entry limit": "Giới hạn mục gọi lại",
++  "Recall byte budget": "Ngân sách byte gọi lại",
++  "Learning calls per hour": "Số lần gọi học mỗi giờ",
++  "Default retention days": "Số ngày lưu mặc định",
++  "The byte budget includes the formatted memory block; existing RSI lesson content gets priority. Every extraction HTTP retry consumes the learning budget.": "Ngân sách byte gồm toàn bộ khối ghi nhớ; RSI được ưu tiên. Mỗi lần thử lại HTTP đều tính vào ngân sách học.",
++  "Learning model unavailable; stored memory remains searchable": "Mô hình trích xuất không khả dụng; vẫn tìm được bộ nhớ đã lưu",
++  "Save memory settings": "Lưu cài đặt bộ nhớ",
++  "Memory settings saved": "Đã lưu cài đặt bộ nhớ",
++  "Memory entries": "Các mục ghi nhớ",
++  "Memory query": "Truy vấn bộ nhớ",
++  "Search title, content or tags": "Tìm tiêu đề, nội dung hoặc thẻ",
++  "Memory kind": "Loại ghi nhớ",
++  "All kinds": "Mọi loại",
++  "Memory status": "Trạng thái ghi nhớ",
++  "Environment experience": "Kinh nghiệm công cụ và môi trường",
++  "Method experience": "Kinh nghiệm phương pháp",
++  "Diagnostic experience": "Kinh nghiệm chẩn đoán",
++  "Target note (original task only)": "Ghi chú mục tiêu (chỉ tác vụ gốc)",
++  "Expired": "Đã hết hạn",
++  "Source invalidated": "Nguồn mất hiệu lực",
++  "Expiry": "Thời hạn",
++  "Learned": "Được học tự động",
++  "Disable": "Tắt",
++  "No memory entries match these filters": "Không có ghi nhớ phù hợp",
++  "{count} memory entries": "{count} mục ghi nhớ",
++  "Edits preserve original provenance. Source-invalid automatic notes cannot be reactivated.": "Chỉnh sửa giữ nguyên nguồn. Không thể bật lại mục tự động có nguồn mất hiệu lực.",
++  "Origin task ID (0 = none)": "ID tác vụ nguồn (0 = không có)",
++  "Origin conversation ID (0 = none)": "ID hội thoại nguồn (0 = không có)",
++  "Target context": "Ngữ cảnh mục tiêu",
++  "Tags (comma separated)": "Thẻ (phân cách bằng dấu phẩy)",
++  "Allowed roles (empty = eligible roles)": "Vai trò được phép (trống = các vai trò đủ điều kiện)",
++  "Expiry (ISO 8601; blank = no expiry)": "Thời hạn (ISO 8601; trống = không hết hạn)",
++  "Experience content": "Nội dung kinh nghiệm",
++  "New entries use the configured default retention when no expiry is supplied. Existing expiry changes require an explicit save.": "Mục mới không có thời hạn sẽ dùng thời gian lưu mặc định; đổi thời hạn cũ cần lưu rõ ràng.",
++  "Evidence IDs": "ID bằng chứng",
++  "Delete this memory entry?": "Xóa mục ghi nhớ này?",
++  "Learning progress": "Tiến độ học",
++  "Only completed task or intent stages are summarized. Raw traffic, transcripts and task instructions are not learning sources.": "Chỉ tóm tắt giai đoạn đã kết thúc. Lưu lượng thô, bản chép hội thoại và chỉ dẫn tác vụ không phải nguồn học.",
++  "Automatic learning is disabled": "Học tự động đã tắt",
++  "Learning model unavailable": "Mô hình trích xuất không khả dụng",
++  "Waiting for a completed stage": "Chờ giai đoạn kết thúc",
++  "Learning stages queued": "Giai đoạn học đã xếp hàng",
++  "Learning is running": "Đang học kinh nghiệm",
++  "Waiting for learning budget": "Chờ ngân sách học",
++  "Waiting for bounded retry": "Chờ thử lại có giới hạn",
++  "No stages waiting": "Không có giai đoạn đang chờ",
++  "Queued {queued} · running {running} · processed {processed} · stored entries {entries}": "Xếp hàng {queued} · đang chạy {running} · đã xử lý {processed} · đã lưu {entries}",
++  "HTTP attempts {attempts}/{limit} this hour; retryable {retryable}, stopped {stopped}": "HTTP giờ này {attempts}/{limit}; có thể thử lại {retryable}, đã dừng {stopped}",
++  "Last outcome": "Kết quả gần nhất",
++  "History task ID (0 = all eligible stages)": "ID tác vụ lịch sử (0 = mọi giai đoạn đủ điều kiện)",
++  "Invalid task ID": "ID tác vụ không hợp lệ",
++  "Scan next history batch": "Quét đợt lịch sử tiếp theo",
++  "Queue history review": "Xếp hàng xem lại lịch sử",
++  "Scanned {scanned} stages; queued {queued}. Queueing does not mean learning has completed.": "Đã quét {scanned} giai đoạn, xếp hàng {queued}. Xếp hàng không có nghĩa đã học xong.",
++  "Saved, empty, rejected and failed outcomes remain distinct. Use Refresh to inspect current progress.": "Phân biệt đã lưu, rỗng, từ chối và thất bại. Nhấn làm mới để xem tiến độ.",
++  "Recent memory admissions": "Các lần chấp nhận bộ nhớ gần đây",
++  "Admission records identify exact revisions selected before HTTP; an admitted in-flight request cannot be recalled.": "Bản ghi xác định phiên bản được chọn trước HTTP; không thể thu hồi yêu cầu đang truyền.",
++  "Memory ID / version": "ID bộ nhớ / phiên bản",
++  "Invalid or oversized memory JSON object": "Đối tượng JSON bộ nhớ không hợp lệ hoặc quá lớn",
++  "Exactly one memory JSON object is required": "Chỉ được gửi một đối tượng JSON bộ nhớ",
++  "Memory entry or source changed; reload before retrying": "Mục ghi nhớ hoặc nguồn đã thay đổi; tải lại trước khi thử",
++  "Memory entry or source not found": "Không tìm thấy mục ghi nhớ hoặc nguồn",
++  "Memory content is invalid, sensitive or instruction-like; not saved": "Nội dung bộ nhớ không hợp lệ, nhạy cảm hoặc giống chỉ dẫn; chưa lưu",
++  "Memory service unavailable; reload to check an uncertain write": "Dịch vụ bộ nhớ không khả dụng; tải lại để kiểm tra kết quả ghi chưa chắc chắn",
++  "Invalid memory ID": "ID bộ nhớ không hợp lệ",
++  "Selected memory model is unavailable; choose a valid profile": "Mô hình bộ nhớ đã chọn không khả dụng; chọn cấu hình hợp lệ",
++  "Enable memory and completed-stage learning before queueing history": "Bật bộ nhớ và học từ giai đoạn hoàn tất trước khi xếp hàng lịch sử",
++  "Learning model unavailable; history was not queued": "Mô hình học không khả dụng; lịch sử chưa được xếp hàng",
++  "Index only: content was not injected; this does not prove a current finding. Full text remains in the memory center.": "Chỉ là chỉ mục: nội dung chưa được chèn và không chứng minh phát hiện hiện tại. Toàn văn ở trung tâm bộ nhớ.",
++  "Memory unavailable; continuing with original task context": "Bộ nhớ không khả dụng; tiếp tục với ngữ cảnh tác vụ gốc",
++  "Memory revision or source was invalidated; start a new turn": "Phiên bản bộ nhớ hoặc nguồn đã mất hiệu lực; bắt đầu lượt mới"
+ }
+diff --git a/web/src/i18n/locales/zh-CN.json b/web/src/i18n/locales/zh-CN.json
+index 73bd899f891abcdb505078d5ef5ed0524c1d5da4..abe9ff214813912866864d9aa25b96f9fa9659e9 100644
+--- a/web/src/i18n/locales/zh-CN.json
++++ b/web/src/i18n/locales/zh-CN.json
+@@ -2901,5 +2901,89 @@
+   "Reference data does not change task scope, operational constraints or verification conclusions.": "资料仅作参考，不改变任务范围、操作约束或验证结论。",
+   "Reference data does not change task scope, operational constraints or verification conclusions. Semantic retrieval was unavailable or had no current results; using keyword search.": "资料仅作参考，不改变任务范围、操作约束或验证结论。语义检索不可用或无当前结果，已回退关键词检索。",
+   "Reference data does not change task scope, operational constraints or verification conclusions. pgvector is unavailable; using keyword search.": "资料仅作参考，不改变任务范围、操作约束或验证结论。pgvector 不可用，使用关键词检索。",
+-  "Reference data does not change task scope, operational constraints or verification conclusions. No current vector index is available; using keyword search.": "资料仅作参考，不改变任务范围、操作约束或验证结论。没有当前有效的向量索引，使用关键词检索。"
++  "Reference data does not change task scope, operational constraints or verification conclusions. No current vector index is available; using keyword search.": "资料仅作参考，不改变任务范围、操作约束或验证结论。没有当前有效的向量索引，使用关键词检索。",
++  "Experience and memory": "经验与记忆",
++  "Managed experience with source, role, version and expiry checks": "按来源、角色、版本与有效期管理经验",
++  "Add memory entry": "新增记忆条目",
++  "Edit memory entry": "编辑记忆条目",
++  "Memory entry saved": "记忆条目已保存",
++  "Memory is historical reference data. Current task facts, evidence and BaaRai execution rules remain authoritative.": "记忆仅为历史参考，当前任务事实、证据和 BaaRai 执行规则优先。",
++  "Optional memory settings": "可选记忆设置",
++  "Recall, automatic extraction and global sharing start disabled. RSI lessons retain their existing mode.": "召回、自动提炼和全局共享默认关闭；RSI lessons 保持原有模式。",
++  "Enable memory recall": "启用记忆召回",
++  "Enable completed-stage learning": "启用已结束阶段学习",
++  "Share general experience across tasks": "跨任务共享通用经验",
++  "Learning model profile": "提炼模型配置",
++  "Current global model": "当前全局模型",
++  "Recall entry limit": "召回条目上限",
++  "Recall byte budget": "召回字节预算",
++  "Learning calls per hour": "每小时学习调用上限",
++  "Default retention days": "默认保留天数",
++  "The byte budget includes the formatted memory block; existing RSI lesson content gets priority. Every extraction HTTP retry consumes the learning budget.": "字节预算包含完整记忆段，原 RSI lessons 内容优先；提炼的每次 HTTP 重试都计入学习预算。",
++  "Learning model unavailable; stored memory remains searchable": "提炼模型不可用，已有记忆仍可检索",
++  "Save memory settings": "保存记忆设置",
++  "Memory settings saved": "记忆设置已保存",
++  "Memory entries": "记忆条目",
++  "Memory query": "记忆检索内容",
++  "Search title, content or tags": "搜索标题、正文或标签",
++  "Memory kind": "记忆类型",
++  "All kinds": "全部类型",
++  "Memory status": "记忆状态",
++  "Environment experience": "工具与环境经验",
++  "Method experience": "方法经验",
++  "Diagnostic experience": "排错经验",
++  "Target note (original task only)": "目标记录（仅原任务）",
++  "Expired": "已过期",
++  "Source invalidated": "来源失效",
++  "Expiry": "到期时间",
++  "Learned": "自动提炼",
++  "Disable": "停用",
++  "No memory entries match these filters": "没有匹配的记忆条目",
++  "{count} memory entries": "共 {count} 条记忆",
++  "Edits preserve original provenance. Source-invalid automatic notes cannot be reactivated.": "编辑保留原始来源；来源失效的自动条目不能重新启用。",
++  "Origin task ID (0 = none)": "来源任务 ID（0 表示无）",
++  "Origin conversation ID (0 = none)": "来源会话 ID（0 表示无）",
++  "Target context": "目标上下文",
++  "Tags (comma separated)": "标签（逗号分隔）",
++  "Allowed roles (empty = eligible roles)": "允许角色（留空为可用角色）",
++  "Expiry (ISO 8601; blank = no expiry)": "到期时间（ISO 8601；留空无到期时间）",
++  "Experience content": "经验正文",
++  "New entries use the configured default retention when no expiry is supplied. Existing expiry changes require an explicit save.": "新增时未填写到期时间则采用默认保留期限；变更已有到期时间需明确保存。",
++  "Evidence IDs": "证据 ID",
++  "Delete this memory entry?": "删除此记忆条目？",
++  "Learning progress": "学习进度",
++  "Only completed task or intent stages are summarized. Raw traffic, transcripts and task instructions are not learning sources.": "仅总结已结束的任务或意图阶段；原始流量、会话逐字稿和任务指令不作为学习来源。",
++  "Automatic learning is disabled": "自动学习已关闭",
++  "Learning model unavailable": "提炼模型不可用",
++  "Waiting for a completed stage": "等待阶段结束",
++  "Learning stages queued": "学习阶段已排队",
++  "Learning is running": "正在总结经验",
++  "Waiting for learning budget": "等待学习预算",
++  "Waiting for bounded retry": "等待有限重试",
++  "No stages waiting": "当前无待总结阶段",
++  "Queued {queued} · running {running} · processed {processed} · stored entries {entries}": "排队 {queued} · 运行 {running} · 已处理 {processed} · 现存条目 {entries}",
++  "HTTP attempts {attempts}/{limit} this hour; retryable {retryable}, stopped {stopped}": "本小时 HTTP 尝试 {attempts}/{limit}；可重试 {retryable}，已停止 {stopped}",
++  "Last outcome": "最近结果",
++  "History task ID (0 = all eligible stages)": "历史任务 ID（0 为全部合格阶段）",
++  "Invalid task ID": "任务 ID 无效",
++  "Scan next history batch": "扫描下一批历史阶段",
++  "Queue history review": "排队回顾历史阶段",
++  "Scanned {scanned} stages; queued {queued}. Queueing does not mean learning has completed.": "扫描 {scanned} 个阶段，排队 {queued} 个；排队不代表已完成学习。",
++  "Saved, empty, rejected and failed outcomes remain distinct. Use Refresh to inspect current progress.": "保存、空结果、拒绝和失败分别记录；点击刷新查看当前进度。",
++  "Recent memory admissions": "最近记忆发送前复核",
++  "Admission records identify exact revisions selected before HTTP; an admitted in-flight request cannot be recalled.": "复核记录标识 HTTP 发送前选中的准确版本；已在途请求无法撤回。",
++  "Memory ID / version": "记忆 ID / 版本",
++  "Invalid or oversized memory JSON object": "记忆请求格式无效或正文过大",
++  "Exactly one memory JSON object is required": "请求只接受一个 JSON 对象",
++  "Memory entry or source changed; reload before retrying": "记忆或来源已变化，请刷新后重试",
++  "Memory entry or source not found": "记忆或来源不存在",
++  "Memory content is invalid, sensitive or instruction-like; not saved": "记忆内容无效、包含敏感信息或指令性内容，本次未保存",
++  "Memory service unavailable; reload to check an uncertain write": "记忆服务暂不可用；写入结果请重新读取核对",
++  "Invalid memory ID": "记忆 ID 无效",
++  "Selected memory model is unavailable; choose a valid profile": "所选记忆提炼模型不可用，请选择有效配置",
++  "Enable memory and completed-stage learning before queueing history": "请先开启记忆和自动提炼；本次未排队",
++  "Learning model unavailable; history was not queued": "提炼模型不可用；本次未排队",
++  "Index only: content was not injected; this does not prove a current finding. Full text remains in the memory center.": "正文未注入，仅供历史索引；不作为当前目标事实或证据，完整内容见记忆中心。",
++  "Memory unavailable; continuing with original task context": "记忆读取暂不可用，本次继续使用原任务上下文",
++  "Memory revision or source was invalidated; start a new turn": "记忆或来源已失效；本次请求停止，请开始新一轮对话"
+ }
+diff --git a/web/src/lib/memory-api.ts b/web/src/lib/memory-api.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2d97246ada3a10d9f81331447a0f83c72d418e28
+--- /dev/null
++++ b/web/src/lib/memory-api.ts
+@@ -0,0 +1,82 @@
++import { http } from "@/lib/api";
++
++export interface MemorySettings {
++  enabled: boolean;
++  auto_extract: boolean;
++  global_share: boolean;
++  profile_id: number;
++  max_entries: number;
++  max_tokens: number;
++  max_jobs_per_hour: number;
++  retention_days: number;
++  epoch: number;
++  learn_after: string;
++  model_available: boolean;
++  model_error?: string;
++}
++export interface MemoryEntry {
++  id: number;
++  version: number;
++  title: string;
++  content: string;
++  kind: string;
++  status: string;
++  applicability: string;
++  confidence: string;
++  target: string;
++  tags: string[];
++  allowed_roles: string[];
++  origin_task_id: number;
++  origin_conversation_id: number;
++  agent_key: string;
++  session_id: string;
++  source_kind: string;
++  source_id: string;
++  source_version: number;
++  automatic: boolean;
++  expires_at?: string | null;
++  updated_at: string;
++  use_count: number;
++  evidence_ids?: string[];
++  share_scope: string;
++}
++export interface MemoryLearning {
++  status: string;
++  queued: number;
++  running: number;
++  processed: number;
++  retryable_failed: number;
++  stopped_failed: number;
++  attempts_last_hour: number;
++  max_calls_per_hour: number;
++  entry_count: number;
++  next_budget_at?: string;
++  last_result?: string;
++  outcome_counts: Record<string, number>;
++}
++export interface MemoryUsage { id: number; entry_id: number; entry_version: number; task_id: number; conversation_id: number; agent_key: string; result: string; created_at: string }
++export interface MemoryHistory { queued: number; scanned: number; has_more: boolean; next_cursor: string; queue_full: boolean; interrupted: boolean; unit: "stages" }
++export type MemoryInput = Pick<MemoryEntry,"title"|"content"|"kind"|"status"|"applicability"|"confidence"|"target"|"tags"|"allowed_roles"|"origin_task_id"|"origin_conversation_id"|"agent_key"|"session_id"|"expires_at">;
++export type MemoryPatch = Partial<Pick<MemoryEntry,"title"|"content"|"kind"|"status"|"applicability"|"confidence"|"target"|"tags"|"allowed_roles"|"expires_at">> & {version: number};
++export const memoryAPI = {
++  list: (query: {q?:string;kind?:string;status?:string;limit?:number;offset?:number} = {}, signal?: AbortSignal) => {
++    const params = new URLSearchParams();
++    for (const [key,value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key,String(value));
++    return http<{items:MemoryEntry[];total:number}>(`/memories?${params}`,{signal});
++  },
++  create: (input: MemoryInput) => http<MemoryEntry>("/memories",{method:"POST",body:JSON.stringify(input)}),
++  update: (id: number, input: MemoryPatch) => http<MemoryEntry>(`/memories/${id}`,{method:"PATCH",body:JSON.stringify(input)}),
++  remove: (id: number, version: number) => http<{deleted:boolean}>(`/memories/${id}`,{method:"DELETE",body:JSON.stringify({version})}),
++  settings: () => http<MemorySettings>("/memories/settings"),
++  saveSettings: (settings: MemorySettings) => {
++    const {enabled,auto_extract,global_share,profile_id,max_entries,max_tokens,max_jobs_per_hour,retention_days,epoch} = settings;
++    return http<MemorySettings>("/memories/settings",{method:"PUT",body:JSON.stringify({enabled,auto_extract,global_share,profile_id,max_entries,max_tokens,max_jobs_per_hour,retention_days,epoch})});
++  },
++  learning: () => http<MemoryLearning>("/memories/learning"),
++  usage: () => http<{items:MemoryUsage[]}>("/memories/usage?limit=30"),
++  extract: async (taskID: number, cursor = "") => {
++    const result = await http<MemoryHistory>("/memories/extract",{method:"POST",body:JSON.stringify({task_id:taskID,cursor})});
++    if (result.unit !== "stages" || !Number.isSafeInteger(result.queued) || result.queued<0 || !Number.isSafeInteger(result.scanned) || result.scanned<result.queued || result.scanned>50 || result.has_more !== Boolean(result.next_cursor)) throw new Error("Memory history scan returned incomplete progress");
++    return result;
++  },
++};
+diff --git a/web/src/navigation/sidebar/sidebar-items.ts b/web/src/navigation/sidebar/sidebar-items.ts
+index d1a42a899302cb34202c05637f6a9bea2039f8da..549c0d3f196c32e01be25aebeb2d878578fa0bc4 100644
+--- a/web/src/navigation/sidebar/sidebar-items.ts
++++ b/web/src/navigation/sidebar/sidebar-items.ts
+@@ -83,6 +83,7 @@ export const sidebarItems: NavGroup[] = [
+       { id: "sync", title: t("Asset Sync"), url: "/function/sync", icon: FolderSync },
+       { id: "workspace", title: t("Workspace"), url: "/function/workspace", icon: FolderOpen },
+       { id: "references", title: t("Reference library"), url: "/function/references", icon: BookOpen },
++      { id: "memories", title: t("Experience and memory"), url: "/function/memories", icon: Brain },
+     ],
+   },
+   {
+-- 
+2.54.0 (Apple Git-157)
+
