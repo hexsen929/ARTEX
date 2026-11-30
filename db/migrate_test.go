@@ -123,7 +123,7 @@ func readApplied(t *testing.T, d *DB) []appliedMigration {
 // embedded migration is recorded with the SHA-256 of its file.
 func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
 	t.Helper()
-	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals", "kb_entries", "poc_library_config", "reference_config", "reference_docs", "reference_chunks", "memory_settings", "memory_entries", "memory_jobs", "memory_sources", "memory_audit", "task_schedules", "task_schedule_tasks", "task_schedule_history", "report_templates", "finding_cases", "finding_case_members", "finding_case_events", "finding_case_suggestions", "finding_case_suggestion_members", "finding_case_blocks"} {
+	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals", "kb_entries", "poc_library_config", "reference_config", "reference_docs", "reference_chunks", "memory_settings", "memory_entries", "memory_jobs", "memory_sources", "memory_audit", "task_schedules", "task_schedule_tasks", "task_schedule_history", "report_templates", "finding_cases", "finding_case_members", "finding_case_events", "finding_case_suggestions", "finding_case_suggestion_members", "finding_case_blocks", "sessions", "task_session_bindings", "tunnels"} {
 		var exists bool
 		if err := d.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -156,7 +156,8 @@ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
 		{27, "0027_expert_extensions.sql"},
 		{28, "0028_control_channels.sql"},
 		{29, "0029_vps_hosts.sql"},
-		{30, "0030_remote_conversations.sql"}}
+		{30, "0030_remote_conversations.sql"},
+		{31, "0031_sessions_tunnels.sql"}}
 	if len(applied) != len(want) {
 		t.Fatalf("schema_migrations = %+v, want versions 1 to %d", applied, len(want))
 	}
