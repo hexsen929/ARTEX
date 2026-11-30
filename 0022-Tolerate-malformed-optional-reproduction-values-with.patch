@@ -1,0 +1,84 @@
+From cf1ed3f9822286e784e89bb22e31bac34197636b Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 12:26:11 +0800
+Subject: [PATCH] Tolerate malformed optional reproduction values without
+ changing native registration
+
+---
+ agent/reproduction.go           | 12 ++++++++----
+ agent/reproduction_port_test.go |  2 +-
+ agent/tools.go                  |  7 +------
+ 3 files changed, 10 insertions(+), 11 deletions(-)
+
+diff --git a/agent/reproduction.go b/agent/reproduction.go
+index 0c15939e..a81a2c68 100644
+--- a/agent/reproduction.go
++++ b/agent/reproduction.go
+@@ -1,6 +1,9 @@
+ package agent
+ 
+-import "github.com/Autumn-27/artex/db"
++import (
++	"encoding/json"
++	"github.com/Autumn-27/artex/db"
++)
+ 
+ func ReproductionSchema() map[string]any {
+ 	return map[string]any{"type": "object", "description": "Optional saved observations, not a new probe or verification claim. Reference only traffic already bound to this finding.", "properties": map[string]any{
+@@ -15,11 +18,12 @@ func ReproductionSchema() map[string]any {
+ // Keep optional presentation data from discarding a native finding. Explicit
+ // edits still reject invalid steps; an agent report omits malformed optional
+ // data with a visible note and preserves the base registration contract.
+-func normalizeReportedReproduction(r *db.Reproduction, refs []db.TrafficRef) (*db.Reproduction, string) {
+-	if r == nil {
++func normalizeReportedReproduction(raw json.RawMessage, refs []db.TrafficRef) (*db.Reproduction, string) {
++	if len(raw) == 0 || string(raw) == "null" {
+ 		return nil, ""
+ 	}
+-	if r.Validate() != nil {
++	var r *db.Reproduction
++	if json.Unmarshal(raw, &r) != nil || r == nil || r.Validate() != nil {
+ 		return nil, "Optional structured reproduction was omitted because it was invalid; the native finding was preserved."
+ 	}
+ 	allowed := map[string]bool{}
+diff --git a/agent/reproduction_port_test.go b/agent/reproduction_port_test.go
+index 8b90fccf..9b540020 100644
+--- a/agent/reproduction_port_test.go
++++ b/agent/reproduction_port_test.go
+@@ -20,7 +20,7 @@ func TestReportFindingOptionalReproductionPreservesNativeRegistration(t *testing
+ 	defer func() { _, _ = d.DeleteFindingsByTask(task.ID); _ = d.DeleteTask(task.ID) }()
+ 	ts := NewToolSet(nil, "")
+ 	ts.ts, ts.taskID = d.Exploration(task.ExplorationID), task.ID
+-	for _, input := range []string{`{"steps":[]}`, `{"entry_point":"fixture.invalid","steps":[{"title":"Observed fixture","traffic_ids":["not-bound-to-this-finding"]}]}`} {
++	for _, input := range []string{`"not an object"`, `123`, `{"steps":[]}`, `{"entry_point":"fixture.invalid","steps":[{"title":"Observed fixture","traffic_ids":["not-bound-to-this-finding"]}]}`} {
+ 		raw := json.RawMessage(`{"vulnclass":"fixture","severity":"low","summary":"observed fixture","evidence":"synthetic actual output","reproduction":` + input + `}`)
+ 		res, err := ts.addFinding().Call(t.Context(), raw, nil)
+ 		if err != nil || !strings.HasPrefix(res.Flatten(), "finding recorded: ") || !strings.Contains(res.Flatten(), "omitted") {
+diff --git a/agent/tools.go b/agent/tools.go
+index ce2cbc50..75a57124 100644
+--- a/agent/tools.go
++++ b/agent/tools.go
+@@ -1742,7 +1742,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
+ 			AssetIDs                                     []json.RawMessage `json:"asset_ids"`
+ 			TrafficRefs                                  []db.TrafficRef   `json:"traffic_refs"`
+ 			EvidenceHintID                               json.RawMessage   `json:"evidence_hint_id"`
+-			Reproduction                                 *db.Reproduction  `json:"reproduction"`
++			Reproduction                                 json.RawMessage   `json:"reproduction"`
+ 		}
+ 		if err := json.Unmarshal(in, &a); err != nil {
+ 			return actool.Errorf(err.Error()), nil
+@@ -1758,11 +1758,6 @@ func (t *ToolSet) addFinding() actool.CoreTool {
+ 		// caller needs.
+ 		if !findingTrafficBindingEnabled() {
+ 			a.TrafficRefs, a.EvidenceHintID = nil, nil
+-			if a.Reproduction != nil {
+-				for i := range a.Reproduction.Steps {
+-					a.Reproduction.Steps[i].TrafficIDs = nil
+-				}
+-			}
+ 		}
+ 		// A model routinely emits "evidence_hint_id": 0 (or null/"") meaning "absent",
+ 		// or passes a stale/non-hint node ID. Because evidence_hint_id is optional and
+-- 
+2.54.0 (Apple Git-157)
+
