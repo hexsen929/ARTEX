@@ -1,0 +1,1370 @@
+From c9ca227e3b7b640ddc44342d3a0ea70429dc7f35 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 15:56:17 +0800
+Subject: [PATCH] Integrate selected-finding review queue with evidence
+ revisions, native role tools and completion checks
+
+---
+ agent/chat.go                               |  28 +-
+ agent/chat_subset.go                        |  37 ++
+ agent/chat_subset_test.go                   |  47 ++
+ db/finding_case_reviews.go                  | 190 +++++++
+ db/finding_case_reviews_test.go             |  47 ++
+ db/finding_traffic.go                       |   3 +
+ db/migrate_test.go                          |   3 +-
+ db/migrations/0026_finding_case_reviews.sql |  14 +
+ db/task_archives.go                         |   7 +
+ server/conversations.go                     |  10 +-
+ server/finding_case_reviews.go              | 532 ++++++++++++++++++++
+ server/finding_case_reviews_test.go         |  96 ++++
+ server/finding_cases.go                     |   5 +-
+ server/orchestration.go                     |   1 +
+ server/server.go                            |   4 +
+ web/src/components/finding-case-manager.tsx |   8 +-
+ web/src/i18n/locales/tr.json                |   9 +-
+ web/src/i18n/locales/vi.json                |   9 +-
+ web/src/i18n/locales/zh-CN.json             |   9 +-
+ web/src/lib/report-api.ts                   |   4 +
+ web/src/lib/report-types.ts                 |  10 +
+ 21 files changed, 1063 insertions(+), 10 deletions(-)
+ create mode 100644 agent/chat_subset.go
+ create mode 100644 agent/chat_subset_test.go
+ create mode 100644 db/finding_case_reviews.go
+ create mode 100644 db/finding_case_reviews_test.go
+ create mode 100644 db/migrations/0026_finding_case_reviews.sql
+ create mode 100644 server/finding_case_reviews.go
+ create mode 100644 server/finding_case_reviews_test.go
+
+diff --git a/agent/chat.go b/agent/chat.go
+index 3d527655..0ce01811 100644
+--- a/agent/chat.go
++++ b/agent/chat.go
+@@ -171,8 +171,9 @@ func sessionDirInside(workDir, sessionWorkDir string) bool {
+ // worker lane.
+ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message string, maxTurns int, maxDuration time.Duration, webSearch bool, emit func(db.Activity)) (string, error) {
+ 	// gate the global web-search opts by this agent's own flag.
++	subset, restricted := chatToolSubset(ctx)
+ 	ws := c.webSearch
+-	if !webSearch {
++	if !webSearch || restricted {
+ 		ws.Enabled = false
+ 	}
+ 
+@@ -193,11 +194,32 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
+ 	// agents (auto) receive only the orchestration/domain tools wired by
+ 	// AugmentTools / ToolResolve.
+ 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
+-	tools, def, cleanup := assembleChatTools(ctx, agentKey, c.workDir, c.proxyAddr, c.proxyCACert)
++	tools := []actool.CoreTool{}
++	def := DeferredInfo{}
++	cleanup := func() {}
++	if restricted {
++		tools = subset
++		if resolve := ToolResolve(); resolve != nil {
++			tools = resolve(ctx, agentKey, tools)
++		}
++		allowed := map[string]actool.CoreTool{}
++		for _, tool := range subset {
++			allowed[tool.Name()] = tool
++		}
++		filtered := []actool.CoreTool{}
++		for _, tool := range tools {
++			if _, ok := allowed[tool.Name()]; ok {
++				filtered = append(filtered, guardPanic(tool))
++			}
++		}
++		tools = filtered
++	} else {
++		tools, def, cleanup = assembleChatTools(ctx, agentKey, c.workDir, c.proxyAddr, c.proxyCACert)
++	}
+ 	defer cleanup()
+ 
+ 	var bashEnv []string
+-	if !isOrchestrationChatAgent(agentKey) {
++	if !restricted && !isOrchestrationChatAgent(agentKey) {
+ 		bashEnv = proxyEnv(c.proxyAddr, c.proxyCACert) // Bash subcommands go through the proxy + trust the CA by default
+ 	}
+ 
+diff --git a/agent/chat_subset.go b/agent/chat_subset.go
+new file mode 100644
+index 00000000..9c17a890
+--- /dev/null
++++ b/agent/chat_subset.go
+@@ -0,0 +1,37 @@
++package agent
++
++import (
++	"context"
++	"encoding/json"
++	actool "github.com/Autumn-27/norma/tool"
++)
++
++type chatSubsetKey struct{}
++type chatSubset struct{ tools []actool.CoreTool }
++
++// WithChatToolSubset is a turn-local capability supplied by the server. It uses
++// only the named host tools, then applies the native per-role catalog resolver.
++// No SDK filesystem, shell, MCP, Skill, deferred unlock or network defaults are
++// assembled for this turn. Other conversations keep their existing behavior.
++func WithChatToolSubset(ctx context.Context, tools []actool.CoreTool) context.Context {
++	return context.WithValue(ctx, chatSubsetKey{}, chatSubset{tools: append([]actool.CoreTool{}, tools...)})
++}
++func chatToolSubset(ctx context.Context) ([]actool.CoreTool, bool) {
++	v, ok := ctx.Value(chatSubsetKey{}).(chatSubset)
++	if !ok {
++		return nil, false
++	}
++	return append([]actool.CoreTool{}, v.tools...), true
++}
++
++type subsetTool struct {
++	actool.CoreTool
++	validate func(context.Context) error
++}
++
++func (t subsetTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
++	if err := t.validate(ctx); err != nil {
++		return actool.Errorf(err.Error()), nil
++	}
++	return t.CoreTool.Call(ctx, in, tc)
++}
+diff --git a/agent/chat_subset_test.go b/agent/chat_subset_test.go
+new file mode 100644
+index 00000000..4f9df0e6
+--- /dev/null
++++ b/agent/chat_subset_test.go
+@@ -0,0 +1,47 @@
++package agent
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"github.com/Autumn-27/norma/llm"
++	actool "github.com/Autumn-27/norma/tool"
++	"iter"
++	"testing"
++)
++
++type subsetProbe struct{ request llm.CompletionRequest }
++
++func (p *subsetProbe) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
++	p.request = req
++	return func(yield func(llm.StreamEvent, error) bool) {
++		yield(llm.StreamEvent{Type: llm.SETextDelta, Text: "saved review only"}, nil)
++		yield(llm.StreamEvent{Type: llm.SEMessageDelta, StopReason: "end_turn"}, nil)
++	}
++}
++func (p *subsetProbe) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
++	p.request = req
++	return llm.Message{Role: llm.RoleAssistant}, "end_turn", llm.Usage{}, nil
++}
++func TestRestrictedChatAssemblesOnlyNativeBoundSelectionTools(t *testing.T) {
++	oldAug, oldResolve := ToolAugment(), ToolResolve()
++	defer SetToolAugment(oldAug)
++	defer SetToolResolve(oldResolve)
++	SetToolAugment(func(context.Context, string) ([]actool.CoreTool, DeferredInfo, func()) {
++		t.Fatal("restricted turn assembled MCP or Skill defaults")
++		return nil, DeferredInfo{}, nil
++	})
++	SetToolResolve(func(_ context.Context, _ string, tools []actool.CoreTool) []actool.CoreTool { return tools })
++	p := &subsetProbe{}
++	chat := NewChatAgent(p, "fixture", t.TempDir(), nil, 100000)
++	ctx := WithChatToolSubset(t.Context(), nil)
++	if _, err := chat.Chat(ctx, "reporter", "conv-restricted-fixture", "review saved records", 2, 0, true, nil); err != nil {
++		t.Fatal(err)
++	}
++	raw, _ := json.Marshal(p.request)
++	for _, name := range []string{`"Bash"`, `"WebFetch"`, `"Skill"`, `"web_search"`, `"Read"`} {
++		if bytes.Contains(raw, []byte(name)) {
++			t.Fatalf("restricted turn acquired %s", name)
++		}
++	}
++}
+diff --git a/db/finding_case_reviews.go b/db/finding_case_reviews.go
+new file mode 100644
+index 00000000..a0ff14a1
+--- /dev/null
++++ b/db/finding_case_reviews.go
+@@ -0,0 +1,190 @@
++package db
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"slices"
++)
++
++var ErrFindingCaseReviewBusy = errors.New("a finding case review is already queued or running for this task")
++var ErrFindingCaseReviewScope = errors.New("finding review selection, source evidence or lifecycle changed")
++
++type FindingCaseReview struct {
++	ConversationID int64           `json:"conversation_id"`
++	TaskID         int64           `json:"task_id,string"`
++	State          string          `json:"state"`
++	FindingIDs     []int64         `json:"finding_ids"`
++	ReviewedIDs    []int64         `json:"reviewed_ids"`
++	Fingerprints   json.RawMessage `json:"-"`
++	Conclusion     json.RawMessage `json:"conclusion"`
++	Error          string          `json:"error"`
++}
++
++const findingReviewFingerprintSQL = `SELECT COALESCE(jsonb_object_agg(id::text,md5(jsonb_build_array(task_id,node_id,vulnclass,name,severity,summary,evidence,report,status,report_state,evidence_version,report_evidence_version,verification_status,verification_note,poe_level,counterevidence,confidence_rationale,reproduction,asset_ids)::text)),'{}'::jsonb) FROM findings WHERE task_id=$1 AND id IN (SELECT jsonb_array_elements_text($2::jsonb)::bigint)`
++
++func reviewFingerprintsTx(ctx context.Context, tx *sql.Tx, task int64, ids []int64) (json.RawMessage, error) {
++	raw, _ := json.Marshal(ids)
++	var out json.RawMessage
++	err := tx.QueryRowContext(ctx, findingReviewFingerprintSQL, task, string(raw)).Scan(&out)
++	return out, err
++}
++func scanFindingReview(row interface{ Scan(...any) error }) (*FindingCaseReview, error) {
++	out := new(FindingCaseReview)
++	var ids, reads []byte
++	err := row.Scan(&out.ConversationID, &out.TaskID, &out.State, &ids, &out.Fingerprints, &reads, &out.Conclusion, &out.Error)
++	if err != nil {
++		return nil, err
++	}
++	if json.Unmarshal(ids, &out.FindingIDs) != nil || json.Unmarshal(reads, &out.ReviewedIDs) != nil {
++		return nil, ErrFindingCaseReviewScope
++	}
++	return out, nil
++}
++
++const reviewCols = `conversation_id,task_id,state,finding_ids,source_fingerprints,reviewed_ids,conclusion,error`
++
++func (d *DB) FindingCaseReview(ctx context.Context, conv int64) (*FindingCaseReview, error) {
++	row, err := scanFindingReview(d.QueryRowContext(ctx, `SELECT `+reviewCols+` FROM finding_case_review_runs WHERE conversation_id=$1`, conv))
++	if errors.Is(err, sql.ErrNoRows) {
++		return nil, nil
++	}
++	return row, err
++}
++func (d *DB) CreateFindingCaseReview(ctx context.Context, task int64, ids []int64) (*FindingCaseReview, error) {
++	if task < 1 || len(ids) == 0 || len(ids) > 100 {
++		return nil, ErrFindingCaseReviewScope
++	}
++	ids = slices.Clone(ids)
++	slices.Sort(ids)
++	if ids[0] < 1 || len(slices.Compact(slices.Clone(ids))) != len(ids) {
++		return nil, ErrFindingCaseReviewScope
++	}
++	var conv int64
++	err := d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
++		if err := LockTaskEvidenceTx(tx, task); err != nil {
++			return err
++		}
++		var active int
++		if err := tx.QueryRow(`SELECT count(*) FROM finding_case_review_runs WHERE state IN ('queued','running')`).Scan(&active); err != nil {
++			return err
++		}
++		if active >= 32 {
++			return ErrFindingCaseReviewBusy
++		}
++		var busy bool
++		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_case_review_runs WHERE task_id=$1 AND state IN ('queued','running'))`, task).Scan(&busy); err != nil {
++			return err
++		}
++		if busy {
++			return ErrFindingCaseReviewBusy
++		}
++		fingerprints, err := reviewFingerprintsTx(ctx, tx, task, ids)
++		if err != nil {
++			return err
++		}
++		var source map[string]string
++		if json.Unmarshal(fingerprints, &source) != nil || len(source) != len(ids) {
++			return ErrFindingCaseReviewScope
++		}
++		if err = tx.QueryRow(`INSERT INTO conversations(agent_key,title) VALUES('reporter',$1) RETURNING id`, fmt.Sprintf("Finding case review · task#%d", task)).Scan(&conv); err != nil {
++			return err
++		}
++		raw, _ := json.Marshal(ids)
++		_, err = tx.Exec(`INSERT INTO finding_case_review_runs(conversation_id,task_id,finding_ids,source_fingerprints) VALUES($1,$2,$3::jsonb,$4::jsonb)`, conv, task, string(raw), string(fingerprints))
++		return err
++	})
++	if err != nil {
++		return nil, err
++	}
++	return d.FindingCaseReview(ctx, conv)
++}
++func (d *DB) ClaimFindingCaseReview(ctx context.Context) (*FindingCaseReview, error) {
++	var out *FindingCaseReview
++	err := d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
++		var conv int64
++		err := tx.QueryRow(`SELECT conversation_id FROM finding_case_review_runs WHERE state='queued' ORDER BY conversation_id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&conv)
++		if errors.Is(err, sql.ErrNoRows) {
++			return nil
++		}
++		if err != nil {
++			return err
++		}
++		row, err := scanFindingReview(tx.QueryRow(`SELECT `+reviewCols+` FROM finding_case_review_runs WHERE conversation_id=$1`, conv))
++		if err != nil {
++			return err
++		}
++		if err = validateFindingReviewTx(ctx, tx, row, false); err != nil {
++			_, e := tx.Exec(`UPDATE finding_case_review_runs SET state='failed',error=$2,updated_at=now() WHERE conversation_id=$1`, conv, err.Error())
++			return e
++		}
++		if _, err = tx.Exec(`UPDATE finding_case_review_runs SET state='running',updated_at=now() WHERE conversation_id=$1`, conv); err != nil {
++			return err
++		}
++		row.State = "running"
++		out = row
++		return nil
++	})
++	return out, err
++}
++func validateFindingReviewTx(ctx context.Context, tx *sql.Tx, row *FindingCaseReview, running bool) error {
++	if running && row.State != "running" {
++		return ErrFindingCaseReviewScope
++	}
++	if err := LockTaskEvidenceTx(tx, row.TaskID); err != nil {
++		return err
++	}
++	fingerprints, err := reviewFingerprintsTx(ctx, tx, row.TaskID, row.FindingIDs)
++	if err != nil {
++		return err
++	}
++	var same bool
++	if err = tx.QueryRow(`SELECT $1::jsonb=$2::jsonb`, string(fingerprints), string(row.Fingerprints)).Scan(&same); err != nil {
++		return err
++	}
++	if !same {
++		return ErrFindingCaseReviewScope
++	}
++	return nil
++}
++func (d *DB) ValidateFindingCaseReview(ctx context.Context, conv int64) (*FindingCaseReview, error) {
++	var row *FindingCaseReview
++	err := d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
++		var err error
++		row, err = scanFindingReview(tx.QueryRow(`SELECT `+reviewCols+` FROM finding_case_review_runs WHERE conversation_id=$1 FOR UPDATE`, conv))
++		if err != nil {
++			return err
++		}
++		return validateFindingReviewTx(ctx, tx, row, true)
++	})
++	return row, err
++}
++func (d *DB) FinishFindingCaseReview(ctx context.Context, conv int64, state, reason string) error {
++	if state != "done" && state != "failed" && state != "stopped" {
++		return ErrFindingCaseReviewScope
++	}
++	_, err := d.ExecContext(ctx, `UPDATE finding_case_review_runs SET state=$2,error=$3,updated_at=now() WHERE conversation_id=$1 AND state IN ('queued','running')`, conv, state, reason)
++	return err
++}
++
++type findingReviewScopeKey struct{}
++
++func WithFindingReviewScope(ctx context.Context, conv int64) context.Context {
++	return context.WithValue(ctx, findingReviewScopeKey{}, conv)
++}
++func guardFindingReviewTx(ctx context.Context, tx *sql.Tx) error {
++	conv, _ := ctx.Value(findingReviewScopeKey{}).(int64)
++	if conv == 0 {
++		return nil
++	}
++	row, err := scanFindingReview(tx.QueryRow(`SELECT `+reviewCols+` FROM finding_case_review_runs WHERE conversation_id=$1 FOR UPDATE`, conv))
++	if err != nil {
++		return err
++	}
++	if string(row.Conclusion) != "{}" {
++		return ErrFindingCaseReviewScope
++	}
++	return validateFindingReviewTx(ctx, tx, row, true)
++}
+diff --git a/db/finding_case_reviews_test.go b/db/finding_case_reviews_test.go
+new file mode 100644
+index 00000000..1e999d4f
+--- /dev/null
++++ b/db/finding_case_reviews_test.go
+@@ -0,0 +1,47 @@
++package db
++
++import (
++	"context"
++	"errors"
++	"testing"
++)
++
++func TestFindingCaseReviewQueueSelectionVersionsAndStop(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	review, err := d.CreateFindingCaseReview(t.Context(), task.ID, ids[:2])
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err = d.CreateFindingCaseReview(t.Context(), task.ID, ids[:2]); !errors.Is(err, ErrFindingCaseReviewBusy) {
++		t.Fatal("duplicate queue admitted", err)
++	}
++	if _, err = d.Exec(`UPDATE tasks SET paused=true,status='paused' WHERE id=$1`, task.ID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = d.QueueTaskArchive(task.ID); !errors.Is(err, ErrFindingCaseReviewBusy) {
++		t.Fatal("active review allowed archive", err)
++	}
++	claim, err := d.ClaimFindingCaseReview(t.Context())
++	if err != nil || claim == nil || claim.ConversationID != review.ConversationID || claim.State != "running" {
++		t.Fatal(claim, err)
++	}
++	if _, err = d.ValidateFindingCaseReview(t.Context(), review.ConversationID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = d.Exec(`UPDATE findings SET verification_note='changed observed evidence' WHERE id=$1`, ids[0]); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = d.ValidateFindingCaseReview(t.Context(), review.ConversationID); !errors.Is(err, ErrFindingCaseReviewScope) {
++		t.Fatal("changed source accepted", err)
++	}
++	ctx := WithFindingReviewScope(context.Background(), review.ConversationID)
++	if _, err = d.MergeFindingCase(ctx, task.ID, ids[:2], "fixture", "common handler", "reporter"); !errors.Is(err, ErrFindingCaseReviewScope) {
++		t.Fatal("changed source write accepted", err)
++	}
++	if err = d.FinishFindingCaseReview(t.Context(), review.ConversationID, "stopped", "fixture stop"); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = d.ValidateFindingCaseReview(t.Context(), review.ConversationID); !errors.Is(err, ErrFindingCaseReviewScope) {
++		t.Fatal("stopped review usable", err)
++	}
++}
+diff --git a/db/finding_traffic.go b/db/finding_traffic.go
+index 5fc29cfe..03d15691 100644
+--- a/db/finding_traffic.go
++++ b/db/finding_traffic.go
+@@ -36,6 +36,9 @@ func (d *DB) WithEvidenceTx(ctx context.Context, fn func(*sql.Tx) error) error {
+ 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, findingEvidenceLockKey); err != nil {
+ 		return err
+ 	}
++	if err = guardFindingReviewTx(ctx, tx); err != nil {
++		return err
++	}
+ 	if err = fn(tx); err != nil {
+ 		return err
+ 	}
+diff --git a/db/migrate_test.go b/db/migrate_test.go
+index 49e441e3..deefdc2d 100644
+--- a/db/migrate_test.go
++++ b/db/migrate_test.go
+@@ -151,7 +151,8 @@ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
+ 		{22, "0022_long_term_memory.sql"},
+ 		{23, "0023_calendar_schedules.sql"},
+ 		{24, "0024_finding_reports.sql"},
+-		{25, "0025_finding_cases.sql"}}
++		{25, "0025_finding_cases.sql"},
++		{26, "0026_finding_case_reviews.sql"}}
+ 	if len(applied) != len(want) {
+ 		t.Fatalf("schema_migrations = %+v, want versions 1 to %d", applied, len(want))
+ 	}
+diff --git a/db/migrations/0026_finding_case_reviews.sql b/db/migrations/0026_finding_case_reviews.sql
+new file mode 100644
+index 00000000..be596f74
+--- /dev/null
++++ b/db/migrations/0026_finding_case_reviews.sql
+@@ -0,0 +1,14 @@
++CREATE TABLE IF NOT EXISTS finding_case_review_runs (
++    conversation_id BIGINT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
++    task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
++    state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','running','done','failed','stopped')),
++    finding_ids JSONB NOT NULL,
++    source_fingerprints JSONB NOT NULL,
++    reviewed_ids JSONB NOT NULL DEFAULT '[]',
++    conclusion JSONB NOT NULL DEFAULT '{}',
++    error TEXT NOT NULL DEFAULT '',
++    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
++    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
++);
++CREATE UNIQUE INDEX IF NOT EXISTS idx_finding_case_review_active_task
++    ON finding_case_review_runs(task_id) WHERE state IN ('queued','running');
+diff --git a/db/task_archives.go b/db/task_archives.go
+index 9d6b8b61..c4a1f42c 100644
+--- a/db/task_archives.go
++++ b/db/task_archives.go
+@@ -266,6 +266,13 @@ WHERE t.id=$1 AND t.deleted_at IS NULL FOR UPDATE OF t`, taskID).Scan(
+ 	if queued {
+ 		return nil, ErrTaskArchiveQueued
+ 	}
++	var reviewing bool
++	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_case_review_runs WHERE task_id=$1 AND state IN ('queued','running'))`, taskID).Scan(&reviewing); err != nil {
++		return nil, err
++	}
++	if reviewing {
++		return nil, ErrFindingCaseReviewBusy
++	}
+ 	if !paused && !IsTerminal(status) {
+ 		return nil, ErrTaskArchiveIneligible
+ 	}
+diff --git a/server/conversations.go b/server/conversations.go
+index 8657ce8f..755c508c 100644
+--- a/server/conversations.go
++++ b/server/conversations.go
+@@ -530,7 +530,15 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
+ 	}()
+ 	// Only the first turn executes a historical retest. Follow-up conversation
+ 	// turns may explain the sealed result; the result tool refuses to overwrite it.
+-	finishStatus, finishReason := "failed", "retest failed to start"
++	finishStatus, finishReason := "failed", "conversation failed to start"
++	reviewCtx, finishReview, reviewErr := s.prepareFindingCaseReviewTurn(ctx, c)
++	if reviewErr != nil {
++		return
++	}
++	ctx = reviewCtx
++	if finishReview != nil {
++		defer func() { finishReview(finishStatus, finishReason) }()
++	}
+ 	if c.AgentKey == db.FindingRetestAgentKey {
+ 		// Read without the run cancellation so an immediate stop still seals pending.
+ 		r, err := s.m.pg.FindingRetestForConversation(context.Background(), c.ID)
+diff --git a/server/finding_case_reviews.go b/server/finding_case_reviews.go
+new file mode 100644
+index 00000000..3eb6952d
+--- /dev/null
++++ b/server/finding_case_reviews.go
+@@ -0,0 +1,532 @@
++package server
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"github.com/Autumn-27/artex/agent"
++	"github.com/Autumn-27/artex/db"
++	"github.com/Autumn-27/artex/intercept"
++	actool "github.com/Autumn-27/norma/tool"
++	"net/http"
++	"strconv"
++	"strings"
++	"time"
++)
++
++type findingReviewDecision struct {
++	FindingID         int64  `json:"finding_id"`
++	Verdict           string `json:"verdict"`
++	Reason            string `json:"reason"`
++	RootCauseEvidence string `json:"root_cause_evidence"`
++}
++type findingReviewConclusion struct {
++	Summary   string                  `json:"summary"`
++	Decisions []findingReviewDecision `json:"decisions"`
++}
++
++func (s *Server) isHistoricalFindingReview(conv int64) (bool, error) {
++	var exists bool
++	err := s.m.pg.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_case_review_runs WHERE conversation_id=$1)`, conv).Scan(&exists)
++	return exists, err
++}
++
++func (s *Server) toolCompleteFindingCaseReview() actool.CoreTool {
++	decision := objSchema(map[string]any{
++		"finding_id":          reviewIDParam("所选独立漏洞记录 ID"),
++		"verdict":             map[string]any{"type": "string", "enum": []string{"independent", "merged", "suggested"}},
++		"reason":              strParam("判断理由，引用已证据化的共同点或不同代码路径；仅类型、标题或资产相同不足以证明共同根因"),
++		"root_cause_evidence": strParam("原始报告/证据中支持实际共同或不同根因的具体材料；suggested 须说明具体共同点、缺失的关键证据及已保存分组；没有具体共同点应判 independent")}, "finding_id", "verdict", "reason", "root_cause_evidence")
++	return wrTool("complete_finding_case_review", "历史整理结束前提交每条所选记录的根因判断并验收：必须已读取全部记录，疑似必须已有待确认分组建议；归并只需已在活动文件夹中，统一报告可稍后补齐。验收失败不能宣布完成。", objSchema(map[string]any{"summary": strParam("整理结果总结"), "decisions": map[string]any{"type": "array", "items": decision}}, "summary", "decisions"), func(ctx context.Context, raw json.RawMessage) (actool.Result, error) {
++		var a findingReviewConclusion
++		if err := json.Unmarshal(raw, &a); err != nil {
++			return actool.Errorf(err.Error()), nil
++		}
++		conv := intercept.ConvIDFromContext(ctx)
++		if err := s.saveFindingReviewConclusion(ctx, conv, a); err != nil {
++			return actool.Errorf(err.Error()), nil
++		}
++		return actool.Text("历史整理验收通过；原始记录和报告保留，逐条根因判断已保存。"), nil
++	})
++}
++
++func (s *Server) saveFindingReviewConclusion(ctx context.Context, conv int64, a findingReviewConclusion) error {
++	if len(a.Summary) > 8000 || len(a.Decisions) > 100 {
++		return db.ErrFindingCaseReviewScope
++	}
++	for _, d := range a.Decisions {
++		if len(d.Reason) > 8000 || len(d.RootCauseEvidence) > 16000 {
++			return db.ErrFindingCaseReviewScope
++		}
++	}
++	if conv <= 0 {
++		return errors.New("仅用于有上下文的历史整理会话")
++	}
++	return s.m.pg.WithEvidenceTx(db.WithFindingReviewScope(ctx, conv), func(tx *sql.Tx) error {
++		var idsRaw, readsRaw json.RawMessage
++		var state string
++		if err := tx.QueryRow(`SELECT finding_ids,reviewed_ids,state FROM finding_case_review_runs WHERE conversation_id=$1 FOR UPDATE`, conv).Scan(&idsRaw, &readsRaw, &state); err != nil {
++			return err
++		}
++		if state != "running" {
++			return errors.New("整理会话未运行，不能提交验收")
++		}
++		var ids, reads []int64
++		if err := json.Unmarshal(idsRaw, &ids); err != nil {
++			return err
++		}
++		if err := json.Unmarshal(readsRaw, &reads); err != nil {
++			return err
++		}
++		read := map[int64]bool{}
++		for _, id := range reads {
++			read[id] = true
++		}
++		decisions := map[int64]findingReviewDecision{}
++		for _, d := range a.Decisions {
++			if _, ok := decisions[d.FindingID]; ok {
++				return errors.New("重复的判断编号")
++			}
++			decisions[d.FindingID] = d
++		}
++		if strings.TrimSpace(a.Summary) == "" || len(ids) != len(decisions) {
++			return errors.New("须提供总结和覆盖全部所选记录的逐条判断")
++		}
++		for _, id := range ids {
++			d, ok := decisions[id]
++			if !ok || !read[id] {
++				return fmt.Errorf("请先 get_finding_record 读取并判断所选记录 #%d", id)
++			}
++			if strings.TrimSpace(d.Reason) == "" || strings.TrimSpace(d.RootCauseEvidence) == "" {
++				return fmt.Errorf("记录 #%d 缺少判断理由或根因证据", id)
++			}
++			var cid sql.NullInt64
++			if err := tx.QueryRow(`SELECT m.case_id FROM findings f LEFT JOIN finding_case_members m ON m.finding_id=f.id WHERE f.id=$1`, id).Scan(&cid); err != nil {
++				return err
++			}
++			switch d.Verdict {
++			case "merged":
++				if !cid.Valid {
++					return fmt.Errorf("记录 #%d 尚未归并", id)
++				}
++			case "suggested":
++				var pending bool
++				if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_case_suggestions s
++                    JOIN finding_case_suggestion_members sm ON sm.suggestion_id=s.id
++                    WHERE s.state='pending' AND sm.finding_id=$1)`, id).Scan(&pending); err != nil {
++					return err
++				}
++				if !pending {
++					return fmt.Errorf("记录 #%d 须先保存待确认建议", id)
++				}
++			case "independent":
++				if cid.Valid {
++					return fmt.Errorf("记录 #%d 已在文件夹中，不能声明为独立", id)
++				}
++			default:
++				return errors.New("无效判断类型")
++			}
++			if cid.Valid {
++				var active bool
++				if err := tx.QueryRow(`SELECT active FROM finding_cases WHERE id=$1 FOR SHARE`, cid.Int64).Scan(&active); err != nil {
++					return err
++				}
++				if !active {
++					return fmt.Errorf("文件夹 #%d 已关闭", cid.Int64)
++				}
++			}
++		}
++		raw, err := json.Marshal(a)
++		if err != nil {
++			return err
++		}
++		_, err = tx.Exec(`UPDATE finding_case_review_runs SET conclusion=$2 WHERE conversation_id=$1`, conv, string(raw))
++		return err
++	})
++}
++
++func (s *Server) validateFindingReviewCompletion(conv int64) error {
++	row, err := s.m.pg.ValidateFindingCaseReview(context.Background(), conv)
++	if err != nil {
++		return err
++	}
++	var conclusion findingReviewConclusion
++	if json.Unmarshal(row.Conclusion, &conclusion) != nil || len(conclusion.Decisions) != len(row.FindingIDs) || len(conclusion.Decisions) == 0 {
++		return errors.New("review did not submit a complete per-record conclusion")
++	}
++	return nil
++}
++func reviewIDParam(desc string) map[string]any {
++	return map[string]any{"type": "integer", "description": desc}
++}
++func (s *Server) findingCaseTools() []actool.CoreTool {
++	props := map[string]any{"finding_id": reviewIDParam("独立 findings 记录 ID，不是探索节点 ID"), "finding_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "独立漏洞记录 ID 列表"}, "task_id": reviewIDParam("同一来源任务 ID"), "case_id": reviewIDParam("归并组 ID"), "version": reviewIDParam("get_finding_case 实际读取的 version"), "page": reviewIDParam("分页，从1开始，每页20条"), "title": strParam("同一实际缺陷的名称"), "reason": strParam("具体证据与归并理由，不能仅类型相同"), "report": strParam("全部成员证据的完整统一 Markdown 报告"), "severity": strParam("critical|high|medium|low"), "severity_reason": strParam("基于已验证影响的评级依据，不直接取最高等级")}
++	specs := []struct {
++		name, desc string
++		required   []string
++	}{
++		{"search_finding_duplicates", "只读检索同任务候选摘要与资产，按分数排序并返回 score、tier、hit_reasons：strong=同漏洞类型且资产重叠，weak=未同时具备同漏洞类型和资产重叠，请结合 hit_reasons 核对，仅作参考。等级不同也可能重复。支持分页，按需读取详情。", []string{"finding_id"}},
++		{"get_finding_record", "读取独立漏洞完整原始证据和报告，返回探索节点编号以便追溯执行记录。", []string{"finding_id"}},
++		{"merge_finding_records", "证据明确证明同一缺陷时归并；保留所有原始记录。不跨任务、不改变原评级，不可绕过人工否决。", []string{"task_id", "finding_ids", "title", "reason"}},
++		{"suggest_finding_merge", "证据存在具体共同点但缺少关键证据时，提交一个疑似重复分组（2..20 条同任务记录，一次覆盖全部疑似成员，不要拆成两两建议），待人工确认；不是自动合并。仅类型/资产相同不应提交。", []string{"task_id", "finding_ids", "title", "reason"}},
++		{"get_finding_case", "读取归并组和成员分页。先记录version，再读取成员的原报告、证据及流量；版本变化必须重新读取。", []string{"case_id"}},
++		{"update_finding_case_report", "保存统一报告及评级理由，version必须来自实际读取。保留各条原报告，不新建漏洞。", []string{"case_id", "version", "title", "report", "severity", "severity_reason"}},
++	}
++	out := []actool.CoreTool{}
++	for _, spec := range specs {
++		spec := spec
++		handler := func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
++			var a findingCaseRequest
++			if err := json.Unmarshal(in, &a); err != nil {
++				return actool.Errorf(err.Error()), nil
++			}
++			v, err := s.performFindingCaseTool(ctx, spec.name, a)
++			if err != nil {
++				return actool.Errorf(err.Error()), nil
++			}
++			raw, _ := json.Marshal(v)
++			return actool.Text(string(raw)), nil
++		}
++		schemaProps := map[string]any{}
++		for _, key := range spec.required {
++			schemaProps[key] = props[key]
++		}
++		if spec.name == "search_finding_duplicates" || spec.name == "get_finding_case" {
++			schemaProps["page"] = props["page"]
++		}
++		schema := objSchema(schemaProps, spec.required...)
++		if strings.HasPrefix(spec.name, "get_") || strings.HasPrefix(spec.name, "search_") {
++			out = append(out, roTool(spec.name, spec.desc, schema, handler))
++		} else {
++			out = append(out, wrTool(spec.name, spec.desc, schema, handler))
++		}
++	}
++	out = append(out, s.toolCompleteFindingCaseReview())
++	return out
++}
++func (s *Server) performFindingCaseTool(ctx context.Context, name string, a findingCaseRequest) (any, error) {
++	if err := s.checkCaseReviewScope(ctx, name, a); err != nil {
++		return nil, err
++	}
++	fid := parseProfileID(a.FindingID)
++	cid := parseProfileID(a.CaseID)
++	page := a.Page
++	if page < 1 {
++		page = 1
++	}
++	switch name {
++	case "search_finding_duplicates":
++		scope, err := s.historicalFindingReviewSelection(ctx)
++		if err != nil {
++			return nil, err
++		}
++		var scopes [][]int64
++		if scope != nil {
++			scopes = append(scopes, scope)
++		}
++		items, total, strongTotal, err := s.m.pg.FindingCaseCandidates(fid, page, 20, scopes...)
++		return map[string]any{"items": items, "total": total, "strong_total": strongTotal, "page": page, "page_size": 20,
++			"note": "按分数排序；weak 表示未同时具备同漏洞类型和资产重叠，请结合 hit_reasons 核对，仅作参考，通常不应据此建议归并"}, err
++	case "get_finding_record":
++		f, err := s.m.pg.GetFinding(fid)
++		if err != nil {
++			return nil, err
++		}
++		if f == nil {
++			return nil, errors.New("漏洞不存在")
++		}
++		dto := s.caseFindingDTO(f)
++		cid, err := s.m.pg.FindingCaseID(f.ID)
++		if err != nil {
++			return nil, err
++		}
++		_ = cid
++		if conv := intercept.ConvIDFromContext(ctx); conv > 0 {
++			if err := s.m.pg.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
++				_, err := tx.Exec(`UPDATE finding_case_review_runs SET reviewed_ids=CASE WHEN reviewed_ids @> jsonb_build_array($2::bigint) THEN reviewed_ids ELSE reviewed_ids || jsonb_build_array($2::bigint) END WHERE conversation_id=$1 AND finding_ids @> jsonb_build_array($2::bigint)`, conv, f.ID)
++				return err
++			}); err != nil {
++				return nil, err
++			}
++		}
++		return map[string]any{"finding": dto, "finding_node_id": f.NodeID}, nil
++	case "merge_finding_records":
++		id, err := s.m.pg.MergeFindingCase(ctx, parseProfileID(a.TaskID), a.ids(), a.Title, a.Reason, "reporter")
++		return map[string]string{"case_id": i64s(id)}, err
++	case "suggest_finding_merge":
++		ids := a.ids()
++		if len(ids) < 2 || len(ids) > 20 {
++			return nil, errors.New("疑似重复分组需要2至20条记录")
++		}
++		id, err := s.m.pg.SuggestFindingCase(ctx, parseProfileID(a.TaskID), ids, a.Title, a.Reason)
++		return map[string]any{"suggestion_id": i64s(id), "finding_ids": ids}, err
++	case "get_finding_case":
++		c, err := s.m.pg.GetFindingCase(cid)
++		if err != nil {
++			return nil, err
++		}
++		if c == nil {
++			return nil, errors.New("漏洞组不存在")
++		}
++		fs, total, err := s.m.pg.FindingCaseMembers(cid, page, 20)
++		members := []FindingDTO{}
++		for _, f := range fs {
++			members = append(members, s.caseFindingDTO(f))
++		}
++		return map[string]any{"case": c, "members": members, "total": total, "page": page, "page_size": 20}, err
++	case "update_finding_case_report":
++
++		err := s.m.pg.UpdateFindingCaseReport(ctx, cid, a.Version, a.Title, a.Report, a.Severity, a.SeverityReason)
++		return map[string]bool{"ok": err == nil}, err
++	}
++	return nil, errors.New("未知归并工具")
++}
++
++func (s *Server) historicalFindingReviewSelection(ctx context.Context) ([]int64, error) {
++	row, err := s.m.pg.FindingCaseReview(ctx, intercept.ConvIDFromContext(ctx))
++	if err != nil {
++		return nil, err
++	}
++	if row == nil {
++		return nil, errors.New("case review tools require an explicit selection")
++	}
++	return row.FindingIDs, nil
++}
++func (s *Server) checkCaseReviewScope(ctx context.Context, name string, a findingCaseRequest) error {
++	conv := intercept.ConvIDFromContext(ctx)
++	row, err := s.m.pg.ValidateFindingCaseReview(ctx, conv)
++	if err != nil {
++		return err
++	}
++	if string(row.Conclusion) != "{}" {
++		return errors.New("review conclusion is sealed")
++	}
++	allowed := map[int64]bool{}
++	for _, id := range row.FindingIDs {
++		allowed[id] = true
++	}
++	check := func(ids []int64) error {
++		for _, id := range ids {
++			if !allowed[id] {
++				return errors.New("review cannot access an unselected finding")
++			}
++		}
++		return nil
++	}
++	switch name {
++	case "get_finding_record", "search_finding_duplicates":
++		return check([]int64{parseProfileID(a.FindingID)})
++	case "merge_finding_records", "suggest_finding_merge":
++		if parseProfileID(a.TaskID) != row.TaskID {
++			return db.ErrFindingCaseReviewScope
++		}
++		if err := check(a.ids()); err != nil {
++			return err
++		}
++		// Existing folders are expanded by merge; require every member to be selected.
++		for _, id := range a.ids() {
++			cid, err := s.m.pg.FindingCaseID(id)
++			if err != nil {
++				return err
++			}
++			if cid > 0 {
++				members, _, err := s.m.pg.FindingCaseMembers(cid, 1, 101)
++				if err != nil {
++					return err
++				}
++				ids := []int64{}
++				for _, m := range members {
++					ids = append(ids, m.ID)
++				}
++				if err := check(ids); err != nil {
++					return err
++				}
++			}
++		}
++	case "get_finding_case", "update_finding_case_report":
++		members, total, err := s.m.pg.FindingCaseMembers(parseProfileID(a.CaseID), 1, 101)
++		if err != nil {
++			return err
++		}
++		if total == 0 || total > 100 {
++			return db.ErrFindingCaseReviewScope
++		}
++		ids := []int64{}
++		for _, m := range members {
++			ids = append(ids, m.ID)
++		}
++		return check(ids)
++	}
++	return nil
++}
++func (s *Server) seedFindingCaseReviewTools() {
++	for _, tool := range s.findingCaseTools() {
++		schema, _ := json.Marshal(tool.InputSchema())
++		_ = s.m.pg.SeedTool(tool.Name(), tool.Description(), schema, json.RawMessage(`["reporter"]`))
++	}
++}
++func (s *Server) startFindingCaseReviewWorker() {
++	if s.m.pg == nil {
++		return
++	}
++	// One app owns a database. Interrupted runs are terminal, never replayed.
++	_, _ = s.m.pg.Exec(`UPDATE finding_case_review_runs SET state='failed',error='Service restarted; start a new review',updated_at=now() WHERE state='running'`)
++	s.reviewWG.Add(1)
++	go func() {
++		defer s.reviewWG.Done()
++		ticker := time.NewTicker(time.Second)
++		defer ticker.Stop()
++		for {
++			select {
++			case <-s.ctx.Done():
++				return
++			case <-ticker.C:
++				s.runNextFindingCaseReview()
++			}
++		}
++	}()
++}
++func (s *Server) runNextFindingCaseReview() {
++	if s.ctx.Err() != nil {
++		return
++	}
++	role, err := s.m.pg.GetAgentByKey("reporter")
++	if err != nil || role == nil || !role.Enabled {
++		return
++	}
++	probe := &db.Conversation{AgentKey: "reporter"}
++	if s.resolveChatAgent(probe) == nil {
++		return
++	}
++	row, err := s.m.pg.ClaimFindingCaseReview(s.ctx)
++	if err != nil || row == nil {
++		return
++	}
++	c, err := s.m.pg.GetConversation(row.ConversationID)
++	if err != nil || c == nil {
++		_ = s.m.pg.FinishFindingCaseReview(context.Background(), row.ConversationID, "failed", "Conversation unavailable")
++		return
++	}
++	key := s.convBusyKey(c.ID)
++	s.chatMu.Lock()
++	busy := s.chatBusy[key]
++	if !busy {
++		s.chatBusy[key] = true
++	}
++	s.chatMu.Unlock()
++	if busy {
++		_ = s.m.pg.FinishFindingCaseReview(context.Background(), c.ID, "failed", "Conversation busy")
++		return
++	}
++	ids, _ := json.Marshal(row.FindingIDs)
++	message := fmt.Sprintf("Review only the saved findings selected by the operator: finding_ids=%s, task_id=%d. Read each record with get_finding_record. Group only a demonstrated common root cause; save one pending suggestion when specific shared evidence exists but confirmation is missing. Otherwise leave independent. Respect human vetoes. Preserve original reports, severity, verification and evidence. Do not contact targets. Submit complete_finding_case_review with a decision and concrete root-cause evidence for every selected record before finishing. A unified report can be added to a case without changing original findings.", ids, row.TaskID)
++	_, _ = s.m.pg.AppendConvActivity(c.ID, db.Activity{Worker: c.AgentKey, Kind: "user", Summary: "Review selected saved findings", Detail: message})
++	s.runConversationSync(c, message, key)
++}
++func (s *Server) prepareFindingCaseReviewTurn(ctx context.Context, c *db.Conversation) (context.Context, func(string, string), error) {
++	row, err := s.m.pg.FindingCaseReview(ctx, c.ID)
++	if err != nil {
++		return ctx, nil, err
++	}
++	if row == nil {
++		return ctx, nil, nil
++	}
++	if row.State != "running" {
++		return ctx, nil, errors.New("review is queued or terminal; start a new review")
++	}
++	ctx = db.WithFindingReviewScope(ctx, c.ID)
++	tools := s.findingCaseTools()
++	// DB binding filtering remains native; restricted Chat assembles no other tools.
++	return agent.WithChatToolSubset(ctx, tools), func(status, reason string) {
++		if status == "completed" {
++			if err := s.validateFindingReviewCompletion(c.ID); err == nil {
++				status = "done"
++			} else {
++				status, reason = "failed", err.Error()
++			}
++		} else {
++			status = "failed"
++		}
++		if ctx.Err() != nil {
++			status, reason = "stopped", "Review stopped or server shut down"
++		}
++		save, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++		defer cancel()
++		_ = s.m.pg.FinishFindingCaseReview(save, c.ID, status, reason)
++	}, nil
++}
++func (s *Server) queueFindingCaseReview(w http.ResponseWriter, r *http.Request) {
++	var input findingCaseRequest
++	if !reportDecode(w, r, &input) {
++		return
++	}
++	task := parseProfileID(input.TaskID)
++	if !caseTaskContext(w, r, task) {
++		return
++	}
++	row, err := s.m.pg.CreateFindingCaseReview(r.Context(), task, input.ids())
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	writeJSON(w, 202, row)
++}
++func (s *Server) listFindingCaseReviews(w http.ResponseWriter, r *http.Request) {
++	task, _ := strconv.ParseInt(r.URL.Query().Get("task_id"), 10, 64)
++	rows, err := s.m.pg.QueryContext(r.Context(), `SELECT conversation_id FROM finding_case_review_runs WHERE $1::bigint=0 OR task_id=$1 ORDER BY conversation_id DESC LIMIT 50`, task)
++	if err != nil {
++		writeErr(w, 503, "Cannot load reviews")
++		return
++	}
++	ids := []int64{}
++	for rows.Next() {
++		var id int64
++		if err = rows.Scan(&id); err != nil {
++			break
++		}
++		ids = append(ids, id)
++	}
++	if err == nil {
++		err = rows.Err()
++	}
++	rows.Close()
++	if err != nil {
++		writeErr(w, 503, "Cannot load reviews")
++		return
++	}
++	items := []*db.FindingCaseReview{}
++	for _, id := range ids {
++		row, e := s.m.pg.FindingCaseReview(r.Context(), id)
++		if e != nil {
++			writeErr(w, 503, "Cannot load reviews")
++			return
++		}
++		items = append(items, row)
++	}
++	writeJSON(w, 200, map[string]any{"items": items})
++}
++func (s *Server) stopFindingCaseReview(w http.ResponseWriter, r *http.Request) {
++	conv, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
++	if err != nil || conv < 1 {
++		writeErr(w, 400, "Invalid review ID")
++		return
++	}
++	row, err := s.m.pg.FindingCaseReview(r.Context(), conv)
++	if err != nil || row == nil {
++		writeErr(w, 404, "Review not found")
++		return
++	}
++	if err = s.m.pg.FinishFindingCaseReview(r.Context(), conv, "stopped", "Stopped by operator"); err != nil {
++		writeErr(w, 503, "Could not stop review")
++		return
++	}
++	s.chatMu.Lock()
++	cancel := s.chatCancel[s.convBusyKey(conv)]
++	s.chatMu.Unlock()
++	if cancel != nil {
++		cancel(agent.AbortChatStoppedByUser)
++	}
++	writeJSON(w, 200, map[string]bool{"stopped": true})
++}
+diff --git a/server/finding_case_reviews_test.go b/server/finding_case_reviews_test.go
+new file mode 100644
+index 00000000..2b2f3a04
+--- /dev/null
++++ b/server/finding_case_reviews_test.go
+@@ -0,0 +1,96 @@
++package server
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"github.com/Autumn-27/artex/db"
++	"github.com/Autumn-27/artex/intercept"
++	"testing"
++)
++
++func TestFindingCaseReviewExactSelectionReadsAndSealedConclusion(t *testing.T) {
++	s, _, prefix := pocTestServer(t)
++	task, err := s.m.pg.CreateTask(prefix, "fixture", nil, 0, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer s.m.pg.DeleteTask(task.ID)
++	defer s.m.pg.DeleteFindingsByTask(task.ID)
++	ids := []int64{}
++	for range 3 {
++		id, err := s.m.pg.AddFinding(task.ID, 0, "fixture", "saved fixture", "low", "synthetic", "observed output", "fixture", nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		ids = append(ids, id)
++	}
++	row, err := s.m.pg.CreateFindingCaseReview(t.Context(), task.ID, ids[:2])
++	if err != nil {
++		t.Fatal(err)
++	}
++	claim, err := s.m.pg.ClaimFindingCaseReview(t.Context())
++	if err != nil || claim == nil {
++		t.Fatal(claim, err)
++	}
++	ctx := db.WithFindingReviewScope(intercept.WithConvID(context.Background(), row.ConversationID), row.ConversationID)
++	if _, err = s.performFindingCaseTool(ctx, "get_finding_record", findingCaseRequest{FindingID: json.RawMessage(fmt.Sprint(ids[2]))}); err == nil {
++		t.Fatal("unselected finding readable")
++	}
++	conclusion := findingReviewConclusion{Summary: "different handlers", Decisions: []findingReviewDecision{{FindingID: ids[0], Verdict: "independent", Reason: "different handler", RootCauseEvidence: "saved handler A"}, {FindingID: ids[1], Verdict: "independent", Reason: "different handler", RootCauseEvidence: "saved handler B"}}}
++	if err = s.saveFindingReviewConclusion(ctx, row.ConversationID, conclusion); err == nil {
++		t.Fatal("unread findings accepted")
++	}
++	for _, id := range ids[:2] {
++		if _, err = s.performFindingCaseTool(ctx, "get_finding_record", findingCaseRequest{FindingID: json.RawMessage(fmt.Sprint(id))}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err = s.saveFindingReviewConclusion(ctx, row.ConversationID, conclusion); err != nil {
++		t.Fatal(err)
++	}
++	if err = s.validateFindingReviewCompletion(row.ConversationID); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = s.performFindingCaseTool(ctx, "get_finding_record", findingCaseRequest{FindingID: json.RawMessage(fmt.Sprint(ids[0]))}); err == nil {
++		t.Fatal("sealed review still usable")
++	}
++	if err = s.m.pg.FinishFindingCaseReview(t.Context(), row.ConversationID, "done", ""); err != nil {
++		t.Fatal(err)
++	}
++}
++func TestFindingCaseReviewCannotExpandIntoUnselectedFolder(t *testing.T) {
++	s, _, prefix := pocTestServer(t)
++	task, err := s.m.pg.CreateTask(prefix, "fixture", nil, 0, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer s.m.pg.DeleteTask(task.ID)
++	defer s.m.pg.DeleteFindingsByTask(task.ID)
++	ids := []int64{}
++	for range 3 {
++		id, err := s.m.pg.AddFinding(task.ID, 0, "fixture", "saved fixture", "low", "synthetic", "observed output", "fixture", nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		ids = append(ids, id)
++	}
++	if _, err = s.m.pg.MergeFindingCase(t.Context(), task.ID, ids[1:], "existing folder", "common handler", "human"); err != nil {
++		t.Fatal(err)
++	}
++	row, err := s.m.pg.CreateFindingCaseReview(t.Context(), task.ID, ids[:2])
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err = s.m.pg.ClaimFindingCaseReview(t.Context()); err != nil {
++		t.Fatal(err)
++	}
++	ctx := db.WithFindingReviewScope(intercept.WithConvID(t.Context(), row.ConversationID), row.ConversationID)
++	raw, _ := json.Marshal(ids[:2])
++	var refs []json.RawMessage
++	_ = json.Unmarshal(raw, &refs)
++	a := findingCaseRequest{TaskID: json.RawMessage(fmt.Sprint(task.ID)), IDs: refs, Title: "expanded folder", Reason: "synthetic"}
++	if _, err = s.performFindingCaseTool(ctx, "merge_finding_records", a); err == nil {
++		t.Fatal("selection expanded into unselected original finding")
++	}
++}
+diff --git a/server/finding_cases.go b/server/finding_cases.go
+index fcf2d093..9da0f5f6 100644
+--- a/server/finding_cases.go
++++ b/server/finding_cases.go
+@@ -32,7 +32,7 @@ func (a findingCaseRequest) ids() []int64 {
+ }
+ func caseHTTPError(w http.ResponseWriter, err error) {
+ 	code := 400
+-	if errors.Is(err, db.ErrFindingCaseConflict) {
++	if errors.Is(err, db.ErrFindingCaseConflict) || errors.Is(err, db.ErrFindingCaseReviewBusy) || errors.Is(err, db.ErrFindingCaseReviewScope) {
+ 		code = 409
+ 	}
+ 	writeErr(w, code, err.Error())
+@@ -272,6 +272,9 @@ func caseTaskContext(w http.ResponseWriter, r *http.Request, taskID int64) bool
+ 	return true
+ }
+ func (s *Server) registerFindingCaseRoutes(mux *http.ServeMux) {
++	mux.HandleFunc("POST /api/finding-reviews", s.queueFindingCaseReview)
++	mux.HandleFunc("GET /api/finding-reviews", s.listFindingCaseReviews)
++	mux.HandleFunc("POST /api/finding-reviews/{id}/stop", s.stopFindingCaseReview)
+ 	mux.HandleFunc("GET /api/finding-cases", s.listFindingCases)
+ 	mux.HandleFunc("POST /api/finding-cases/merge", s.mergeFindingCase)
+ 	mux.HandleFunc("GET /api/finding-cases/suggestions", s.caseSuggestions)
+diff --git a/server/orchestration.go b/server/orchestration.go
+index 2e77df08..997aa8a0 100644
+--- a/server/orchestration.go
++++ b/server/orchestration.go
+@@ -45,6 +45,7 @@ func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
+ 	tools = append(tools, s.pocHostTools()...)
+ 	tools = append(tools, s.referenceHostTools()...)
+ 	tools = append(tools, s.findingRetestTools()...)
++	tools = append(tools, s.findingCaseTools()...)
+ 	tools = append(tools, s.platformTools()...) // platform operation tools (create/edit skills/tools/MCP, for Auto)
+ 	custom, err := s.customTools()
+ 	if err != nil {
+diff --git a/server/server.go b/server/server.go
+index bb66521b..0de43e80 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -175,6 +175,7 @@ type Server struct {
+ 	// channel coalesces enqueue bursts; the database remains the source of truth.
+ 	archiveWake     chan struct{}
+ 	archiveWG       sync.WaitGroup
++	reviewWG        sync.WaitGroup
+ 	memoryWake      chan struct{}
+ 	memoryWG        sync.WaitGroup
+ 	archiveStore    *archivestore.Store
+@@ -306,6 +307,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
+ 		warnBrokenSkills(s.skillDir) // surface skills whose frontmatter silently failed to parse
+ 		s.seedOrchestrationTools()   // seed P2 cross-task orchestration tools into the tools table (bindable per agent)
+ 		s.seedReproductionSchema()
++		s.seedFindingCaseReviewTools()
++		s.startFindingCaseReviewWorker()
+ 		if err := s.seedFindingRetester(); err != nil {
+ 			log.Printf("[retester] seed: %v", err)
+ 		}
+@@ -415,6 +418,7 @@ func (s *Server) Wait(ctx context.Context) error {
+ 	done := make(chan struct{})
+ 	go func() {
+ 		s.archiveWG.Wait()
++		s.reviewWG.Wait()
+ 		s.memoryWG.Wait()
+ 		close(done)
+ 	}()
+diff --git a/web/src/components/finding-case-manager.tsx b/web/src/components/finding-case-manager.tsx
+index 0dd969b7..2a8d3736 100644
+--- a/web/src/components/finding-case-manager.tsx
++++ b/web/src/components/finding-case-manager.tsx
+@@ -8,6 +8,7 @@ import { reportAPI } from "@/lib/report-api";
+ import type { Finding } from "@/lib/types";
+ import type {
+   FindingCase,
++  FindingCaseReview,
+   FindingCaseEvent,
+   FindingCasePage,
+   FindingCaseSuggestion,
+@@ -35,6 +36,7 @@ export function FindingCaseManager() {
+   const [queryDraft, setQueryDraft] = React.useState("");
+   const [page, setPage] = React.useState(1);
+   const [list, setList] = React.useState<FindingCasePage | null>(null);
++  const [reviews,setReviews]=React.useState<FindingCaseReview[]>([]);
+   const [suggestions, setSuggestions] = React.useState<FindingCaseSuggestion[]>([]);
+   const [draft, setDraft] = React.useState<FindingCase | null>(null);
+   const [members, setMembers] = React.useState<Finding[]>([]);
+@@ -50,13 +52,15 @@ export function FindingCaseManager() {
+   const load = React.useCallback(async () => {
+     const request = ++sequence.current;
+     try {
+-      const [rows, pending] = await Promise.all([
++      const [rows, pending,reviewRows] = await Promise.all([
+         reportAPI.cases(task, query, page, company),
+         task ? reportAPI.suggestions(task) : Promise.resolve([]),
++        task ? reportAPI.reviews(task) : Promise.resolve([]),
+       ]);
+       if (sequence.current !== request) return;
+       setList(rows);
+       setSuggestions(pending);
++      setReviews(reviewRows);
+       setError("");
+     } catch (err) {
+       if (sequence.current === request) setError(failure(err));
+@@ -258,10 +262,12 @@ export function FindingCaseManager() {
+               >
+                 {t("Suggest group for review")}
+               </Button>
++              <Button variant="outline" disabled={!task || !ids.trim()} onClick={()=>void action(async()=>{const selected=ids.split(/[\s,]+/).filter(Boolean);if(selected.some((id)=>!/^[1-9]\d*$/.test(id)))throw new Error(t("Invalid finding IDs"));await reportAPI.queueReview(task,selected);toast.success(t("Saved finding review queued"));})}>{t("Ask report agent to review selection")}</Button>
+             </div>
+           </fieldset>
+         </CardContent>
+       </Card>
++      {reviews.length>0 && <Card><CardHeader><CardTitle>{t("Saved finding reviews")}</CardTitle><CardDescription>{t("The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.")}</CardDescription></CardHeader><CardContent className="space-y-3">{reviews.map((row)=><div key={row.conversation_id} className="flex flex-wrap justify-between gap-2 rounded-md border p-3"><div><Link href={`/chat?c=${row.conversation_id}`} className="font-medium hover:underline">{t("Review conversation")} #{row.conversation_id}</Link><p className="text-sm">{t(row.state)} · {row.finding_ids.join(", ")}</p>{row.error && <p className="text-destructive text-sm">{row.error}</p>}</div>{["queued","running"].includes(row.state) && <Button size="sm" variant="outline" disabled={busy} onClick={()=>void action(async()=>{await reportAPI.stopReview(row.conversation_id);})}>{t("Stop review")}</Button>}</div>)}</CardContent></Card>}
+       {suggestions.length > 0 && (
+         <Card>
+           <CardHeader>
+diff --git a/web/src/i18n/locales/tr.json b/web/src/i18n/locales/tr.json
+index dd4369b4..2bfec79e 100644
+--- a/web/src/i18n/locales/tr.json
++++ b/web/src/i18n/locales/tr.json
+@@ -3133,5 +3133,12 @@
+   "Export case to Markdown": "Grubu Markdown olarak dışa aktar",
+   "Reload saved case": "Kayıtlı grubu yeniden yükle",
+   "Case history": "Grup geçmişi",
+-  "Evidence version": "Kanıt sürümü"
++  "Evidence version": "Kanıt sürümü",
++  "Invalid finding IDs": "Geçersiz bulgu kimlikleri",
++  "Saved finding review queued": "Kayıtlı bulgu incelemesi kuyruğa alındı",
++  "Ask report agent to review selection": "Rapor ajanıyla seçimi incele",
++  "Saved finding reviews": "Kayıtlı bulgu incelemeleri",
++  "The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.": "Rapor ajanı yalnızca seçilen kayıtları inceler. Kanıt değişirse veya kayıt kararları eksikse işlem tamamlanamaz.",
++  "Review conversation": "İnceleme konuşması",
++  "Stop review": "İncelemeyi durdur"
+ }
+diff --git a/web/src/i18n/locales/vi.json b/web/src/i18n/locales/vi.json
+index 830c084c..e3c89fb9 100644
+--- a/web/src/i18n/locales/vi.json
++++ b/web/src/i18n/locales/vi.json
+@@ -3133,5 +3133,12 @@
+   "Export case to Markdown": "Xuất nhóm sang Markdown",
+   "Reload saved case": "Tải lại nhóm đã lưu",
+   "Case history": "Lịch sử nhóm",
+-  "Evidence version": "Phiên bản bằng chứng"
++  "Evidence version": "Phiên bản bằng chứng",
++  "Invalid finding IDs": "ID phát hiện không hợp lệ",
++  "Saved finding review queued": "Đã xếp hàng xem xét phát hiện đã lưu",
++  "Ask report agent to review selection": "Nhờ tác nhân báo cáo xem xét mục đã chọn",
++  "Saved finding reviews": "Xem xét phát hiện đã lưu",
++  "The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.": "Tác nhân báo cáo chỉ xem xét bản ghi đã chọn. Bằng chứng thay đổi hoặc thiếu kết luận từng bản ghi sẽ ngăn hoàn tất.",
++  "Review conversation": "Hội thoại xem xét",
++  "Stop review": "Dừng xem xét"
+ }
+diff --git a/web/src/i18n/locales/zh-CN.json b/web/src/i18n/locales/zh-CN.json
+index cdc7ebf9..92e8b4a6 100644
+--- a/web/src/i18n/locales/zh-CN.json
++++ b/web/src/i18n/locales/zh-CN.json
+@@ -3133,5 +3133,12 @@
+   "Export case to Markdown": "导出案例为 Markdown",
+   "Reload saved case": "重新加载已保存案例",
+   "Case history": "案例历史",
+-  "Evidence version": "证据版本"
++  "Evidence version": "证据版本",
++  "Invalid finding IDs": "发现记录 ID 无效",
++  "Saved finding review queued": "已加入已保存发现整理队列",
++  "Ask report agent to review selection": "让报告 Agent 整理所选记录",
++  "Saved finding reviews": "已保存发现整理",
++  "The report agent reviews only selected saved records. Evidence changes or missing per-record conclusions prevent completion.": "报告 Agent 仅整理所选已保存记录；证据变化或缺少逐条结论时不能标记完成。",
++  "Review conversation": "整理会话",
++  "Stop review": "停止整理"
+ }
+diff --git a/web/src/lib/report-api.ts b/web/src/lib/report-api.ts
+index 76120861..0bd6a71f 100644
+--- a/web/src/lib/report-api.ts
++++ b/web/src/lib/report-api.ts
+@@ -4,6 +4,7 @@ import { t } from "@/i18n";
+ import type { Finding } from "@/lib/types";
+ import type {
+   FindingCase,
++  FindingCaseReview,
+   FindingCaseEvent,
+   FindingCasePage,
+   FindingCaseSuggestion,
+@@ -15,6 +16,9 @@ const put = <T>(path: string, data: unknown) => http<T>(path, { method: "PUT", b
+ const post = <T>(path: string, data: unknown) => http<T>(path, { method: "POST", body: JSON.stringify(data) });
+ 
+ export const reportAPI = {
++  queueReview: (taskID: string, ids: string[]) => post<FindingCaseReview>("/finding-reviews", {task_id: taskID, finding_ids: ids}),
++  reviews: (taskID: string) => http<{items: FindingCaseReview[]}>(`/finding-reviews?task_id=${encodeURIComponent(taskID)}`).then((r)=>r.items),
++  stopReview: (id: number) => post(`/finding-reviews/${id}/stop`, {}),
+   templates: () => http<{ items: ReportTemplate[] }>("/report-templates").then((r) => r.items),
+   saveTemplate: (row: ReportTemplate) =>
+     row.id ? put<ReportTemplate>(`/report-templates/${row.id}`, row) : post<ReportTemplate>("/report-templates", row),
+diff --git a/web/src/lib/report-types.ts b/web/src/lib/report-types.ts
+index 4bd33bfb..dc52455b 100644
+--- a/web/src/lib/report-types.ts
++++ b/web/src/lib/report-types.ts
+@@ -74,3 +74,13 @@ export interface FindingCaseSuggestion {
+   reason: string;
+   state: string;
+ }
++
++export interface FindingCaseReview {
++  conversation_id: number;
++  task_id: string;
++  state: "queued" | "running" | "done" | "failed" | "stopped";
++  finding_ids: number[];
++  reviewed_ids: number[];
++  conclusion: unknown;
++  error: string;
++}
+-- 
+2.54.0 (Apple Git-157)
+

@@ -75,6 +75,7 @@ jobs:
           expected.add('TestFindingReportsCaseDOCXRetainsOriginalQualityAndSteps')
           expected.add('TestReportFindingOptionalReproductionPreservesNativeRegistration')
           expected.add('TestFindingCasesNativeCompanyFilterMatchesDistinctStatistics')
+          expected.update({'TestRestrictedChatAssemblesOnlyNativeBoundSelectionTools','TestFindingCaseReviewQueueSelectionVersionsAndStop','TestFindingCaseReviewExactSelectionReadsAndSealedConclusion','TestFindingCaseReviewCannotExpandIntoUnselectedFolder'})
           expected.update({'TestReportTemplateConcurrentVersionAndDeletion','TestReproductionAtomicRecordingAndVersionedEditing','TestReproductionTrafficUnbindAndArchiveFence','TestFindingCasesArchiveRoundTripWithHumanVeto','TestFindingReportsTemplateAPIAndNativeEvidenceSemantics','TestFindingCasesAPIGroupingDoesNotReplaceNativeVerdicts','TestFindingCaseMergePreservesRecordsAndVersions'})
           passed={r.get('Test') for r in results if r.get('Action')=='pass'}
           missing=expected-passed
