@@ -1,0 +1,3753 @@
+From de934ed1ee301928d7e9fb3280f0877547d7669c Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 12:12:18 +0800
+Subject: [PATCH] Port versioned report templates, structured reproduction and
+ evidence-preserving finding cases
+
+---
+ agent/reproduction.go                  |   11 +
+ agent/tools.go                         |    9 +-
+ db/finding_cases.go                    | 1005 ++++++++++++++++++++++++
+ db/finding_cases_archive.go            |  157 ++++
+ db/finding_cases_test.go               |  600 ++++++++++++++
+ db/finding_reports_port_test.go        |  183 +++++
+ db/finding_reproduction.go             |  159 ++++
+ db/finding_reproduction_test.go        |   51 ++
+ db/finding_traffic.go                  |    7 +
+ db/findings.go                         |   21 +-
+ db/migrate_test.go                     |    6 +-
+ db/migrations/0024_finding_reports.sql |    9 +
+ db/migrations/0025_finding_cases.sql   |  119 +++
+ db/reference_archive_test.go           |    2 +-
+ db/report_templates.go                 |   95 +++
+ db/task_archives.go                    |    8 +-
+ db/task_archives_restore.go            |   11 +
+ evidence/store.go                      |   10 +-
+ report/docx.go                         |   19 +
+ report/finding_cases.go                |   35 +
+ report/findings.go                     |    2 +
+ report/reproduction.go                 |   38 +
+ server/dto.go                          |    2 +
+ server/finding_cases.go                |  315 ++++++++
+ server/finding_cases_export.go         |   88 +++
+ server/finding_reports_port_test.go    |  165 ++++
+ server/findings_word_export.go         |    6 +-
+ server/report_templates.go             |  152 ++++
+ server/server.go                       |    8 +-
+ 29 files changed, 3281 insertions(+), 12 deletions(-)
+ create mode 100644 agent/reproduction.go
+ create mode 100644 db/finding_cases.go
+ create mode 100644 db/finding_cases_archive.go
+ create mode 100644 db/finding_cases_test.go
+ create mode 100644 db/finding_reports_port_test.go
+ create mode 100644 db/finding_reproduction.go
+ create mode 100644 db/finding_reproduction_test.go
+ create mode 100644 db/migrations/0024_finding_reports.sql
+ create mode 100644 db/migrations/0025_finding_cases.sql
+ create mode 100644 db/report_templates.go
+ create mode 100644 report/finding_cases.go
+ create mode 100644 report/reproduction.go
+ create mode 100644 server/finding_cases.go
+ create mode 100644 server/finding_cases_export.go
+ create mode 100644 server/finding_reports_port_test.go
+ create mode 100644 server/report_templates.go
+
+diff --git a/agent/reproduction.go b/agent/reproduction.go
+new file mode 100644
+index 00000000..0bb3c9ce
+--- /dev/null
++++ b/agent/reproduction.go
+@@ -0,0 +1,11 @@
++package agent
++
++func ReproductionSchema() map[string]any {
++	return map[string]any{"type": "object", "description": "Optional saved observations, not a new probe or verification claim. Reference only traffic already bound to this finding.", "properties": map[string]any{
++		"entry_point": str("Observed entry point"), "provenance": str("Source of these saved observations"),
++		"prerequisites": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 16},
++		"steps": map[string]any{"type": "array", "minItems": 1, "maxItems": 32, "items": obj(map[string]any{
++			"title": str("Observed action"), "request": str("Actual request or command"), "response": str("Actual response or output; mark truncation"), "expected": str("Expected observation"), "proves": str("Proof and limitations"), "traffic_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 8},
++		}, "title")},
++	}, "required": []string{"steps"}}
++}
+diff --git a/agent/tools.go b/agent/tools.go
+index ac1215f1..2a6c9554 100644
+--- a/agent/tools.go
++++ b/agent/tools.go
+@@ -1725,6 +1725,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
+ 		"vulnclass": str("vulnerability class"), "name": str("vulnerability name"), "severity": str("critical|high|medium|low"), "summary": str("finding summary"),
+ 		"intent_id": idp("the current task's intent id"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "affected asset ids"},
+ 		"evidence":         str("evidence/PoC text"),
++		"reproduction":     ReproductionSchema(),
+ 		"evidence_hint_id": idp("optional: the hint node ID in this task corresponding to this finding; automatically carries its structured traffic_refs; cannot reference an inherited hint or another finding's hint"),
+ 		"traffic_refs": map[string]any{"type": "array", "description": "optional; for HTTP/HTTPS findings, first search and verify entry by entry that the requests/responses actually support the finding's conclusion, then fill in real IDs in reproduction order. For TCP and other non-HTTP findings, or when nothing was captured or no exact record is found, omit or pass [] — it does not block reporting; explain why in evidence and provide other verifiable evidence. Don't guess IDs, infer association by domain/time, or re-probe just to pad the packet count. Roles: baseline = normal control / proof = vulnerability proof / verification = supplementary verification / supporting = auxiliary evidence.",
+ 			"items": obj(map[string]any{"traffic_id": str("a real traffic ID returned by traffic_search"), "role": map[string]any{"type": "string", "enum": []string{"baseline", "proof", "verification", "supporting"}}, "note": str("how this traffic supports the finding's conclusion")}, "traffic_id")},
+@@ -1741,6 +1742,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
+ 			AssetIDs                                     []json.RawMessage `json:"asset_ids"`
+ 			TrafficRefs                                  []db.TrafficRef   `json:"traffic_refs"`
+ 			EvidenceHintID                               json.RawMessage   `json:"evidence_hint_id"`
++			Reproduction                                 *db.Reproduction  `json:"reproduction"`
+ 		}
+ 		if err := json.Unmarshal(in, &a); err != nil {
+ 			return actool.Errorf(err.Error()), nil
+@@ -1756,6 +1758,11 @@ func (t *ToolSet) addFinding() actool.CoreTool {
+ 		// caller needs.
+ 		if !findingTrafficBindingEnabled() {
+ 			a.TrafficRefs, a.EvidenceHintID = nil, nil
++			if a.Reproduction != nil {
++				for i := range a.Reproduction.Steps {
++					a.Reproduction.Steps[i].TrafficIDs = nil
++				}
++			}
+ 		}
+ 		// A model routinely emits "evidence_hint_id": 0 (or null/"") meaning "absent",
+ 		// or passes a stale/non-hint node ID. Because evidence_hint_id is optional and
+@@ -1779,7 +1786,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
+ 				return actool.Errorf(err.Error()), nil
+ 			}
+ 		}
+-		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs), Counterevidence: a.Counterevidence, ConfidenceRationale: a.ConfidenceRationale}
++		input := db.RecordFindingInput{Reproduction: a.Reproduction, TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs), Counterevidence: a.Counterevidence, ConfidenceRationale: a.ConfidenceRationale}
+ 		// Advisory dedup (agent/triage.go): a decision model answers "same defect as
+ 		// an already registered finding?" in one small request instead of a
+ 		// main-model turn. A confident duplicate is not registered a second time —
+diff --git a/db/finding_cases.go b/db/finding_cases.go
+new file mode 100644
+index 00000000..10be0608
+--- /dev/null
++++ b/db/finding_cases.go
+@@ -0,0 +1,1005 @@
++package db
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"sort"
++	"strconv"
++	"strings"
++	"time"
++)
++
++var ErrFindingCaseConflict = errors.New("漏洞组已变更，请重新读取证据后再操作")
++
++type FindingCase struct {
++	ID             int64     `json:"id,string"`
++	TaskID         *int64    `json:"task_id,string"`
++	Title          string    `json:"title"`
++	Reason         string    `json:"reason"`
++	Severity       string    `json:"severity"`
++	SeverityReason string    `json:"severity_reason"`
++	Report         string    `json:"report,omitempty"`
++	Version        int64     `json:"version"`
++	ReportVersion  int64     `json:"report_version"`
++	Active         bool      `json:"active"`
++	Count          int       `json:"count"`
++	Critical       int       `json:"critical"`
++	High           int       `json:"high"`
++	Medium         int       `json:"medium"`
++	Low            int       `json:"low"`
++	CreatedAt      time.Time `json:"created_at"`
++}
++type FindingCaseEvent struct {
++	ID         int64           `json:"id,string"`
++	Action     string          `json:"action"`
++	Actor      string          `json:"actor"`
++	Reason     string          `json:"reason"`
++	FindingIDs json.RawMessage `json:"finding_ids"`
++	CreatedAt  time.Time       `json:"created_at"`
++}
++type FindingCaseSuggestion struct {
++	ID         int64    `json:"id,string"`
++	TaskID     int64    `json:"task_id,string"`
++	LeftID     int64    `json:"left_id,string"`
++	RightID    int64    `json:"right_id,string"`
++	Title      string   `json:"title"`
++	Reason     string   `json:"reason"`
++	State      string   `json:"state"`
++	FindingIDs []string `json:"finding_ids"`
++}
++type FindingCaseRow struct {
++	Case       *FindingCase `json:"case,omitempty"`
++	FindingID  int64        `json:"finding_id,string,omitempty"`
++	MatchedIDs []int64      `json:"matched_ids"`
++}
++
++const caseColumns = `c.id,c.task_id,c.title,c.reason,c.severity,c.severity_reason,c.report,c.version,c.report_version,c.active,c.created_at`
++
++func scanCase(row interface{ Scan(...any) error }) (*FindingCase, error) {
++	c := new(FindingCase)
++	err := row.Scan(&c.ID, &c.TaskID, &c.Title, &c.Reason, &c.Severity, &c.SeverityReason, &c.Report, &c.Version, &c.ReportVersion, &c.Active, &c.CreatedAt)
++	return c, err
++}
++func (d *DB) GetFindingCase(id int64) (*FindingCase, error) {
++	c, err := scanCase(d.QueryRow(`SELECT `+caseColumns+` FROM finding_cases c WHERE id=$1`, id))
++	if errors.Is(err, sql.ErrNoRows) {
++		return nil, nil
++	}
++	if err != nil {
++		return nil, err
++	}
++	err = d.QueryRow(`SELECT count(*),count(*) FILTER(WHERE severity='critical'),count(*) FILTER(WHERE severity='high'),count(*) FILTER(WHERE severity='medium'),count(*) FILTER(WHERE severity='low') FROM findings f JOIN finding_case_members m ON m.finding_id=f.id WHERE m.case_id=$1`, id).Scan(&c.Count, &c.Critical, &c.High, &c.Medium, &c.Low)
++	return c, err
++}
++func (d *DB) FindingCaseID(id int64) (int64, error) {
++	var cid int64
++	err := d.QueryRow(`SELECT case_id FROM finding_case_members WHERE finding_id=$1`, id).Scan(&cid)
++	if errors.Is(err, sql.ErrNoRows) {
++		return 0, nil
++	}
++	return cid, err
++}
++func (d *DB) FindingCaseMembers(id int64, page, size int) ([]*DBFinding, int, error) {
++	var count int
++	if err := d.QueryRow(`SELECT count(*) FROM finding_case_members WHERE case_id=$1`, id).Scan(&count); err != nil {
++		return nil, 0, err
++	}
++	rows, err := d.Query(`SELECT `+findingSelectCols+` FROM findings f LEFT JOIN tasks t ON t.id=f.task_id JOIN finding_case_members m ON m.finding_id=f.id WHERE m.case_id=$1 ORDER BY f.id LIMIT $2 OFFSET $3`, id, size, (page-1)*size)
++	if err != nil {
++		return nil, 0, err
++	}
++	defer rows.Close()
++	fs, err := scanFindings(rows)
++	return fs, count, err
++}
++func (d *DB) FindingCaseEvents(id int64) ([]FindingCaseEvent, error) {
++	rows, err := d.Query(`SELECT id,action,actor,reason,finding_ids,created_at FROM finding_case_events WHERE case_id=$1 ORDER BY id DESC`, id)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	out := []FindingCaseEvent{}
++	for rows.Next() {
++		var e FindingCaseEvent
++		if err := rows.Scan(&e.ID, &e.Action, &e.Actor, &e.Reason, &e.FindingIDs, &e.CreatedAt); err != nil {
++			return nil, err
++		}
++		out = append(out, e)
++	}
++	return out, rows.Err()
++}
++func (d *DB) ListFindingCases(filter FindingFilter, page, size int) ([]FindingCaseRow, int, error) {
++	var err error
++	filter, err = d.applyAssetScope(filter)
++	if err != nil {
++		return nil, 0, err
++	}
++	where, args := filter.where()
++	base := `WITH matched AS (SELECT f.id,f.severity,f.created_at,COALESCE(m.case_id,0) cid FROM findings f LEFT JOIN tasks t ON t.id=f.task_id LEFT JOIN finding_case_members m ON m.finding_id=f.id` + where + `), entities AS (SELECT CASE WHEN cid>0 THEN 'c:'||cid ELSE 'f:'||id END key,MAX(cid) cid,MIN(id) fid,jsonb_agg(id ORDER BY id) matched_ids,MAX(created_at) created,MAX(CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END) severity_rank FROM matched GROUP BY key)`
++	var total int
++	if err := d.QueryRow(base+` SELECT count(*) FROM entities`, args...).Scan(&total); err != nil {
++		return nil, 0, err
++	}
++	order := `e.created ` + "DESC" + `,e.fid DESC`
++	if filter.Sort == "severity" {
++		order = `e.severity_rank DESC,` + order
++	}
++	args = append(args, size, (page-1)*size)
++	rows, err := d.Query(base+fmt.Sprintf(` SELECT e.cid,e.fid,e.matched_ids FROM entities e ORDER BY %s LIMIT $%d OFFSET $%d`, order, len(args)-1, len(args)), args...)
++	if err != nil {
++		return nil, 0, err
++	}
++	out := []FindingCaseRow{}
++	groups := []int64{}
++	for rows.Next() {
++		var cid, fid int64
++		var raw []byte
++		if err := rows.Scan(&cid, &fid, &raw); err != nil {
++			rows.Close()
++			return nil, 0, err
++		}
++		r := FindingCaseRow{FindingID: fid}
++		if err := json.Unmarshal(raw, &r.MatchedIDs); err != nil {
++			rows.Close()
++			return nil, 0, err
++		}
++		out = append(out, r)
++		groups = append(groups, cid)
++	}
++	err = rows.Err()
++	rows.Close()
++	if err != nil {
++		return nil, 0, err
++	}
++	for i, cid := range groups {
++		if cid > 0 {
++			c, err := scanCase(d.QueryRow(`SELECT `+strings.Replace(caseColumns, "c.report,", "''::text,", 1)+` FROM finding_cases c WHERE id=$1`, cid))
++			if err != nil {
++				return nil, 0, err
++			}
++			if err := d.QueryRow(`SELECT count(*),count(*) FILTER(WHERE severity='critical'),count(*) FILTER(WHERE severity='high'),count(*) FILTER(WHERE severity='medium'),count(*) FILTER(WHERE severity='low') FROM findings f JOIN finding_case_members m ON m.finding_id=f.id WHERE m.case_id=$1`, cid).Scan(&c.Count, &c.Critical, &c.High, &c.Medium, &c.Low); err != nil {
++				return nil, 0, err
++			}
++			out[i].Case = c
++			out[i].FindingID = 0
++		}
++	}
++	return out, total, nil
++}
++
++func sortedFindingIDs(ids []int64) ([]int64, error) {
++	set := map[int64]bool{}
++	out := []int64{}
++	for _, id := range ids {
++		if id <= 0 {
++			return nil, errors.New("无效漏洞编号")
++		}
++		if !set[id] {
++			set[id] = true
++			out = append(out, id)
++		}
++	}
++	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
++	if len(out) > 100 {
++		return nil, errors.New("a finding case supports at most 100 records")
++	}
++	if len(out) < 2 {
++		return nil, errors.New("至少需要两条漏洞记录")
++	}
++	return out, nil
++}
++func lockCaseTask(tx *sql.Tx, taskID int64) error {
++	if taskID <= 0 {
++		return errors.New("finding cases require a live source task")
++	}
++	return LockTaskEvidenceTx(tx, taskID)
++}
++func (d *DB) MergeFindingCase(ctx context.Context, taskID int64, ids []int64, title, reason, actor string) (int64, error) {
++	return d.mergeFindingCase(ctx, taskID, ids, title, reason, actor, 0, nil)
++}
++func (d *DB) mergeFindingCase(ctx context.Context, taskID int64, ids []int64, title, reason, actor string, suggestionID int64, dropped []int64) (int64, error) {
++	ids, err := sortedFindingIDs(ids)
++	if err != nil {
++		return 0, err
++	}
++	if strings.TrimSpace(title) == "" || strings.TrimSpace(reason) == "" || len(title) > 500 || len(reason) > 8000 {
++		return 0, errors.New("必须提供漏洞名称及基于证据的归并理由")
++	}
++	keptIDs := append([]int64(nil), ids...)
++	var cid int64
++	err = d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
++		if err := lockCaseTask(tx, taskID); err != nil {
++			return err
++		}
++		if suggestionID > 0 {
++			var state string
++			if err := tx.QueryRow(`SELECT state FROM finding_case_suggestions WHERE id=$1 FOR UPDATE`, suggestionID).Scan(&state); err != nil {
++				return err
++			}
++			if state != "pending" {
++				return ErrFindingCaseConflict
++			}
++		}
++		groupSet := map[int64]bool{}
++		for _, id := range ids {
++			var tid sql.NullInt64
++			var group int64
++			if err := tx.QueryRow(`SELECT f.task_id,COALESCE(m.case_id,0) FROM findings f LEFT JOIN finding_case_members m ON m.finding_id=f.id WHERE f.id=$1`, id).Scan(&tid, &group); err != nil {
++				return err
++			}
++			if !tid.Valid || tid.Int64 != taskID {
++				return errors.New("只能归并同一任务的漏洞")
++			}
++			if group > 0 {
++				groupSet[group] = true
++			}
++		}
++		groups := []int64{}
++		for g := range groupSet {
++			groups = append(groups, g)
++		}
++		sort.Slice(groups, func(i, j int) bool { return groups[i] < groups[j] })
++		all := map[int64]bool{}
++		for _, id := range ids {
++			all[id] = true
++		}
++		for _, g := range groups {
++			rows, err := tx.Query(`SELECT finding_id FROM finding_case_members WHERE case_id=$1`, g)
++			if err != nil {
++				return err
++			}
++			for rows.Next() {
++				var id int64
++				if err := rows.Scan(&id); err != nil {
++					rows.Close()
++					return err
++				}
++				all[id] = true
++			}
++			err = rows.Err()
++			rows.Close()
++			if err != nil {
++				return err
++			}
++		}
++		ids = ids[:0]
++		for id := range all {
++			ids = append(ids, id)
++		}
++		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
++		if len(ids) > 100 {
++			return errors.New("a finding case supports at most 100 records")
++		}
++		raw, _ := json.Marshal(ids)
++		var blocked bool
++		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_case_blocks WHERE left_id IN(SELECT value::bigint FROM jsonb_array_elements_text($1::jsonb)) AND right_id IN(SELECT value::bigint FROM jsonb_array_elements_text($1::jsonb)))`, string(raw)).Scan(&blocked); err != nil {
++			return err
++		}
++		if blocked {
++			return errors.New("人工已否决或撤销这些记录的归并")
++		}
++		if len(groups) > 0 {
++			cid = groups[0]
++		} else {
++			if err := tx.QueryRow(`INSERT INTO finding_cases(task_id,origin_task_id,title,reason) VALUES($1,$1,$2,$3) RETURNING id`, taskID, title, reason).Scan(&cid); err != nil {
++				return err
++			}
++		}
++		var changed int64
++		for _, id := range ids {
++			res, err := tx.Exec(`INSERT INTO finding_case_members(finding_id,case_id) VALUES($1,$2) ON CONFLICT(finding_id) DO UPDATE SET case_id=EXCLUDED.case_id WHERE finding_case_members.case_id<>EXCLUDED.case_id`, id, cid)
++			if err != nil {
++				return err
++			}
++			n, _ := res.RowsAffected()
++			changed += n
++		}
++		for _, g := range groups {
++			if g != cid {
++				if _, err := tx.Exec(`UPDATE finding_cases SET active=false,version=version+1 WHERE id=$1`, g); err != nil {
++					return err
++				}
++			}
++		}
++		if changed > 0 {
++			if _, err := tx.Exec(`UPDATE finding_cases SET version=version+1 WHERE id=$1`, cid); err != nil {
++				return err
++			}
++			if _, err := tx.Exec(`INSERT INTO finding_case_events(case_id,action,actor,reason,finding_ids) VALUES($1,'merge',$2,$3,$4)`, cid, actor, reason, string(raw)); err != nil {
++				return err
++			}
++		}
++		for _, excluded := range dropped {
++			if all[excluded] {
++				return fmt.Errorf("排除的记录 #%d 已与所选记录在同一文件夹，请先移出该文件夹后再确认", excluded)
++			}
++			for _, kept := range keptIDs {
++				if _, err := tx.Exec(`INSERT INTO finding_case_blocks(left_id,right_id,reason)
++                    VALUES(LEAST($1::bigint,$2::bigint),GREATEST($1::bigint,$2::bigint),'人工确认分组时排除')
++                    ON CONFLICT DO NOTHING`, excluded, kept); err != nil {
++					return err
++				}
++			}
++		}
++		if suggestionID > 0 {
++			if _, err := tx.Exec(`UPDATE finding_case_suggestions SET state='accepted' WHERE id=$1 AND state='pending'`, suggestionID); err != nil {
++				return err
++			}
++		}
++		return sweepFindingCaseSuggestions(tx, taskID)
++	})
++	return cid, err
++}
++
++// sweepFindingCaseSuggestions reconciles pending cards after a merge or veto.
++// Cross-task member rows are ignored so a malformed legacy row cannot leak into
++// a task's suggestions.
++func sweepFindingCaseSuggestions(tx *sql.Tx, taskID int64) error {
++	if _, err := tx.Exec(`UPDATE finding_case_suggestions s SET state='accepted'
++        WHERE s.task_id=$1 AND s.state='pending'
++          AND (SELECT count(*) FROM finding_case_suggestion_members sm
++               WHERE sm.suggestion_id=s.id
++                 AND EXISTS (SELECT 1 FROM findings f WHERE f.id=sm.finding_id AND f.task_id=s.task_id)) >= 2
++          AND (SELECT count(*) FROM finding_case_suggestion_members sm
++               JOIN findings f ON f.id=sm.finding_id AND f.task_id=s.task_id
++               JOIN finding_case_members cm ON cm.finding_id=sm.finding_id
++               JOIN finding_cases c ON c.id=cm.case_id AND c.active
++               WHERE sm.suggestion_id=s.id) >= 2
++          AND (SELECT count(DISTINCT cm.case_id) FROM finding_case_suggestion_members sm
++               JOIN findings f ON f.id=sm.finding_id AND f.task_id=s.task_id
++               JOIN finding_case_members cm ON cm.finding_id=sm.finding_id
++               JOIN finding_cases c ON c.id=cm.case_id AND c.active
++               WHERE sm.suggestion_id=s.id) = 1
++          AND NOT EXISTS (SELECT 1 FROM finding_case_suggestion_members sm
++                          JOIN findings f ON f.id=sm.finding_id AND f.task_id=s.task_id
++                          LEFT JOIN finding_case_members cm ON cm.finding_id=sm.finding_id
++                          LEFT JOIN finding_cases c ON c.id=cm.case_id AND c.active
++                          WHERE sm.suggestion_id=s.id AND c.id IS NULL)`, taskID); err != nil {
++		return err
++	}
++	_, err := tx.Exec(`UPDATE finding_case_suggestions s SET state='obsolete'
++        WHERE s.task_id=$1 AND s.state='pending' AND (
++          (SELECT count(*) FROM finding_case_suggestion_members sm
++           JOIN findings f ON f.id=sm.finding_id AND f.task_id=s.task_id
++           WHERE sm.suggestion_id=s.id) < 2
++          OR EXISTS (SELECT 1
++                    FROM finding_case_suggestion_members a
++                    JOIN finding_case_suggestion_members b
++                      ON b.suggestion_id=a.suggestion_id AND a.finding_id < b.finding_id
++                    JOIN findings fa ON fa.id=a.finding_id AND fa.task_id=s.task_id
++                    JOIN findings fb ON fb.id=b.finding_id AND fb.task_id=s.task_id
++                    JOIN finding_case_blocks bl ON bl.left_id=a.finding_id AND bl.right_id=b.finding_id
++                    WHERE a.suggestion_id=s.id))`, taskID)
++	return err
++}
++func (d *DB) RemoveFindingCaseMember(ctx context.Context, cid, fid int64, reason string) error {
++	c, err := d.GetFindingCase(cid)
++	if err != nil {
++		return err
++	}
++	if c == nil {
++		return errors.New("归并组不存在")
++	}
++	return d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
++		var origin int64
++		if err := tx.QueryRow(`SELECT origin_task_id FROM finding_cases WHERE id=$1`, cid).Scan(&origin); err != nil {
++			return err
++		}
++		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1)`, int64(5100000000000000)+origin); err != nil {
++			return err
++		}
++		// Deleting a task retains its findings and folder history.
++		var live int64
++		if err := tx.QueryRow(`SELECT id FROM tasks WHERE id=$1 FOR UPDATE`, origin).Scan(&live); err != nil && !errors.Is(err, sql.ErrNoRows) {
++			return err
++		}
++		if c.TaskID != nil {
++			if err := LockTaskEvidenceTx(tx, *c.TaskID); err != nil {
++				return err
++			}
++		}
++		var current int64
++		if err := tx.QueryRow(`SELECT case_id FROM finding_case_members WHERE finding_id=$1`, fid).Scan(&current); err != nil {
++			if errors.Is(err, sql.ErrNoRows) {
++				var removed bool
++				// A repeated removal, or a last member released by dissolution, is idempotent.
++				err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_case_events WHERE case_id=$1 AND finding_ids @> jsonb_build_array($2::bigint))`, cid, fid).Scan(&removed)
++				if err == nil && removed {
++					return nil
++				}
++			}
++			return err
++		}
++		if current != cid {
++			return ErrFindingCaseConflict
++		}
++		if _, err := tx.Exec(`INSERT INTO finding_case_blocks(left_id,right_id,reason) SELECT LEAST($1,finding_id),GREATEST($1,finding_id),$3 FROM finding_case_members WHERE case_id=$2 AND finding_id<>$1 ON CONFLICT DO NOTHING`, fid, cid, reason); err != nil {
++			return err
++		}
++		if _, err := tx.Exec(`INSERT INTO finding_case_events(case_id,action,actor,reason,finding_ids) VALUES($1,'detach','human',$2,jsonb_build_array($3::bigint))`, cid, reason, fid); err != nil {
++			return err
++		}
++		if _, err := tx.Exec(`DELETE FROM finding_case_members WHERE case_id=$1 AND finding_id=$2`, cid, fid); err != nil {
++			return err
++		}
++		return sweepFindingCaseSuggestions(tx, origin)
++	})
++}
++func (d *DB) UpdateFindingCaseReport(ctx context.Context, cid, version int64, title, report, severity, reason string) error {
++	if !ValidSeverity(severity) || strings.TrimSpace(report) == "" || strings.TrimSpace(reason) == "" || strings.TrimSpace(title) == "" || len(report) > 256<<10 || len(title) > 500 || len(reason) > 8000 {
++		return errors.New("完整报告、名称、有效等级和评级依据必填")
++	}
++	return d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
++		var owner sql.NullInt64
++		if err := tx.QueryRow(`SELECT task_id FROM finding_cases WHERE id=$1`, cid).Scan(&owner); err != nil {
++			return err
++		}
++		if owner.Valid {
++			if err := LockTaskEvidenceTx(tx, owner.Int64); err != nil {
++				return err
++			}
++		}
++		c, err := scanCase(tx.QueryRow(`SELECT `+caseColumns+` FROM finding_cases c WHERE id=$1 FOR UPDATE`, cid))
++		if err != nil {
++			return err
++		}
++		if !c.Active || c.Version != version {
++			return ErrFindingCaseConflict
++		}
++		if c.Title == title && c.Report == report && c.Severity == severity && c.SeverityReason == reason && c.ReportVersion == version {
++			return nil
++		}
++		_, err = tx.Exec(`UPDATE finding_cases SET title=$2,report=$3,severity=$4,severity_reason=$5,report_version=$6 WHERE id=$1`, cid, title, report, severity, reason, version)
++		if err != nil {
++			return err
++		}
++		_, err = tx.Exec(`INSERT INTO finding_case_events(case_id,action,actor,reason) VALUES($1,'report_updated','reporter',$2)`, cid, "统一报告已更新；评级依据："+reason)
++		return err
++	})
++}
++
++type suggestionQuery interface {
++	Query(string, ...any) (*sql.Rows, error)
++}
++
++// suggestionMembers reads only surviving members in the suggestion's task. The
++// anchor fallback keeps rows created by older binaries resolvable if a database
++// was upgraded before the idempotent backfill ran.
++func suggestionMembers(q suggestionQuery, suggestionID, taskID int64) ([]int64, error) {
++	rows, err := q.Query(`SELECT sm.finding_id
++        FROM finding_case_suggestion_members sm
++        JOIN findings f ON f.id=sm.finding_id AND f.task_id=$2
++        WHERE sm.suggestion_id=$1 ORDER BY sm.finding_id`, suggestionID, taskID)
++	if err != nil {
++		return nil, err
++	}
++	ids := []int64{}
++	for rows.Next() {
++		var id int64
++		if err := rows.Scan(&id); err != nil {
++			rows.Close()
++			return nil, err
++		}
++		ids = append(ids, id)
++	}
++	err = rows.Err()
++	rows.Close()
++	if err != nil {
++		return nil, err
++	}
++	if len(ids) > 0 {
++		return ids, nil
++	}
++	rows, err = q.Query(`SELECT x.finding_id FROM (
++            SELECT s.left_id AS finding_id FROM finding_case_suggestions s WHERE s.id=$1
++            UNION SELECT s.right_id FROM finding_case_suggestions s WHERE s.id=$1
++        ) x JOIN findings f ON f.id=x.finding_id AND f.task_id=$2 ORDER BY x.finding_id`, suggestionID, taskID)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	for rows.Next() {
++		var id int64
++		if err := rows.Scan(&id); err != nil {
++			return nil, err
++		}
++		ids = append(ids, id)
++	}
++	return ids, rows.Err()
++}
++
++// SuggestFindingCase stores a pending group of 2..20 same-task findings. It
++// refreshes an exact group, reuses a pending superset, and supersedes strict
++// subsets while holding the task advisory lock.
++func (d *DB) SuggestFindingCase(ctx context.Context, taskID int64, findingIDs []int64, title, reason string) (int64, error) {
++	if strings.TrimSpace(title) == "" || strings.TrimSpace(reason) == "" || len(title) > 500 || len(reason) > 8000 {
++		return 0, errors.New("建议需要名称和具体证据理由")
++	}
++	if len(findingIDs) > 20 {
++		return 0, errors.New("疑似重复分组最多20条记录")
++	}
++	seen := make(map[int64]bool, len(findingIDs))
++	for _, fid := range findingIDs {
++		if seen[fid] {
++			return 0, errors.New("疑似重复分组中的记录编号必须唯一")
++		}
++		seen[fid] = true
++	}
++	ids, err := sortedFindingIDs(findingIDs)
++	if err != nil {
++		return 0, err
++	}
++	var suggestionID int64
++	err = d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
++		if err := lockCaseTask(tx, taskID); err != nil {
++			return err
++		}
++		caseIDs := map[int64]bool{}
++		sameActiveCase := true
++		var firstCase int64
++		for _, fid := range ids {
++			var tid sql.NullInt64
++			var cid int64
++			if err := tx.QueryRow(`SELECT f.task_id,COALESCE(CASE WHEN c.active THEN m.case_id ELSE 0 END,0)
++				FROM findings f LEFT JOIN finding_case_members m ON m.finding_id=f.id
++                LEFT JOIN finding_cases c ON c.id=m.case_id WHERE f.id=$1`, fid).Scan(&tid, &cid); err != nil {
++				return err
++			}
++			if !tid.Valid || tid.Int64 != taskID {
++				return errors.New("只能建议同一任务的归并")
++			}
++			if cid == 0 {
++				sameActiveCase = false
++			} else if firstCase == 0 {
++				firstCase = cid
++				caseIDs[cid] = true
++			} else if firstCase != cid {
++				sameActiveCase = false
++			}
++		}
++		if sameActiveCase && firstCase > 0 && len(caseIDs) == 1 {
++			return errors.New("已在同一文件夹")
++		}
++
++		raw, _ := json.Marshal(ids)
++		rows, err := tx.Query(`SELECT left_id,right_id FROM finding_case_blocks
++            WHERE left_id IN (SELECT value::bigint FROM jsonb_array_elements_text($1::jsonb))
++              AND right_id IN (SELECT value::bigint FROM jsonb_array_elements_text($1::jsonb))
++            ORDER BY left_id,right_id`, string(raw))
++		if err != nil {
++			return err
++		}
++		blocked := []string{}
++		for rows.Next() {
++			var left, right int64
++			if err := rows.Scan(&left, &right); err != nil {
++				rows.Close()
++				return err
++			}
++			blocked = append(blocked, fmt.Sprintf("#%d/#%d", left, right))
++		}
++		err = rows.Err()
++		rows.Close()
++		if err != nil {
++			return err
++		}
++		if len(blocked) > 0 {
++			return fmt.Errorf("人工已否决这些记录的归并：%s；请去掉其中一方后重新提交", strings.Join(blocked, "、"))
++		}
++
++		type pendingGroup struct {
++			id      int64
++			members []int64
++			title   string
++			reason  string
++		}
++		rows, err = tx.Query(`SELECT id,title,reason FROM finding_case_suggestions
++            WHERE task_id=$1 AND state='pending' ORDER BY id`, taskID)
++		if err != nil {
++			return err
++		}
++		groups := []pendingGroup{}
++		for rows.Next() {
++			var g pendingGroup
++			if err := rows.Scan(&g.id, &g.title, &g.reason); err != nil {
++				rows.Close()
++				return err
++			}
++			groups = append(groups, g)
++		}
++		err = rows.Err()
++		rows.Close()
++		if err != nil {
++			return err
++		}
++		for i := range groups {
++			groups[i].members, err = suggestionMembers(tx, groups[i].id, taskID)
++			if err != nil {
++				return err
++			}
++		}
++		want := map[int64]bool{}
++		for _, fid := range ids {
++			want[fid] = true
++		}
++		contains := func(group []int64, set map[int64]bool) bool {
++			for _, fid := range group {
++				if !set[fid] {
++					return false
++				}
++			}
++			return true
++		}
++		exact, superset := int64(0), int64(0)
++		supersede := []int64{}
++		for _, g := range groups {
++			gm := map[int64]bool{}
++			for _, fid := range g.members {
++				gm[fid] = true
++			}
++			switch {
++			case len(g.members) == len(ids) && contains(ids, gm) && contains(g.members, want):
++				if exact == 0 {
++					exact = g.id
++				} else {
++					supersede = append(supersede, g.id)
++				}
++			case len(g.members) > len(ids) && contains(ids, gm):
++				if superset == 0 {
++					superset = g.id
++				}
++			case len(g.members) < len(ids) && contains(g.members, want):
++				supersede = append(supersede, g.id)
++			}
++		}
++		for _, sid := range supersede {
++			if _, err := tx.Exec(`UPDATE finding_case_suggestions SET state='superseded' WHERE id=$1 AND state='pending'`, sid); err != nil {
++				return err
++			}
++		}
++		if exact > 0 {
++			suggestionID = exact
++			_, err = tx.Exec(`UPDATE finding_case_suggestions SET title=$2,reason=$3 WHERE id=$1`, exact, title, reason)
++			return err
++		}
++		if superset > 0 {
++			suggestionID = superset
++			return nil
++		}
++		if err := tx.QueryRow(`INSERT INTO finding_case_suggestions(task_id,left_id,right_id,title,reason)
++            VALUES($1,$2,$3,$4,$5) RETURNING id`, taskID, ids[0], ids[1], title, reason).Scan(&suggestionID); err != nil {
++			return err
++		}
++		for _, fid := range ids {
++			if _, err := tx.Exec(`INSERT INTO finding_case_suggestion_members(suggestion_id,finding_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, suggestionID, fid); err != nil {
++				return err
++			}
++		}
++		return nil
++	})
++	return suggestionID, err
++}
++
++func (d *DB) FindingCaseSuggestions(taskID int64) ([]FindingCaseSuggestion, error) {
++	rows, err := d.Query(`SELECT id,task_id,left_id,right_id,title,reason,state
++        FROM finding_case_suggestions WHERE state='pending' AND ($1::bigint=0 OR task_id=$1) ORDER BY id DESC`, taskID)
++	if err != nil {
++		return nil, err
++	}
++	items := []FindingCaseSuggestion{}
++	for rows.Next() {
++		var s FindingCaseSuggestion
++		if err := rows.Scan(&s.ID, &s.TaskID, &s.LeftID, &s.RightID, &s.Title, &s.Reason, &s.State); err != nil {
++			rows.Close()
++			return nil, err
++		}
++		items = append(items, s)
++	}
++	err = rows.Err()
++	rows.Close()
++	if err != nil {
++		return nil, err
++	}
++	out := []FindingCaseSuggestion{}
++	for _, s := range items {
++		ids, err := suggestionMembers(d, s.ID, s.TaskID)
++		if err != nil {
++			return nil, err
++		}
++		if len(ids) < 2 {
++			continue
++		}
++		s.LeftID, s.RightID = ids[0], ids[1]
++		for _, fid := range ids {
++			s.FindingIDs = append(s.FindingIDs, strconv.FormatInt(fid, 10))
++		}
++		out = append(out, s)
++	}
++	return out, nil
++}
++
++func (d *DB) ResolveFindingCaseSuggestion(ctx context.Context, id int64, accept bool, exclude []int64) (int64, error) {
++	var s FindingCaseSuggestion
++	if err := d.QueryRow(`SELECT task_id,title,reason,state FROM finding_case_suggestions WHERE id=$1`, id).Scan(&s.TaskID, &s.Title, &s.Reason, &s.State); err != nil {
++		return 0, err
++	}
++	if s.State != "pending" {
++		return 0, ErrFindingCaseConflict
++	}
++	members, err := suggestionMembers(d, id, s.TaskID)
++	if err != nil {
++		return 0, err
++	}
++	if len(members) < 2 {
++		return 0, errors.New("疑似重复分组成员不足")
++	}
++	memberSet := map[int64]bool{}
++	for _, fid := range members {
++		memberSet[fid] = true
++	}
++	excludeSet := map[int64]bool{}
++	for _, fid := range exclude {
++		if !memberSet[fid] {
++			return 0, fmt.Errorf("排除记录 #%d 不属于该分组", fid)
++		}
++		excludeSet[fid] = true
++	}
++	kept := []int64{}
++	for _, fid := range members {
++		if !excludeSet[fid] {
++			kept = append(kept, fid)
++		}
++	}
++	if accept {
++		if len(kept) < 2 {
++			return 0, errors.New("至少保留两条记录")
++		}
++		return d.mergeFindingCase(ctx, s.TaskID, kept, s.Title, s.Reason, "human", id, exclude)
++	}
++	if len(exclude) > 0 {
++		return 0, errors.New("否决分组时不能排除记录")
++	}
++	return 0, d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
++		if err := lockCaseTask(tx, s.TaskID); err != nil {
++			return err
++		}
++		var state string
++		if err := tx.QueryRow(`SELECT state FROM finding_case_suggestions WHERE id=$1 FOR UPDATE`, id).Scan(&state); err != nil {
++			return err
++		}
++		if state != "pending" {
++			return ErrFindingCaseConflict
++		}
++		members, err := suggestionMembers(tx, id, s.TaskID)
++		if err != nil {
++			return err
++		}
++		for i := 0; i < len(members); i++ {
++			for j := i + 1; j < len(members); j++ {
++				var leftCase, rightCase sql.NullInt64
++				if err := tx.QueryRow(`SELECT m.case_id FROM finding_case_members m JOIN finding_cases c ON c.id=m.case_id AND c.active WHERE m.finding_id=$1`, members[i]).Scan(&leftCase); err != nil && !errors.Is(err, sql.ErrNoRows) {
++					return err
++				}
++				if err := tx.QueryRow(`SELECT m.case_id FROM finding_case_members m JOIN finding_cases c ON c.id=m.case_id AND c.active WHERE m.finding_id=$1`, members[j]).Scan(&rightCase); err != nil && !errors.Is(err, sql.ErrNoRows) {
++					return err
++				}
++				if leftCase.Valid && rightCase.Valid && leftCase.Int64 == rightCase.Int64 {
++					continue
++				}
++				if _, err := tx.Exec(`INSERT INTO finding_case_blocks(left_id,right_id,reason)
++                    VALUES(LEAST($1::bigint,$2::bigint),GREATEST($1::bigint,$2::bigint),'人工否决') ON CONFLICT DO NOTHING`, members[i], members[j]); err != nil {
++					return err
++				}
++			}
++		}
++		if _, err := tx.Exec(`UPDATE finding_case_suggestions SET state='rejected' WHERE id=$1`, id); err != nil {
++			return err
++		}
++		return sweepFindingCaseSuggestions(tx, s.TaskID)
++	})
++}
++
++type FindingDistinctStats struct {
++	Total      int `json:"total"`
++	Reports    int `json:"reports"`
++	Critical   int `json:"critical"`
++	High       int `json:"high"`
++	Medium     int `json:"medium"`
++	Low        int `json:"low"`
++	Unassessed int `json:"unassessed"`
++}
++
++func (d *DB) DistinctFindingStats(taskID string) (*FindingDistinctStats, error) {
++	filter := FindingFilter{TaskID: taskID}
++	where, args := filter.where()
++	s := new(FindingDistinctStats)
++	err := d.QueryRow(`WITH observations AS (SELECT f.id,f.severity,COALESCE(m.case_id,0) cid FROM findings f LEFT JOIN tasks t ON t.id=f.task_id LEFT JOIN finding_case_members m ON m.finding_id=f.id`+where+`), defects AS (SELECT severity FROM observations WHERE cid=0 UNION ALL SELECT c.severity FROM finding_cases c WHERE c.id IN(SELECT cid FROM observations WHERE cid>0)) SELECT count(*),(SELECT count(*) FROM observations),count(*) FILTER(WHERE severity='critical'),count(*) FILTER(WHERE severity='high'),count(*) FILTER(WHERE severity='medium'),count(*) FILTER(WHERE severity='low'),count(*) FILTER(WHERE severity='') FROM defects`, args...).Scan(&s.Total, &s.Reports, &s.Critical, &s.High, &s.Medium, &s.Low, &s.Unassessed)
++	return s, err
++}
++
++// Compact candidate pages exclude PoC/report bodies and do not treat severity as identity.
++func (d *DB) FindingCaseCandidates(fid int64, page, size int, scope ...[]int64) ([]map[string]any, int, int, error) {
++	f, err := d.FindingCaseSummary(fid)
++	if err != nil {
++		return nil, 0, 0, err
++	}
++	if f == nil || f.TaskID == nil {
++		return nil, 0, 0, errors.New("漏洞任务不可用")
++	}
++	if page < 1 {
++		page = 1
++	}
++	if size < 1 || size > 100 {
++		size = 20
++	}
++	assets, _ := json.Marshal(f.AssetIDs)
++	if f.AssetIDs == nil {
++		assets = []byte("[]")
++	}
++	// Type/asset/name only retrieve candidates; the Reporter must still prove the root cause.
++	where := ` WHERE f.task_id=$1 AND f.id<>$2 AND NOT EXISTS(SELECT 1 FROM finding_case_blocks b WHERE b.left_id=LEAST(f.id,$2::bigint) AND b.right_id=GREATEST(f.id,$2::bigint))
++      AND ((trim($3::text)<>'' AND lower(f.vulnclass)=lower($3)) OR (trim($4::text)<>'' AND lower(f.name)=lower($4))
++        OR EXISTS(SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(f.asset_ids,'null'::jsonb),'[]'::jsonb)) a WHERE a.value IN(SELECT value FROM jsonb_array_elements($5::jsonb))))`
++	args := []any{*f.TaskID, fid, f.VulnClass, f.Name, string(assets)}
++	if len(scope) > 0 {
++		raw, err := json.Marshal(scope[0])
++		if err != nil {
++			return nil, 0, 0, err
++		}
++		where += ` AND f.id IN (SELECT jsonb_array_elements_text($6::jsonb)::bigint)`
++		args = append(args, string(raw))
++	}
++	classHit := `(trim(f.vulnclass)<>'' AND lower(f.vulnclass)=lower($3))`
++	assetHit := `EXISTS(SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(f.asset_ids,'null'::jsonb),'[]'::jsonb)) a WHERE a.value IN (SELECT value FROM jsonb_array_elements($5::jsonb)))`
++	nameHit := `(trim(f.name)<>'' AND lower(f.name)=lower($4))`
++	scoreExpr := fmt.Sprintf(`(CASE WHEN %s THEN 2 ELSE 0 END + CASE WHEN %s THEN 2 ELSE 0 END + CASE WHEN %s THEN 1 ELSE 0 END + CASE WHEN (%s AND %s) THEN 3 ELSE 0 END)`, classHit, assetHit, nameHit, classHit, assetHit)
++	strongExpr := fmt.Sprintf(`(%s AND %s)`, classHit, assetHit)
++	base := `WITH candidates AS (SELECT f.id,f.name,f.vulnclass,f.severity,left(f.summary,400) AS summary,f.asset_ids,
++        COALESCE(m.case_id,0) AS case_id,
++        ` + scoreExpr + ` AS score,
++        ` + strongExpr + ` AS strong,
++        ARRAY_REMOVE(ARRAY[
++            CASE WHEN ` + classHit + ` THEN '同漏洞类型' END,
++            CASE WHEN ` + assetHit + ` THEN '资产重叠' END,
++            CASE WHEN ` + nameHit + ` THEN '同名称' END
++        ]::text[], NULL) AS hit_reasons
++        FROM findings f LEFT JOIN finding_case_members m ON m.finding_id=f.id` + where + `)`
++	var total, strongTotal int
++	if err := d.QueryRow(base+` SELECT count(*),count(*) FILTER(WHERE strong) FROM candidates`, args...).Scan(&total, &strongTotal); err != nil {
++		return nil, 0, 0, err
++	}
++	args = append(args, size, (page-1)*size)
++	rows, err := d.Query(base+fmt.Sprintf(` SELECT id,name,vulnclass,severity,summary,asset_ids,case_id,score,strong,to_json(hit_reasons)
++        FROM candidates ORDER BY score DESC,id DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
++	if err != nil {
++		return nil, 0, 0, err
++	}
++	defer rows.Close()
++	out := []map[string]any{}
++	for rows.Next() {
++		var id, cid, score int64
++		var name, class, severity, summary string
++		var assetIDs json.RawMessage
++		var strong bool
++		var hitReasonsRaw json.RawMessage
++		if err := rows.Scan(&id, &name, &class, &severity, &summary, &assetIDs, &cid, &score, &strong, &hitReasonsRaw); err != nil {
++			return nil, 0, 0, err
++		}
++		var hitReasons []string
++		if err := json.Unmarshal(hitReasonsRaw, &hitReasons); err != nil {
++			return nil, 0, 0, err
++		}
++		tier := "weak"
++		if strong {
++			tier = "strong"
++		}
++		out = append(out, map[string]any{"finding_id": strconv.FormatInt(id, 10), "name": name, "vulnclass": class, "severity": severity, "summary": summary, "asset_ids": assetIDs, "case_id": strconv.FormatInt(cid, 10), "score": int(score), "hit_reasons": hitReasons, "tier": tier})
++	}
++	return out, total, strongTotal, rows.Err()
++}
++
++// Batch task-list counters avoid an additional database round trip per task.
++func (d *DB) DistinctFindingStatsByTask() (map[string]*FindingDistinctStats, error) {
++	rows, err := d.Query(`WITH observations AS (
++        SELECT f.task_id,CASE WHEN m.case_id IS NULL THEN 'f:'||f.id ELSE 'c:'||m.case_id END entity,
++        CASE WHEN m.case_id IS NULL THEN f.severity ELSE c.severity END severity
++        FROM findings f LEFT JOIN finding_case_members m ON m.finding_id=f.id LEFT JOIN finding_cases c ON c.id=m.case_id WHERE f.task_id IS NOT NULL)
++        SELECT task_id,count(DISTINCT entity),count(*),
++          count(DISTINCT entity) FILTER(WHERE severity='critical'),count(DISTINCT entity) FILTER(WHERE severity='high'),
++          count(DISTINCT entity) FILTER(WHERE severity='medium'),count(DISTINCT entity) FILTER(WHERE severity='low'),
++          count(DISTINCT entity) FILTER(WHERE severity='') FROM observations GROUP BY task_id`)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	out := map[string]*FindingDistinctStats{}
++	for rows.Next() {
++		var id int64
++		s := new(FindingDistinctStats)
++		if err := rows.Scan(&id, &s.Total, &s.Reports, &s.Critical, &s.High, &s.Medium, &s.Low, &s.Unassessed); err != nil {
++			return nil, err
++		}
++		out[strconv.FormatInt(id, 10)] = s
++	}
++	return out, rows.Err()
++}
++
++// Folder rows and candidate searches omit PoC bodies. The original table can
++// request evidence for ungrouped rows without fetching report bodies.
++func (d *DB) FindingCaseSummary(id int64, originalRow ...bool) (*DBFinding, error) {
++	cols := strings.Replace(findingSelectCols, "f.evidence,", "''::text,", 1)
++	if len(originalRow) > 0 && originalRow[0] {
++		cols = findingSelectCols
++	}
++	rows, err := d.Query(`SELECT `+cols+` FROM findings f LEFT JOIN tasks t ON t.id=f.task_id WHERE f.id=$1`, id)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	fs, err := scanFindings(rows)
++	if err != nil || len(fs) == 0 {
++		return nil, err
++	}
++	return fs[0], nil
++}
++
++// FindingCaseListContext contains bounded metadata for collapsed folder rows.
++// Reports and member evidence are still fetched only when opened.
++type FindingCaseListContext struct {
++	TaskName        string
++	TaskDescription string
++	AssetIDs        []int64
++	AssetCount      int
++	LastFoundAt     time.Time
++}
++
++func (d *DB) FindingCaseListContexts(ids []int64) (map[int64]FindingCaseListContext, error) {
++	result := map[int64]FindingCaseListContext{}
++	if len(ids) == 0 {
++		return result, nil
++	}
++	raw, err := json.Marshal(ids)
++	if err != nil {
++		return nil, err
++	}
++	rows, err := d.Query(`SELECT c.id,COALESCE(t.name,''),COALESCE(t.description,''),
++    COALESCE((SELECT MAX(f.created_at) FROM finding_case_members m JOIN findings f ON f.id=m.finding_id WHERE m.case_id=c.id),c.created_at),
++    COALESCE((SELECT jsonb_agg(v.id ORDER BY v.id) FROM (
++        SELECT DISTINCT a.id FROM finding_case_members m JOIN findings f ON f.id=m.finding_id
++        CROSS JOIN LATERAL jsonb_array_elements_text(f.asset_ids) e(v) JOIN assets a ON a.id=e.v::bigint
++        WHERE m.case_id=c.id ORDER BY a.id LIMIT 4) v),'[]'::jsonb),
++    (SELECT COUNT(DISTINCT a.id) FROM finding_case_members m JOIN findings f ON f.id=m.finding_id
++        CROSS JOIN LATERAL jsonb_array_elements_text(f.asset_ids) e(v) JOIN assets a ON a.id=e.v::bigint WHERE m.case_id=c.id)
++    FROM finding_cases c LEFT JOIN tasks t ON t.id=c.task_id
++    WHERE c.id IN (SELECT jsonb_array_elements_text($1::jsonb)::bigint)`, string(raw))
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	for rows.Next() {
++		var id int64
++		var c FindingCaseListContext
++		var assets []byte
++		if err := rows.Scan(&id, &c.TaskName, &c.TaskDescription, &c.LastFoundAt, &assets, &c.AssetCount); err != nil {
++			return nil, err
++		}
++		if err := json.Unmarshal(assets, &c.AssetIDs); err != nil {
++			return nil, err
++		}
++		result[id] = c
++	}
++	return result, rows.Err()
++}
++func (d *DB) MatchingFindingReportCount(filter FindingFilter) (int, error) {
++	filter, err := d.applyAssetScope(filter)
++	if err != nil {
++		return 0, err
++	}
++	where, args := filter.where()
++	var n int
++	err = d.QueryRow(`SELECT COUNT(*) FROM findings f LEFT JOIN tasks t ON t.id=f.task_id`+where, args...).Scan(&n)
++	return n, err
++}
+diff --git a/db/finding_cases_archive.go b/db/finding_cases_archive.go
+new file mode 100644
+index 00000000..d21b5983
+--- /dev/null
++++ b/db/finding_cases_archive.go
+@@ -0,0 +1,157 @@
++package db
++
++import (
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"fmt"
++)
++
++var findingCaseArchiveTables = []string{"finding_cases", "finding_case_members", "finding_case_events", "finding_case_suggestions", "finding_case_suggestion_members", "finding_case_blocks"}
++
++func restoreFindingCasesTx(tx *sql.Tx, snapshot *TaskArchiveSnapshot) error {
++	if snapshot.FormatVersion < 5 {
++		for _, table := range findingCaseArchiveTables {
++			if rawRowCount(snapshot.Tables[table]) > 0 {
++				return errors.New("legacy archive cannot contain finding cases")
++			}
++		}
++		return nil
++	}
++	decoded := map[string][]map[string]any{}
++	for _, table := range findingCaseArchiveTables {
++		raw, exists := snapshot.Tables[table]
++		if !exists {
++			return fmt.Errorf("archive missing %s", table)
++		}
++		rows, err := decodeArchiveRows(raw)
++		if err != nil {
++			return err
++		}
++		decoded[table] = rows
++	}
++	findings := map[int64]bool{}
++	rows, err := decodeArchiveRows(snapshot.Tables["findings"])
++	if err != nil {
++		return err
++	}
++	for _, row := range rows {
++		id, ok := jsonInt64(row["id"])
++		task, owned := jsonInt64(row["task_id"])
++		if !ok || id <= 0 || !owned || task != snapshot.TaskID {
++			return errors.New("archived finding crosses task ownership")
++		}
++		findings[id] = true
++		if raw, exists := row["reproduction"]; exists && raw != nil {
++			data, err := json.Marshal(raw)
++			if err != nil {
++				return err
++			}
++			var reproduction Reproduction
++			if json.Unmarshal(data, &reproduction) != nil || reproduction.Validate() != nil {
++				return ErrReproduction
++			}
++		}
++	}
++	cases := map[int64]bool{}
++	for _, row := range decoded["finding_cases"] {
++		id, ok := jsonInt64(row["id"])
++		task, owned := jsonInt64(row["task_id"])
++		origin, originOK := jsonInt64(row["origin_task_id"])
++		if !ok || id <= 0 || cases[id] || !owned || task != snapshot.TaskID || !originOK || origin != snapshot.TaskID {
++			return errors.New("archived case crosses task ownership")
++		}
++		cases[id] = true
++	}
++	members := map[int64]bool{}
++	for _, row := range decoded["finding_case_members"] {
++		fid, _ := jsonInt64(row["finding_id"])
++		cid, _ := jsonInt64(row["case_id"])
++		if !findings[fid] || !cases[cid] || members[fid] {
++			return errors.New("archived case member crosses task ownership")
++		}
++		members[fid] = true
++	}
++	for _, row := range decoded["finding_case_events"] {
++		cid, _ := jsonInt64(row["case_id"])
++		if !cases[cid] {
++			return errors.New("archived case event crosses task ownership")
++		}
++		refs, ok := row["finding_ids"].([]any)
++		if !ok {
++			return errors.New("invalid archived case event references")
++		}
++		// Historical events may reference a deleted original finding. They are
++		// audit text, not links granting access to an unrelated live finding.
++		for _, value := range refs {
++			if id, ok := jsonInt64(value); !ok || id <= 0 {
++				return errors.New("invalid archived case event finding ID")
++			}
++		}
++	}
++	suggestions := map[int64]bool{}
++	for _, row := range decoded["finding_case_suggestions"] {
++		id, ok := jsonInt64(row["id"])
++		task, owned := jsonInt64(row["task_id"])
++		left, _ := jsonInt64(row["left_id"])
++		right, _ := jsonInt64(row["right_id"])
++		if !ok || id <= 0 || suggestions[id] || !owned || task != snapshot.TaskID || !findings[left] || !findings[right] {
++			return errors.New("archived suggestion crosses task ownership")
++		}
++		suggestions[id] = true
++	}
++	for _, row := range decoded["finding_case_suggestion_members"] {
++		sid, _ := jsonInt64(row["suggestion_id"])
++		fid, _ := jsonInt64(row["finding_id"])
++		if !suggestions[sid] || !findings[fid] {
++			return errors.New("archived suggestion member crosses task ownership")
++		}
++	}
++	for _, row := range decoded["finding_case_blocks"] {
++		left, _ := jsonInt64(row["left_id"])
++		right, _ := jsonInt64(row["right_id"])
++		if !findings[left] || !findings[right] {
++			return errors.New("archived human veto crosses task ownership")
++		}
++	}
++	for _, table := range findingCaseArchiveTables {
++		if err := insertArchiveRows(tx, table, snapshot.Tables[table]); err != nil {
++			return fmt.Errorf("restore %s: %w", table, err)
++		}
++	}
++	// IDs remain reserved across compaction, and restoration never moves a
++	// sequence backwards when other live tasks have created new cases/events.
++	for _, table := range []string{"finding_cases", "finding_case_events", "finding_case_suggestions"} {
++		if len(decoded[table]) == 0 {
++			continue
++		}
++		_, err := tx.Exec(`SELECT setval(pg_get_serial_sequence('` + table + `','id'),GREATEST(COALESCE((SELECT max(id) FROM ` + table + `),0),nextval(pg_get_serial_sequence('` + table + `','id')),1),true)`)
++		if err != nil {
++			return err
++		}
++	}
++	// Once traffic snapshots are restored, validate every structured reference
++	// against the finding's own bindings without bumping any evidence version.
++	for _, row := range rows {
++		raw, exists := row["reproduction"]
++		if !exists || raw == nil {
++			continue
++		}
++		data, _ := json.Marshal(raw)
++		var reproduction Reproduction
++		_ = json.Unmarshal(data, &reproduction)
++		fid, _ := jsonInt64(row["id"])
++		for _, step := range reproduction.Steps {
++			for _, ref := range step.TrafficIDs {
++				var bound bool
++				if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_traffic_bindings b JOIN traffic_evidence_snapshots s ON s.id=b.snapshot_id WHERE b.finding_id=$1 AND s.source_traffic_id=$2)`, fid, ref).Scan(&bound); err != nil {
++					return err
++				}
++				if !bound {
++					return ErrReproduction
++				}
++			}
++		}
++	}
++	return nil
++}
+diff --git a/db/finding_cases_test.go b/db/finding_cases_test.go
+new file mode 100644
+index 00000000..f54c3379
+--- /dev/null
++++ b/db/finding_cases_test.go
+@@ -0,0 +1,600 @@
++package db
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"reflect"
++	"strings"
++	"sync"
++	"testing"
++)
++
++func caseTestDB(t *testing.T) (*DB, *Task, []int64) {
++	t.Helper()
++	d, err := Open(testDSN(t))
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { d.Close() })
++	task, err := d.CreateTask("case integration", "goal", nil, 0, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	ids := []int64{}
++	for _, sev := range []string{"high", "medium", "low", "high"} {
++		id, err := d.AddFinding(task.ID, 0, "IDOR", "order access", sev, "GET /orders/{id}", "original PoC "+sev, "worker", nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		ids = append(ids, id)
++	}
++	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM findings WHERE task_id=$1`, task.ID); _ = d.DeleteTask(task.ID) })
++	return d, task, ids
++}
++func TestFindingCaseMergePreservesRecordsAndVersions(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	id, err := d.MergeFindingCase(ctx, task.ID, ids[:3], "订单越权", "同一接口同一权限检查缺失", "reporter")
++	if err != nil {
++		t.Fatal(err)
++	}
++	c, err := d.GetFindingCase(id)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if c.Count != 3 || c.High != 1 || c.Medium != 1 || c.Low != 1 {
++		t.Fatalf("counts %+v", c)
++	}
++	stats, err := d.DistinctFindingStats(fmt.Sprint(task.ID))
++	if err != nil {
++		t.Fatal(err)
++	}
++	batch, err := d.DistinctFindingStatsByTask()
++	if err != nil || batch[fmt.Sprint(task.ID)] == nil || *batch[fmt.Sprint(task.ID)] != *stats {
++		t.Fatalf("batch stats %+v %v", batch, err)
++	}
++	if stats.Total != 2 || stats.Reports != 4 || stats.Unassessed != 1 {
++		t.Fatalf("stats %+v", stats)
++	}
++	again, err := d.MergeFindingCase(ctx, task.ID, ids[:3], "same", "same", "reporter")
++	if err != nil || again != id {
++		t.Fatalf("idempotency %d %v", again, err)
++	}
++	same, _ := d.GetFindingCase(id)
++	if same.Version != c.Version {
++		t.Fatal("idempotent merge invalidated report")
++	}
++	if err := d.UpdateFindingCaseReport(ctx, id, c.Version, "订单越权", "complete PoC", "high", "verified sensitive data"); err != nil {
++		t.Fatal(err)
++	}
++	for i, fid := range ids[:3] {
++		f, err := d.GetFinding(fid)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if f.Severity != []string{"high", "medium", "low"}[i] || f.Evidence == "" || f.Status != FindingPending {
++			t.Fatalf("original overwritten %+v", f)
++		}
++	}
++	if _, err := d.Exec(`UPDATE findings SET evidence='new proof' WHERE id=$1`, ids[1]); err != nil {
++		t.Fatal(err)
++	}
++	if err := d.UpdateFindingCaseReport(ctx, id, c.Version, "x", "stale", "low", "x"); err != ErrFindingCaseConflict {
++		t.Fatalf("stale accepted %v", err)
++	}
++	if err := d.RemoveFindingCaseMember(ctx, id, ids[1], "different cause"); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.MergeFindingCase(ctx, task.ID, ids[:3], "x", "x", "reporter"); err == nil {
++		t.Fatal("human veto ignored")
++	}
++	if err := d.RemoveFindingCaseMember(ctx, id, ids[2], "undo"); err != nil {
++		t.Fatal(err)
++	}
++	c, _ = d.GetFindingCase(id)
++	if c.Active {
++		t.Fatal("singleton remains group")
++	}
++	for _, fid := range ids[:3] {
++		g, err := d.FindingCaseID(fid)
++		if err != nil || g != 0 {
++			t.Fatalf("dangling membership %d %v", g, err)
++		}
++	}
++}
++func TestFindingCaseScopeSuggestionsAndDeletion(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	other, err := d.CreateTask("other", "goal", nil, 0, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer d.DeleteTask(other.ID)
++	fid, err := d.AddFinding(other.ID, 0, "IDOR", "other", "high", "same", "poc", "worker", nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer d.Exec(`DELETE FROM findings WHERE id=$1`, fid)
++	if _, err := d.MergeFindingCase(ctx, task.ID, []int64{ids[0], fid}, "x", "x", "reporter"); err == nil {
++		t.Fatal("cross task accepted")
++	}
++	if _, err := d.SuggestFindingCase(ctx, task.ID, []int64{ids[0], fid}, "x", "x"); err == nil {
++		t.Fatal("cross task suggestion accepted")
++	}
++	sid, err := d.SuggestFindingCase(ctx, task.ID, []int64{ids[0], ids[1]}, "order", "uncertain")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.ResolveFindingCaseSuggestion(ctx, sid, false, nil); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.MergeFindingCase(ctx, task.ID, ids[:2], "x", "x", "reporter"); err == nil {
++		t.Fatal("rejection ignored")
++	}
++	cid, err := d.MergeFindingCase(ctx, task.ID, ids[2:], "x", "proof", "reporter")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.DeleteFinding(ids[3]); err != nil {
++		t.Fatal(err)
++	}
++	c, _ := d.GetFindingCase(cid)
++	if c.Active {
++		t.Fatal("deletion did not dissolve group")
++	}
++	f, err := d.GetFinding(ids[2])
++	if err != nil || f == nil {
++		t.Fatal("surviving finding lost")
++	}
++}
++func TestFindingCaseConcurrentUnion(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	var wg sync.WaitGroup
++	errs := make(chan error, 3)
++	for _, pair := range [][]int64{{ids[0], ids[1]}, {ids[1], ids[2]}, {ids[2], ids[3]}} {
++		pair := pair
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			_, err := d.MergeFindingCase(ctx, task.ID, pair, "orders", "same authorization check", "reporter")
++			errs <- err
++		}()
++	}
++	wg.Wait()
++	close(errs)
++	for err := range errs {
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	group := int64(0)
++	for _, fid := range ids {
++		cid, err := d.FindingCaseID(fid)
++		if err != nil || cid == 0 {
++			t.Fatalf("membership %v", err)
++		}
++		if group != 0 && cid != group {
++			t.Fatal("overlapping parallel groups")
++		}
++		group = cid
++	}
++	c, _ := d.GetFindingCase(group)
++	if c.Count != 4 {
++		t.Fatalf("lost member %+v", c)
++	}
++	rows, total, err := d.ListFindingCases(FindingFilter{TaskID: fmt.Sprint(task.ID), Severity: "low"}, 1, 10)
++	if err != nil || total != 1 || len(rows) != 1 || rows[0].Case.Count != 4 || len(rows[0].MatchedIDs) != 1 {
++		t.Fatalf("filter/aggregation %d %+v %v", total, rows, err)
++	}
++}
++
++func TestFindingCaseTaskDeletionAndRepeatedDetach(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	cid, err := d.MergeFindingCase(ctx, task.ID, ids[:3], "orders", "same missing permission", "reporter")
++	if err != nil {
++		t.Fatal(err)
++	}
++	// A source task can disappear without deleting standalone reports or breaking old links.
++	if err := d.DeleteTask(task.ID); err != nil {
++		t.Fatal(err)
++	}
++	defer func() {
++		for _, id := range ids {
++			_, _ = d.DeleteFinding(id)
++		}
++	}()
++	c, err := d.GetFindingCase(cid)
++	if err != nil || c == nil || c.TaskID != nil || c.Count != 3 {
++		t.Fatalf("retention %+v %v", c, err)
++	}
++	if err := d.RemoveFindingCaseMember(ctx, cid, ids[0], "undo"); err != nil {
++		t.Fatal(err)
++	}
++	if err := d.RemoveFindingCaseMember(ctx, cid, ids[0], "retry"); err != nil {
++		t.Fatal(err)
++	}
++	if err := d.RemoveFindingCaseMember(ctx, cid, ids[1], "undo"); err != nil {
++		t.Fatal(err)
++	}
++	if err := d.RemoveFindingCaseMember(ctx, cid, ids[2], "released by dissolution"); err != nil {
++		t.Fatal(err)
++	}
++	c, _ = d.GetFindingCase(cid)
++	if c.Active || c.Count != 0 {
++		t.Fatalf("folder not dissolved %+v", c)
++	}
++	for _, id := range ids[:3] {
++		f, e := d.GetFinding(id)
++		if e != nil || f == nil || f.Evidence == "" {
++			t.Fatalf("original lost %d %v", id, e)
++		}
++	}
++}
++
++func TestFindingCaseSuggestionResolutionIsAtomic(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	sid, err := d.SuggestFindingCase(ctx, task.ID, []int64{ids[0], ids[1]}, "orders", "uncertain")
++	if err != nil {
++		t.Fatal(err)
++	}
++	results := make(chan error, 2)
++	var wg sync.WaitGroup
++	for _, accept := range []bool{true, false} {
++		wg.Add(1)
++		go func(a bool) { defer wg.Done(); _, e := d.ResolveFindingCaseSuggestion(ctx, sid, a, nil); results <- e }(accept)
++	}
++	wg.Wait()
++	close(results)
++	success := 0
++	for err := range results {
++		if err == nil {
++			success++
++		}
++	}
++	if success != 1 {
++		t.Fatalf("%d successful conflicting resolutions", success)
++	}
++	var state string
++	if err := d.QueryRow(`SELECT state FROM finding_case_suggestions WHERE id=$1`, sid).Scan(&state); err != nil {
++		t.Fatal(err)
++	}
++	cid, _ := d.FindingCaseID(ids[0])
++	if (state == "accepted") != (cid > 0) {
++		t.Fatalf("inconsistent resolution %s %d", state, cid)
++	}
++}
++
++func TestFindingCaseCandidatesAreCompactAndRelated(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	if _, err := d.Exec(`UPDATE findings SET vulnclass='SQLi',name='search injection' WHERE id=$1`, ids[3]); err != nil {
++		t.Fatal(err)
++	}
++	items, total, _, err := d.FindingCaseCandidates(ids[0], 1, 1)
++	if err != nil || total != 2 || len(items) != 1 {
++		t.Fatalf("candidate pagination %d %+v %v", total, items, err)
++	}
++	if _, ok := items[0]["report"]; ok {
++		t.Fatal("report included in candidate summary")
++	}
++	if _, ok := items[0]["evidence"]; ok {
++		t.Fatal("evidence included in candidate summary")
++	}
++	cid, err := d.MergeFindingCase(context.Background(), task.ID, ids[:2], "orders", "proof", "reporter")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := d.RemoveFindingCaseMember(context.Background(), cid, ids[1], "different cause"); err != nil {
++		t.Fatal(err)
++	}
++	_, total, _, err = d.FindingCaseCandidates(ids[0], 1, 20)
++	if err != nil || total != 1 {
++		t.Fatalf("veto excluded %d %v", total, err)
++	}
++}
++
++func TestFindingCaseViewContextAndAssetFiltering(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	if _, err := d.Exec(`UPDATE tasks SET name='Order API' WHERE id=$1`, task.ID); err != nil {
++		t.Fatal(err)
++	}
++	assets := []int64{}
++	for i := 0; i < 6; i++ {
++		aid := seedTreeAsset(t, d, "service", map[string]any{"url": fmt.Sprintf("https://view-context-%d-%d.example", task.ID, i)})
++		assets = append(assets, aid)
++	}
++	t.Cleanup(func() {
++		for _, a := range assets {
++			_, _ = d.Exec(`DELETE FROM assets WHERE id=$1`, a)
++		}
++	})
++	for i, id := range ids[:3] {
++		raw, _ := json.Marshal(assets[i*2 : i*2+2])
++		if _, err := d.Exec(`UPDATE findings SET asset_ids=$2 WHERE id=$1`, id, string(raw)); err != nil {
++			t.Fatal(err)
++		}
++	}
++	cid, err := d.MergeFindingCase(t.Context(), task.ID, ids[:3], "order access", "same permission check", "human")
++	if err != nil {
++		t.Fatal(err)
++	}
++	contexts, err := d.FindingCaseListContexts([]int64{cid})
++	if err != nil {
++		t.Fatal(err)
++	}
++	c := contexts[cid]
++	if c.TaskName != "Order API" || c.TaskDescription != task.Description || c.AssetCount != 6 || !reflect.DeepEqual(c.AssetIDs, assets[:4]) || c.LastFoundAt.IsZero() {
++		t.Fatalf("context %+v", c)
++	}
++	filter := FindingFilter{TaskID: fmt.Sprint(task.ID), AssetScope: fmt.Sprintf("a:%d", assets[0])}
++	rows, total, err := d.ListFindingCases(filter, 1, 20)
++	if err != nil || total != 1 || len(rows) != 1 || rows[0].Case == nil || rows[0].Case.ID != cid || !reflect.DeepEqual(rows[0].MatchedIDs, ids[:1]) {
++		t.Fatalf("filtered rows %+v total %d err %v", rows, total, err)
++	}
++	members, n, err := d.FindingCaseMembers(cid, 1, 20)
++	if err != nil || n != 3 || len(members) != 3 {
++		t.Fatalf("all folder members %d %v", n, err)
++	}
++	matches, err := d.MatchingFindingReportCount(filter)
++	if err != nil || matches != 1 {
++		t.Fatalf("matching reports %d %v", matches, err)
++	}
++	rows, total, err = d.ListFindingCases(FindingFilter{TaskID: fmt.Sprint(task.ID), Severity: "medium"}, 1, 20)
++	if err != nil || total != 1 || len(rows) != 1 || rows[0].Case.Count != 3 || rows[0].Case.High != 1 || rows[0].Case.Medium != 1 || rows[0].Case.Low != 1 {
++		t.Fatalf("severity filter %+v %v", rows, err)
++	}
++	matches, err = d.MatchingFindingReportCount(FindingFilter{TaskID: fmt.Sprint(task.ID), Severity: "medium"})
++	if err != nil || matches != 1 {
++		t.Fatalf("severity reports %d %v", matches, err)
++	}
++	// Group has no unified severity yet; it must sort by its original high report.
++	if _, err := d.Exec(`UPDATE findings SET severity='low' WHERE id=$1`, ids[3]); err != nil {
++		t.Fatal(err)
++	}
++	rows, total, err = d.ListFindingCases(FindingFilter{TaskID: fmt.Sprint(task.ID), Sort: "severity"}, 1, 1)
++	if err != nil || total != 2 || len(rows) != 1 || rows[0].Case == nil || rows[0].Case.ID != cid {
++		t.Fatalf("original severity order %+v %v", rows, err)
++	}
++}
++
++func TestFindingCaseSuggestionClusterLifecycle(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	sid, err := d.SuggestFindingCase(ctx, task.ID, ids[:3], "orders", "same handler evidence")
++	if err != nil {
++		t.Fatal(err)
++	}
++	items, err := d.FindingCaseSuggestions(task.ID)
++	if err != nil || len(items) != 1 || len(items[0].FindingIDs) != 3 {
++		t.Fatalf("cluster listing %+v %v", items, err)
++	}
++	if reused, err := d.SuggestFindingCase(ctx, task.ID, ids[:2], "weaker", "subset"); err != nil || reused != sid {
++		t.Fatalf("pending superset was not reused: %d %v", reused, err)
++	}
++	if _, err := d.ResolveFindingCaseSuggestion(ctx, sid, true, nil); err != nil {
++		t.Fatal(err)
++	}
++	var state string
++	if err := d.QueryRow(`SELECT state FROM finding_case_suggestions WHERE id=$1`, sid).Scan(&state); err != nil || state != "accepted" {
++		t.Fatalf("cluster state %q %v", state, err)
++	}
++	for _, fid := range ids[:3] {
++		if cid, err := d.FindingCaseID(fid); err != nil || cid == 0 {
++			t.Fatalf("member %d not merged: %d %v", fid, cid, err)
++		}
++	}
++}
++
++func TestFindingCaseSuggestionSweepScopesEachCard(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	first, err := d.SuggestFindingCase(ctx, task.ID, ids[:2], "first", "first group")
++	if err != nil {
++		t.Fatal(err)
++	}
++	second, err := d.SuggestFindingCase(ctx, task.ID, ids[2:], "second", "second group")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.MergeFindingCase(ctx, task.ID, ids[:2], "first", "same root cause", "human"); err != nil {
++		t.Fatal(err)
++	}
++	var firstState, secondState string
++	if err := d.QueryRow(`SELECT state FROM finding_case_suggestions WHERE id=$1`, first).Scan(&firstState); err != nil {
++		t.Fatal(err)
++	}
++	if err := d.QueryRow(`SELECT state FROM finding_case_suggestions WHERE id=$1`, second).Scan(&secondState); err != nil {
++		t.Fatal(err)
++	}
++	if firstState != "accepted" || secondState != "pending" {
++		t.Fatalf("suggestion states first=%q second=%q", firstState, secondState)
++	}
++}
++
++func TestFindingCaseSuggestionSubsetSuperseded(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	subset, err := d.SuggestFindingCase(ctx, task.ID, ids[:2], "orders", "partial evidence")
++	if err != nil {
++		t.Fatal(err)
++	}
++	superset, err := d.SuggestFindingCase(ctx, task.ID, ids[:3], "orders", "complete group evidence")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if subset == superset {
++		t.Fatal("subset suggestion was reused instead of superseded")
++	}
++	var state string
++	if err := d.QueryRow(`SELECT state FROM finding_case_suggestions WHERE id=$1`, subset).Scan(&state); err != nil || state != "superseded" {
++		t.Fatalf("subset state %q %v", state, err)
++	}
++}
++
++func TestFindingCaseSuggestionAcceptExclusionAndReject(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	sid, err := d.SuggestFindingCase(ctx, task.ID, ids[:3], "orders", "same component")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.ResolveFindingCaseSuggestion(ctx, sid, true, []int64{ids[2]}); err != nil {
++		t.Fatal(err)
++	}
++	var blocks int
++	if err := d.QueryRow(`SELECT count(*) FROM finding_case_blocks WHERE left_id=$1 AND right_id=$2`, ids[0], ids[2]).Scan(&blocks); err != nil || blocks != 1 {
++		t.Fatalf("excluded member was not vetoed: %d %v", blocks, err)
++	}
++	if cid, _ := d.FindingCaseID(ids[2]); cid != 0 {
++		t.Fatalf("excluded member entered case %d", cid)
++	}
++}
++
++func TestFindingCaseSuggestionExclusionBlocksOnlyKeptSuggestionMembers(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	if _, err := d.MergeFindingCase(ctx, task.ID, ids[:2], "existing folder", "same root cause", "human"); err != nil {
++		t.Fatal(err)
++	}
++	sid, err := d.SuggestFindingCase(ctx, task.ID, []int64{ids[0], ids[2], ids[3]}, "orders", "same component")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.ResolveFindingCaseSuggestion(ctx, sid, true, []int64{ids[3]}); err != nil {
++		t.Fatal(err)
++	}
++	var folderMateBlock, keptBlock int
++	if err := d.QueryRow(`SELECT count(*) FROM finding_case_blocks WHERE left_id=$1 AND right_id=$2`, ids[1], ids[3]).Scan(&folderMateBlock); err != nil {
++		t.Fatal(err)
++	}
++	if err := d.QueryRow(`SELECT count(*) FROM finding_case_blocks WHERE left_id=$1 AND right_id=$2`, ids[0], ids[3]).Scan(&keptBlock); err != nil {
++		t.Fatal(err)
++	}
++	if folderMateBlock != 0 || keptBlock != 1 {
++		t.Fatalf("exclusion blocks folder mate=%d kept=%d", folderMateBlock, keptBlock)
++	}
++}
++
++func TestFindingCaseSuggestionRejectVetoesAllPairs(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	sid, err := d.SuggestFindingCase(ctx, task.ID, ids[:3], "orders", "same component")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.ResolveFindingCaseSuggestion(ctx, sid, false, nil); err != nil {
++		t.Fatal(err)
++	}
++	var count int
++	if err := d.QueryRow(`SELECT count(*) FROM finding_case_blocks WHERE left_id=ANY($1::bigint[]) AND right_id=ANY($1::bigint[])`, ids[:3]).Scan(&count); err != nil || count != 3 {
++		t.Fatalf("reject did not veto all pairs: %d %v", count, err)
++	}
++}
++
++func TestFindingCaseSuggestionRejectSkipsExistingFolderAndBlockedSuggest(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	if _, err := d.MergeFindingCase(ctx, task.ID, ids[:2], "orders", "same handler", "human"); err != nil {
++		t.Fatal(err)
++	}
++	sid, err := d.SuggestFindingCase(ctx, task.ID, ids[:3], "orders", "same handler")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.ResolveFindingCaseSuggestion(ctx, sid, false, nil); err != nil {
++		t.Fatal(err)
++	}
++	var blocked int
++	if err := d.QueryRow(`SELECT count(*) FROM finding_case_blocks WHERE left_id=$1 AND right_id=$2`, ids[0], ids[1]).Scan(&blocked); err != nil || blocked != 0 {
++		t.Fatalf("same-folder pair was vetoed: %d %v", blocked, err)
++	}
++	if _, err := d.SuggestFindingCase(ctx, task.ID, []int64{ids[0], ids[2]}, "orders", "retry"); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("#%d/#%d", ids[0], ids[2])) {
++		t.Fatalf("blocked pair was accepted or unnamed: %v", err)
++	}
++}
++
++func TestFindingCaseSuggestionExclusionCannotPullExistingFolder(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	if _, err := d.MergeFindingCase(ctx, task.ID, ids[:2], "orders", "same handler", "human"); err != nil {
++		t.Fatal(err)
++	}
++	sid, err := d.SuggestFindingCase(ctx, task.ID, ids[:3], "orders", "same handler")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.ResolveFindingCaseSuggestion(ctx, sid, true, []int64{ids[1]}); err == nil {
++		t.Fatal("excluded member was pulled through its existing folder")
++	}
++	if cid, _ := d.FindingCaseID(ids[2]); cid != 0 {
++		t.Fatalf("failed exclusion merged remaining record into case %d", cid)
++	}
++	var state string
++	if err := d.QueryRow(`SELECT state FROM finding_case_suggestions WHERE id=$1`, sid).Scan(&state); err != nil || state != "pending" {
++		t.Fatalf("failed exclusion changed suggestion state: %q %v", state, err)
++	}
++}
++
++func TestFindingCaseSuggestionAnchorDeletionAndLegacyPair(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := context.Background()
++	sid, err := d.SuggestFindingCase(ctx, task.ID, ids[:3], "orders", "same handler")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.DeleteFinding(ids[0]); err != nil {
++		t.Fatal(err)
++	}
++	items, err := d.FindingCaseSuggestions(task.ID)
++	if err != nil || len(items) != 1 || items[0].ID != sid || items[0].LeftID != ids[1] || items[0].RightID != ids[2] {
++		t.Fatalf("anchor deletion lost group: %+v %v", items, err)
++	}
++	if got := items[0].FindingIDs; len(got) != 2 || got[0] != fmt.Sprint(ids[1]) || got[1] != fmt.Sprint(ids[2]) {
++		t.Fatalf("surviving members %+v", got)
++	}
++	if _, err := d.Exec(`DELETE FROM finding_case_suggestion_members WHERE suggestion_id=$1`, sid); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.Exec(`UPDATE finding_case_suggestions SET left_id=$2,right_id=$3 WHERE id=$1`, sid, ids[1], ids[3]); err != nil {
++		t.Fatal(err)
++	}
++	legacy, err := d.FindingCaseSuggestions(task.ID)
++	if err != nil || len(legacy) != 1 || len(legacy[0].FindingIDs) != 2 {
++		t.Fatalf("legacy pair was not listed: %+v %v", legacy, err)
++	}
++	if _, err := d.ResolveFindingCaseSuggestion(ctx, sid, true, nil); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestFindingCaseCandidatesScoreAndTier(t *testing.T) {
++	d, _, ids := caseTestDB(t)
++	if _, err := d.Exec(`UPDATE findings SET vulnclass='IDOR',name='order access',asset_ids='[101]'::jsonb WHERE id=$1`, ids[0]); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.Exec(`UPDATE findings SET vulnclass='idor',name='different',asset_ids='[101]'::jsonb WHERE id=$1`, ids[1]); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.Exec(`UPDATE findings SET vulnclass='SQLi',name='different',asset_ids='[101]'::jsonb WHERE id=$1`, ids[2]); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.Exec(`UPDATE findings SET vulnclass='SQLi',name='order access',asset_ids='[]'::jsonb WHERE id=$1`, ids[3]); err != nil {
++		t.Fatal(err)
++	}
++	items, total, strong, err := d.FindingCaseCandidates(ids[0], 1, 20)
++	if err != nil || total != 3 || strong != 1 || len(items) != 3 {
++		t.Fatalf("candidate totals %d %d %+v %v", total, strong, items, err)
++	}
++	if items[0]["finding_id"] != fmt.Sprint(ids[1]) || items[0]["score"] != 7 || items[0]["tier"] != "strong" || !reflect.DeepEqual(items[0]["hit_reasons"], []string{"同漏洞类型", "资产重叠"}) {
++		t.Fatalf("strong candidate %+v", items[0])
++	}
++	if items[1]["finding_id"] != fmt.Sprint(ids[2]) || items[1]["score"] != 2 || items[1]["tier"] != "weak" {
++		t.Fatalf("asset candidate %+v", items[1])
++	}
++	if items[2]["finding_id"] != fmt.Sprint(ids[3]) || items[2]["score"] != 1 {
++		t.Fatalf("name candidate %+v", items[2])
++	}
++}
+diff --git a/db/finding_reports_port_test.go b/db/finding_reports_port_test.go
+new file mode 100644
+index 00000000..d91289fe
+--- /dev/null
++++ b/db/finding_reports_port_test.go
+@@ -0,0 +1,183 @@
++package db
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"sync"
++	"testing"
++)
++
++func TestReportTemplateConcurrentVersionAndDeletion(t *testing.T) {
++	d, err := Open(testDSN(t))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer d.Close()
++	raw := json.RawMessage(`{"name":"synthetic template","title":"Saved audit"}`)
++	row, err := d.SaveReportTemplate(t.Context(), ReportTemplateRow{Body: raw})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer d.Exec(`DELETE FROM report_templates WHERE id=$1`, row.ID)
++	var wg sync.WaitGroup
++	results := make(chan error, 2)
++	for range 2 {
++		wg.Add(1)
++		go func() { defer wg.Done(); _, err := d.SaveReportTemplate(context.Background(), row); results <- err }()
++	}
++	wg.Wait()
++	close(results)
++	success, conflicts := 0, 0
++	for err := range results {
++		if err == nil {
++			success++
++		} else if errors.Is(err, ErrReportTemplateConflict) {
++			conflicts++
++		} else {
++			t.Fatal(err)
++		}
++	}
++	if success != 1 || conflicts != 1 {
++		t.Fatalf("stale writer overwrote a newer template: %d successes %d conflicts", success, conflicts)
++	}
++	if err = d.DeleteReportTemplate(t.Context(), row.ID, row.Version); !errors.Is(err, ErrReportTemplateConflict) {
++		t.Fatal("stale delete accepted", err)
++	}
++	if _, err = d.ReportTemplate(t.Context(), row.ID, row.Version); !errors.Is(err, ErrReportTemplateConflict) {
++		t.Fatal("stale export template accepted", err)
++	}
++	if err = d.DeleteReportTemplate(t.Context(), row.ID, row.Version+1); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestReproductionTrafficUnbindAndArchiveFence(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	fid := ids[0]
++	snapshot := TrafficEvidenceSnapshot{SourceTrafficID: "synthetic-reproduction-traffic", Method: "GET", URL: "https://fixture.invalid/observed", Status: 200}
++	snapshot.ID = TrafficSnapshotID(snapshot)
++	if err := d.WithEvidenceTx(t.Context(), func(tx *sql.Tx) error {
++		return AddFindingTrafficTx(tx, fid, []PreparedTrafficEvidence{{Ref: TrafficRef{TrafficID: snapshot.SourceTrafficID, Role: "proof"}, Snapshot: snapshot}})
++	}); err != nil {
++		t.Fatal(err)
++	}
++	flow, err := d.GetFindingTraffic(t.Context(), fid)
++	if err != nil {
++		t.Fatal(err)
++	}
++	reproduction := &Reproduction{Steps: []ReproductionStep{{Title: "Observed fixture", TrafficIDs: []string{snapshot.SourceTrafficID}}}}
++	if err = d.SaveFindingReproduction(t.Context(), fid, flow.Version, reproduction); err != nil {
++		t.Fatal(err)
++	}
++	saved, err := d.GetFinding(fid)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = d.EditFindingTraffic(t.Context(), fid, flow.Bindings[0].ID, saved.EvidenceVersion, nil, nil, true, nil); !errors.Is(err, ErrReproductionInUse) {
++		t.Fatal("last saved source was removed", err)
++	}
++	if _, err = d.Exec(`UPDATE tasks SET paused=true,status='paused' WHERE id=$1`, task.ID); err != nil {
++		t.Fatal(err)
++	}
++	archive, err := d.QueueTaskArchive(task.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer d.Exec(`DELETE FROM task_archives WHERE id=$1`, archive.ID)
++	if err = d.SaveFindingReproduction(t.Context(), fid, saved.EvidenceVersion, reproduction); !errors.Is(err, ErrTaskArchiveState) {
++		t.Fatal("archive queue accepted reproduction edit", err)
++	}
++	if _, err = d.MergeFindingCase(t.Context(), task.ID, ids[:2], "fixture case", "same observed handler", "human"); !errors.Is(err, ErrTaskArchiveState) {
++		t.Fatal("archive queue accepted case merge", err)
++	}
++}
++
++func TestFindingCasesArchiveRoundTripWithHumanVeto(t *testing.T) {
++	d, task, ids := caseTestDB(t)
++	ctx := t.Context()
++	reproduction := &Reproduction{Steps: []ReproductionStep{{Title: "Saved fixture", Response: "synthetic observed output"}}}
++	f, err := d.GetFinding(ids[0])
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = d.SaveFindingReproduction(ctx, f.ID, f.EvidenceVersion, reproduction); err != nil {
++		t.Fatal(err)
++	}
++	cid, err := d.MergeFindingCase(ctx, task.ID, ids[:3], "fixture grouped observations", "same observed handler", "human")
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = d.RemoveFindingCaseMember(ctx, cid, ids[2], "different code path"); err != nil {
++		t.Fatal(err)
++	}
++	c, err := d.GetFindingCase(cid)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = d.UpdateFindingCaseReport(ctx, cid, c.Version, c.Title, "saved case narrative", "high", "observed impact only"); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = d.Exec(`UPDATE tasks SET paused=true,status='paused' WHERE id=$1`, task.ID); err != nil {
++		t.Fatal(err)
++	}
++	archive, err := d.QueueTaskArchive(task.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer d.Exec(`DELETE FROM task_archives WHERE id=$1`, archive.ID)
++	if err = d.UpdateFindingCaseReport(ctx, cid, c.Version, c.Title, "overwrite", "high", "fixture"); !errors.Is(err, ErrTaskArchiveState) {
++		t.Fatal("archive queue accepted case report edit", err)
++	}
++	if _, err = d.Exec(`UPDATE task_archives SET state=$2 WHERE id=$1`, archive.ID, Archiving); err != nil {
++		t.Fatal(err)
++	}
++	snapshot, err := d.SnapshotTaskArchive(task.ID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if snapshot.FormatVersion != 5 || snapshot.DataCounts["finding_cases"] != 1 || snapshot.DataCounts["finding_case_blocks"] == 0 {
++		t.Fatal("case snapshot incomplete", snapshot.DataCounts)
++	}
++	if err = d.CompleteTaskArchive(archive.ID, snapshot, "synthetic-case.archive", "synthetic-checksum", 1, 1); err != nil {
++		t.Fatal(err)
++	}
++	if hot, _ := d.GetFindingCase(cid); hot != nil {
++		t.Fatal("case was not compacted")
++	}
++	if _, err = d.Exec(`UPDATE task_archives SET state=$2 WHERE id=$1`, archive.ID, Restoring); err != nil {
++		t.Fatal(err)
++	}
++	original := append(json.RawMessage(nil), snapshot.Tables["finding_cases"]...)
++	var rows []map[string]any
++	if err = json.Unmarshal(original, &rows); err != nil {
++		t.Fatal(err)
++	}
++	rows[0]["task_id"] = task.ID + 1
++	snapshot.Tables["finding_cases"], _ = json.Marshal(rows)
++	if _, err = d.RestoreTaskArchive(archive.ID, snapshot, 0); err == nil {
++		t.Fatal("cross-task case restored")
++	}
++	snapshot.Tables["finding_cases"] = original
++	if _, err = d.RestoreTaskArchive(archive.ID, snapshot, 0); err != nil {
++		t.Fatal(err)
++	}
++	if err = d.CompleteTaskArchiveRestore(archive.ID); err != nil {
++		t.Fatal(err)
++	}
++	restored, err := d.GetFindingCase(cid)
++	if err != nil || restored.Count != 2 || restored.Report != "saved case narrative" {
++		t.Fatal("case lost on restore", restored, err)
++	}
++	f, err = d.GetFinding(ids[0])
++	if err != nil || f.Reproduction == nil || f.Reproduction.Steps[0].Response != "synthetic observed output" {
++		t.Fatal("saved steps lost on restore", f, err)
++	}
++	if _, err = d.MergeFindingCase(ctx, task.ID, []int64{ids[0], ids[2]}, "retry", "fixture", "human"); err == nil {
++		t.Fatal("restore discarded human veto")
++	}
++	if _, err = d.FindingCaseEvents(cid); err != nil {
++		t.Fatal(err)
++	}
++}
+diff --git a/db/finding_reproduction.go b/db/finding_reproduction.go
+new file mode 100644
+index 00000000..62b07466
+--- /dev/null
++++ b/db/finding_reproduction.go
+@@ -0,0 +1,159 @@
++package db
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++	"strings"
++	"unicode/utf8"
++)
++
++// Reproduction records observed actions independently of prose reports. Traffic
++// IDs must already belong to this finding's evidence snapshots; never inferred.
++type Reproduction struct {
++	EntryPoint    string             `json:"entry_point"`
++	Prerequisites []string           `json:"prerequisites"`
++	Steps         []ReproductionStep `json:"steps"`
++	Provenance    string             `json:"provenance"`
++}
++type ReproductionStep struct {
++	Title      string   `json:"title"`
++	Request    string   `json:"request"`
++	Response   string   `json:"response"`
++	Expected   string   `json:"expected"`
++	Proves     string   `json:"proves"`
++	TrafficIDs []string `json:"traffic_ids"`
++}
++
++var ErrReproduction = errors.New("reproduction is invalid, oversized or references unbound traffic")
++var ErrReproductionInUse = errors.New("reproduction still references this traffic; remove the reference from the saved steps first")
++
++// Called while the finding is locked by LockFindingEvidenceTx, so saving steps
++// and removing their last bound source cannot race each other.
++func checkReproductionUnbind(tx *sql.Tx, findingID, bindingID int64) error {
++	var raw []byte
++	var source string
++	err := tx.QueryRow(`SELECT f.reproduction,s.source_traffic_id
++FROM findings f JOIN finding_traffic_bindings b ON b.finding_id=f.id
++JOIN traffic_evidence_snapshots s ON s.id=b.snapshot_id
++WHERE f.id=$1 AND b.id=$2`, findingID, bindingID).Scan(&raw, &source)
++	if errors.Is(err, sql.ErrNoRows) {
++		return ErrEvidenceNotFound
++	}
++	if err != nil {
++		return err
++	}
++	if len(raw) == 0 {
++		return nil
++	}
++	var reproduction Reproduction
++	if json.Unmarshal(raw, &reproduction) != nil {
++		return ErrReproduction
++	}
++	for _, step := range reproduction.Steps {
++		for _, id := range step.TrafficIDs {
++			if id != source {
++				continue
++			}
++			var other bool
++			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_traffic_bindings b
++JOIN traffic_evidence_snapshots s ON s.id=b.snapshot_id
++WHERE b.finding_id=$1 AND b.id<>$2 AND s.source_traffic_id=$3)`, findingID, bindingID, source).Scan(&other); err != nil {
++				return err
++			}
++			if !other {
++				return ErrReproductionInUse
++			}
++			return nil
++		}
++	}
++	return nil
++}
++
++func (r *Reproduction) Validate() error {
++	if r == nil {
++		return nil
++	}
++	text := func(s string, n int) bool {
++		if len(s) > n || !utf8.ValidString(s) {
++			return false
++		}
++		for _, r := range s {
++			if (r < 0x20 && r != '\t' && r != '\n' && r != '\r') || r == 0xfffe || r == 0xffff {
++				return false
++			}
++		}
++		return true
++	}
++	if !text(r.EntryPoint, 2000) || !text(r.Provenance, 4000) || len(r.Prerequisites) > 16 || len(r.Steps) < 1 || len(r.Steps) > 32 {
++		return ErrReproduction
++	}
++	for _, p := range r.Prerequisites {
++		if !text(p, 2000) {
++			return ErrReproduction
++		}
++	}
++	for _, s := range r.Steps {
++		if strings.TrimSpace(s.Title) == "" || !text(s.Title, 500) || !text(s.Request, 16000) || !text(s.Response, 16000) || !text(s.Expected, 2000) || !text(s.Proves, 2000) || len(s.TrafficIDs) > 8 {
++			return ErrReproduction
++		}
++		for _, id := range s.TrafficIDs {
++			if strings.TrimSpace(id) == "" || !text(id, 256) {
++				return ErrReproduction
++			}
++		}
++	}
++	raw, err := json.Marshal(r)
++	if err != nil || len(raw) > 128<<10 {
++		return ErrReproduction
++	}
++	return nil
++}
++
++func saveReproductionTx(ctx context.Context, tx *sql.Tx, id int64, r *Reproduction) error {
++	if r == nil {
++		return nil
++	}
++	if err := r.Validate(); err != nil {
++		return err
++	}
++	seen := map[string]bool{}
++	for _, step := range r.Steps {
++		for _, ref := range step.TrafficIDs {
++			if seen[ref] {
++				continue
++			}
++			seen[ref] = true
++			var exists bool
++			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM finding_traffic_bindings b JOIN traffic_evidence_snapshots s ON s.id=b.snapshot_id WHERE b.finding_id=$1 AND s.source_traffic_id=$2)`, id, ref).Scan(&exists); err != nil {
++				return err
++			}
++			if !exists {
++				return ErrReproduction
++			}
++		}
++	}
++	raw, _ := json.Marshal(r)
++	var nodeID sql.NullInt64
++	err := tx.QueryRowContext(ctx, `UPDATE findings SET reproduction=$2::jsonb,evidence_version=evidence_version+1 WHERE id=$1 RETURNING node_id`, id, string(raw)).Scan(&nodeID)
++	if err != nil {
++		return err
++	}
++	if nodeID.Valid {
++		_, err = tx.ExecContext(ctx, `UPDATE exploration_nodes SET payload=jsonb_set(payload,'{reproduction}',$2::jsonb),updated_at=now() WHERE id=$1 AND kind='finding'`, nodeID.Int64, string(raw))
++	}
++	return err
++}
++
++func (d *DB) SaveFindingReproduction(ctx context.Context, id, version int64, r *Reproduction) error {
++	if r == nil || r.Validate() != nil {
++		return ErrReproduction
++	}
++	return d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
++		if err := LockFindingEvidenceTx(tx, id, &version); err != nil {
++			return err
++		}
++		return saveReproductionTx(ctx, tx, id, r)
++	})
++}
+diff --git a/db/finding_reproduction_test.go b/db/finding_reproduction_test.go
+new file mode 100644
+index 00000000..5c763c13
+--- /dev/null
++++ b/db/finding_reproduction_test.go
+@@ -0,0 +1,51 @@
++package db
++
++import (
++	"errors"
++	"strconv"
++	"testing"
++)
++
++func TestReproductionAtomicRecordingAndVersionedEditing(t *testing.T) {
++	d, err := Open(testDSN(t))
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = d.Close() })
++	task, err := d.CreateTask("repro fixture", "fixture", nil, 0, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer d.DeleteTask(task.ID)
++	r := &Reproduction{EntryPoint: "fixture", Steps: []ReproductionStep{{Title: "observe", Request: "GET /fixture", Response: "synthetic", Proves: "fixture only"}}}
++	in := RecordFindingInput{TaskID: task.ID, ExplorationID: task.ExplorationID, VulnClass: "fixture", Severity: "low", Summary: "fixture", Evidence: "observation", Reproduction: r}
++	out, err := d.Exploration(task.ExplorationID).RecordFinding(t.Context(), in)
++	if err != nil {
++		t.Fatal(err)
++	}
++	f, err := d.GetFinding(out.FindingID)
++	if err != nil || f.Reproduction == nil || f.Reproduction.Steps[0].Request != "GET /fixture" || f.VerificationStatus != VerificationUnverified {
++		t.Fatal(f, err)
++	}
++	version := f.EvidenceVersion
++	r.Steps[0].Title = "updated"
++	if err = d.SaveFindingReproduction(t.Context(), f.ID, version, r); err != nil {
++		t.Fatal(err)
++	}
++	if err = d.SaveFindingReproduction(t.Context(), f.ID, version, r); !errors.Is(err, ErrEvidenceConflict) {
++		t.Fatal("stale overwrite allowed", err)
++	}
++	r.Steps[0].TrafficIDs = []string{"foreign-or-imagined-id"}
++	if _, err = d.Exploration(task.ExplorationID).RecordFinding(t.Context(), in); !errors.Is(err, ErrReproduction) {
++		t.Fatal("unbound traffic accepted", err)
++	}
++	var count int
++	d.QueryRow(`SELECT count(*) FROM findings WHERE task_id=$1`, task.ID).Scan(&count)
++	if count != 1 {
++		t.Fatal("invalid reference left partial finding", count)
++	}
++	fs, err := d.ListFindingsForExport(FindingFilter{TaskID: strconv.FormatInt(task.ID, 10)}, nil)
++	if err != nil || len(fs) != 1 || fs[0].Reproduction == nil {
++		t.Fatal("export lost reproduction", err)
++	}
++}
+diff --git a/db/finding_traffic.go b/db/finding_traffic.go
+index 1c6f6843..5fc29cfe 100644
+--- a/db/finding_traffic.go
++++ b/db/finding_traffic.go
+@@ -356,6 +356,9 @@ func (d *DB) EditFindingTraffic(ctx context.Context, findingID, bindingID, versi
+ 			var res sql.Result
+ 			var err error
+ 			if remove {
++				if err := checkReproductionUnbind(tx, findingID, bindingID); err != nil {
++					return err
++				}
+ 				res, err = tx.Exec(`DELETE FROM finding_traffic_bindings WHERE finding_id=$1 AND id=$2`, findingID, bindingID)
+ 			} else {
+ 				res, err = tx.Exec(`UPDATE finding_traffic_bindings SET role=COALESCE($3,role),note=COALESCE($4,note) WHERE finding_id=$1 AND id=$2`, findingID, bindingID, role, note)
+@@ -376,6 +379,7 @@ func (d *DB) EditFindingTraffic(ctx context.Context, findingID, bindingID, versi
+ }
+ 
+ type RecordFindingInput struct {
++	Reproduction                                         *Reproduction
+ 	TaskID, ExplorationID, IntentID                      int64
+ 	VulnClass, Name, Severity, Summary, Evidence, Worker string
+ 	Counterevidence, ConfidenceRationale                 string // optional; "" = not given
+@@ -462,6 +466,9 @@ VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, in.TaskID, o
+ 	if err := AddFindingTrafficTx(tx, out.FindingID, prepared); err != nil {
+ 		return nil, err
+ 	}
++	if err := saveReproductionTx(ctx, tx, out.FindingID, in.Reproduction); err != nil {
++		return nil, err
++	}
+ 	var err error
+ 	out.Traffic, err = FindingTrafficTx(tx, out.FindingID)
+ 	return out, err
+diff --git a/db/findings.go b/db/findings.go
+index 39282671..75d4186e 100644
+--- a/db/findings.go
++++ b/db/findings.go
+@@ -19,6 +19,7 @@ type DBFinding struct {
+ 	EvidenceVersion       int64
+ 	ReportEvidenceVersion int64
+ 	TrafficBindings       []FindingTrafficBinding // populated only for export
++	Reproduction          *Reproduction           // populated only for detail/export
+ 
+ 	ID                 int64
+ 	TaskID             *int64
+@@ -586,7 +587,7 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding,
+ // export; a positive limit lets constrained renderers cheaply detect overflow.
+ func (d *DB) ListFindingsForExportBounded(f FindingFilter, ids []int64, limit int) ([]*DBFinding, error) {
+ 	const order = `ORDER BY CASE f.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, f.created_at DESC`
+-	cols := findingSelectCols + `, COALESCE(f.report, '')`
++	cols := findingSelectCols + `, COALESCE(f.report, ''), f.reproduction`
+ 
+ 	var q string
+ 	var args []any
+@@ -628,12 +629,18 @@ func (d *DB) ListFindingsForExportBounded(f FindingFilter, ids []int64, limit in
+ 	for rows.Next() {
+ 		f := &DBFinding{}
+ 		var aidsJSON string
++		var reproduction []byte
+ 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
+ 			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.ReportState, &f.CreatedAt,
+-			&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &f.Counterevidence, &f.ConfidenceRationale, &f.TrafficCount, &f.Report); err != nil {
++			&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &f.Counterevidence, &f.ConfidenceRationale, &f.TrafficCount, &f.Report, &reproduction); err != nil {
+ 			return nil, err
+ 		}
+ 		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
++		if len(reproduction) > 0 && string(reproduction) != "null" {
++			if err := json.Unmarshal(reproduction, &f.Reproduction); err != nil {
++				return nil, err
++			}
++		}
+ 		out = append(out, f)
+ 	}
+ 	return out, rows.Err()
+@@ -777,13 +784,14 @@ func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
+ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
+ 	f := &DBFinding{}
+ 	var aidsJSON string
+-	err := d.QueryRow(`SELECT `+findingSelectCols+`, COALESCE(f.report, '')
++	var reproduction []byte
++	err := d.QueryRow(`SELECT `+findingSelectCols+`, COALESCE(f.report, ''), f.reproduction
+ 		FROM findings f
+ 		LEFT JOIN tasks t ON f.task_id = t.id
+ 		WHERE f.id = $1`, id).Scan(
+ 		&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
+ 		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.ReportState, &f.CreatedAt,
+-		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &f.Counterevidence, &f.ConfidenceRationale, &f.TrafficCount, &f.Report)
++		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &f.Counterevidence, &f.ConfidenceRationale, &f.TrafficCount, &f.Report, &reproduction)
+ 	if err == sql.ErrNoRows {
+ 		return nil, nil
+ 	}
+@@ -791,6 +799,11 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
+ 		return nil, err
+ 	}
+ 	_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
++	if len(reproduction) != 0 && string(reproduction) != "null" {
++		if err := json.Unmarshal(reproduction, &f.Reproduction); err != nil {
++			return nil, err
++		}
++	}
+ 	return f, nil
+ }
+ 
+diff --git a/db/migrate_test.go b/db/migrate_test.go
+index 90c0dd56..49e441e3 100644
+--- a/db/migrate_test.go
++++ b/db/migrate_test.go
+@@ -123,7 +123,7 @@ func readApplied(t *testing.T, d *DB) []appliedMigration {
+ // embedded migration is recorded with the SHA-256 of its file.
+ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
+ 	t.Helper()
+-	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals", "kb_entries", "poc_library_config", "reference_config", "reference_docs", "reference_chunks", "memory_settings", "memory_entries", "memory_jobs", "memory_sources", "memory_audit", "task_schedules", "task_schedule_tasks", "task_schedule_history"} {
++	for _, table := range []string{"llm_records", "llm_usage", "llm_context", "traffic_tamper_hooks", "traffic_tamper_hook_versions", "chat_bridges", "chat_bridge_chats", "chat_bridge_approvals", "kb_entries", "poc_library_config", "reference_config", "reference_docs", "reference_chunks", "memory_settings", "memory_entries", "memory_jobs", "memory_sources", "memory_audit", "task_schedules", "task_schedule_tasks", "task_schedule_history", "report_templates", "finding_cases", "finding_case_members", "finding_case_events", "finding_case_suggestions", "finding_case_suggestion_members", "finding_case_blocks"} {
+ 		var exists bool
+ 		if err := d.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
+ 			t.Fatal(err)
+@@ -149,7 +149,9 @@ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
+ 		{20, "0020_poc_library.sql"},
+ 		{21, "0021_reference_library.sql"},
+ 		{22, "0022_long_term_memory.sql"},
+-		{23, "0023_calendar_schedules.sql"}}
++		{23, "0023_calendar_schedules.sql"},
++		{24, "0024_finding_reports.sql"},
++		{25, "0025_finding_cases.sql"}}
+ 	if len(applied) != len(want) {
+ 		t.Fatalf("schema_migrations = %+v, want versions 1 to %d", applied, len(want))
+ 	}
+diff --git a/db/migrations/0024_finding_reports.sql b/db/migrations/0024_finding_reports.sql
+new file mode 100644
+index 00000000..fa7c99f3
+--- /dev/null
++++ b/db/migrations/0024_finding_reports.sql
+@@ -0,0 +1,9 @@
++-- Compatible additions to BaaRai's finding/evidence model. These do not grant
++-- verification, change approvals, or replace the base schema or report body.
++ALTER TABLE findings ADD COLUMN reproduction JSONB;
++CREATE TABLE report_templates (
++    id BIGSERIAL PRIMARY KEY,
++    version BIGINT NOT NULL DEFAULT 1 CHECK (version > 0),
++    body JSONB NOT NULL CHECK (jsonb_typeof(body) = 'object'),
++    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
++);
+diff --git a/db/migrations/0025_finding_cases.sql b/db/migrations/0025_finding_cases.sql
+new file mode 100644
+index 00000000..1d349bd3
+--- /dev/null
++++ b/db/migrations/0025_finding_cases.sql
+@@ -0,0 +1,119 @@
++-- A case collects repeated observations of one defect without rewriting findings.
++CREATE TABLE finding_cases (
++    id BIGSERIAL PRIMARY KEY,
++    task_id BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
++    origin_task_id BIGINT NOT NULL,
++    title TEXT NOT NULL,
++    reason TEXT NOT NULL,
++    severity TEXT NOT NULL DEFAULT '',
++    severity_reason TEXT NOT NULL DEFAULT '',
++    report TEXT NOT NULL DEFAULT '',
++    version BIGINT NOT NULL DEFAULT 1,
++    report_version BIGINT NOT NULL DEFAULT 0,
++    active BOOLEAN NOT NULL DEFAULT true,
++    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
++);
++CREATE TABLE finding_case_members (
++    finding_id BIGINT PRIMARY KEY REFERENCES findings(id) ON DELETE CASCADE,
++    case_id BIGINT NOT NULL REFERENCES finding_cases(id) ON DELETE CASCADE,
++    joined_at TIMESTAMPTZ NOT NULL DEFAULT now()
++);
++CREATE INDEX idx_finding_case_members_case ON finding_case_members(case_id);
++CREATE TABLE finding_case_events (
++    id BIGSERIAL PRIMARY KEY,
++    case_id BIGINT NOT NULL REFERENCES finding_cases(id) ON DELETE CASCADE,
++    action TEXT NOT NULL,
++    actor TEXT NOT NULL,
++    reason TEXT NOT NULL,
++    finding_ids JSONB NOT NULL DEFAULT '[]',
++    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
++);
++CREATE TABLE finding_case_suggestions (
++    id BIGSERIAL PRIMARY KEY,
++    task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
++    left_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
++    right_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
++    title TEXT NOT NULL,
++    reason TEXT NOT NULL,
++    state TEXT NOT NULL DEFAULT 'pending',
++    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
++    UNIQUE(left_id,right_id),
++    CHECK(left_id < right_id)
++);
++CREATE TABLE finding_case_suggestion_members (
++    suggestion_id BIGINT NOT NULL REFERENCES finding_case_suggestions(id) ON DELETE CASCADE,
++    finding_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
++    PRIMARY KEY (suggestion_id, finding_id)
++);
++CREATE INDEX idx_finding_case_suggestion_members_finding
++    ON finding_case_suggestion_members(finding_id);
++-- Anchors have cascading foreign keys.  Re-anchor a group before an anchor
++-- finding is deleted so a 3+ member suggestion survives the cascade.
++CREATE OR REPLACE FUNCTION finding_case_suggestion_reanchor() RETURNS trigger
++LANGUAGE plpgsql AS $$
++DECLARE
++    sid BIGINT;
++    new_left BIGINT;
++    new_right BIGINT;
++BEGIN
++    FOR sid IN
++        SELECT id FROM finding_case_suggestions
++        WHERE left_id = OLD.id OR right_id = OLD.id
++    LOOP
++        SELECT min(m.finding_id) INTO new_left
++        FROM finding_case_suggestion_members m
++        JOIN findings f ON f.id = m.finding_id
++        WHERE m.suggestion_id = sid AND m.finding_id <> OLD.id;
++        SELECT min(m.finding_id) INTO new_right
++        FROM finding_case_suggestion_members m
++        JOIN findings f ON f.id = m.finding_id
++        WHERE m.suggestion_id = sid AND m.finding_id <> OLD.id
++          AND m.finding_id > new_left;
++        IF new_left IS NOT NULL AND new_right IS NOT NULL THEN
++            UPDATE finding_case_suggestions
++            SET left_id = new_left, right_id = new_right
++            WHERE id = sid;
++        END IF;
++    END LOOP;
++    RETURN OLD;
++END $$;
++DROP TRIGGER IF EXISTS finding_case_suggestion_reanchor ON findings;
++CREATE TRIGGER finding_case_suggestion_reanchor
++BEFORE DELETE ON findings FOR EACH ROW
++EXECUTE FUNCTION finding_case_suggestion_reanchor();
++-- Rejected/detached pairs are a durable human veto, also checked on group unions.
++CREATE TABLE finding_case_blocks (
++    left_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
++    right_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
++    reason TEXT NOT NULL,
++    PRIMARY KEY(left_id,right_id), CHECK(left_id < right_id)
++);
++CREATE OR REPLACE FUNCTION finding_case_changed() RETURNS trigger LANGUAGE plpgsql AS $$
++DECLARE cid BIGINT; remaining INTEGER;
++BEGIN
++    IF TG_TABLE_NAME = 'findings' THEN
++        IF OLD IS NOT DISTINCT FROM NEW THEN RETURN NEW; END IF;
++        SELECT case_id INTO cid FROM finding_case_members WHERE finding_id=NEW.id;
++    ELSE
++        cid := OLD.case_id;
++    END IF;
++    IF cid IS NOT NULL AND EXISTS(SELECT 1 FROM finding_cases WHERE id=cid) THEN
++        UPDATE finding_cases SET version=version+1 WHERE id=cid;
++        IF TG_OP='DELETE' THEN
++            SELECT count(*) INTO remaining FROM finding_case_members WHERE case_id=cid;
++            INSERT INTO finding_case_events(case_id,action,actor,reason,finding_ids)
++                VALUES(cid,'member_deleted','system','成员移出或删除',jsonb_build_array(OLD.finding_id));
++            IF remaining < 2 THEN
++                UPDATE finding_cases SET active=false WHERE id=cid;
++                DELETE FROM finding_case_members WHERE case_id=cid;
++            END IF;
++        END IF;
++    END IF;
++    RETURN NULL;
++END $$;
++DROP TRIGGER IF EXISTS finding_case_content_changed ON findings;
++CREATE TRIGGER finding_case_content_changed AFTER UPDATE ON findings
++FOR EACH ROW EXECUTE FUNCTION finding_case_changed();
++DROP TRIGGER IF EXISTS finding_case_member_deleted ON finding_case_members;
++CREATE TRIGGER finding_case_member_deleted AFTER DELETE ON finding_case_members
++FOR EACH ROW EXECUTE FUNCTION finding_case_changed();
+diff --git a/db/reference_archive_test.go b/db/reference_archive_test.go
+index 4089a6ec..93865113 100644
+--- a/db/reference_archive_test.go
++++ b/db/reference_archive_test.go
+@@ -106,7 +106,7 @@ func TestReferenceArchiveRoundTripAndQueuedWriteFence(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if snapshot.FormatVersion != 4 || snapshot.DataCounts["reference_docs"] != 1 {
++	if snapshot.FormatVersion != TaskArchiveFormatVersion || snapshot.DataCounts["reference_docs"] != 1 {
+ 		t.Fatal("reference snapshot incomplete", snapshot.DataCounts)
+ 	}
+ 	if err = d.CompleteTaskArchive(archive.ID, snapshot, "synthetic.archive", "synthetic-checksum", 1, 1); err != nil {
+diff --git a/db/report_templates.go b/db/report_templates.go
+new file mode 100644
+index 00000000..627018ff
+--- /dev/null
++++ b/db/report_templates.go
+@@ -0,0 +1,95 @@
++package db
++
++import (
++	"context"
++	"database/sql"
++	"encoding/json"
++	"errors"
++)
++
++var (
++	ErrReportTemplateInput    = errors.New("invalid report template")
++	ErrReportTemplateConflict = errors.New("report template changed; reload before retrying")
++	ErrReportTemplateQuota    = errors.New("at most 32 report templates are allowed")
++)
++
++type ReportTemplateRow struct {
++	ID      int64
++	Version int64
++	Body    json.RawMessage
++}
++
++func (d *DB) ReportTemplates(ctx context.Context) ([]ReportTemplateRow, error) {
++	rows, err := d.QueryContext(ctx, `SELECT id,version,body FROM report_templates ORDER BY id LIMIT 32`)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	out := []ReportTemplateRow{}
++	for rows.Next() {
++		var row ReportTemplateRow
++		if err := rows.Scan(&row.ID, &row.Version, &row.Body); err != nil {
++			return nil, err
++		}
++		out = append(out, row)
++	}
++	return out, rows.Err()
++}
++func (d *DB) ReportTemplate(ctx context.Context, id, version int64) (ReportTemplateRow, error) {
++	row := ReportTemplateRow{ID: id, Version: version}
++	err := d.QueryRowContext(ctx, `SELECT body FROM report_templates WHERE id=$1 AND version=$2`, id, version).Scan(&row.Body)
++	if errors.Is(err, sql.ErrNoRows) {
++		err = ErrReportTemplateConflict
++	}
++	return row, err
++}
++func (d *DB) SaveReportTemplate(ctx context.Context, row ReportTemplateRow) (ReportTemplateRow, error) {
++	var object map[string]json.RawMessage
++	if row.ID < 0 || row.Version < 0 || len(row.Body) > 400000 || json.Unmarshal(row.Body, &object) != nil || object == nil {
++		return row, ErrReportTemplateInput
++	}
++	tx, err := d.BeginTx(ctx, nil)
++	if err != nil {
++		return row, err
++	}
++	defer tx.Rollback()
++	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(7337741026)`); err != nil {
++		return row, err
++	}
++	if row.ID == 0 {
++		if row.Version != 0 {
++			return row, ErrReportTemplateInput
++		}
++		var count int
++		if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM report_templates`).Scan(&count); err != nil {
++			return row, err
++		}
++		if count >= 32 {
++			return row, ErrReportTemplateQuota
++		}
++		err = tx.QueryRowContext(ctx, `INSERT INTO report_templates(body) VALUES($1::jsonb) RETURNING id,version`, string(row.Body)).Scan(&row.ID, &row.Version)
++	} else {
++		err = tx.QueryRowContext(ctx, `UPDATE report_templates SET body=$2::jsonb,version=version+1,updated_at=now() WHERE id=$1 AND version=$3 RETURNING version`, row.ID, string(row.Body), row.Version).Scan(&row.Version)
++	}
++	if errors.Is(err, sql.ErrNoRows) {
++		return row, ErrReportTemplateConflict
++	}
++	if err != nil {
++		return row, err
++	}
++	return row, tx.Commit()
++}
++func (d *DB) DeleteReportTemplate(ctx context.Context, id, version int64) error {
++	res, err := d.ExecContext(ctx, `DELETE FROM report_templates WHERE id=$1 AND version=$2`, id, version)
++	if err != nil {
++		return err
++	}
++	n, err := res.RowsAffected()
++	if err != nil {
++		return err
++	}
++	if n != 1 {
++		return ErrReportTemplateConflict
++	}
++	return nil
++}
+diff --git a/db/task_archives.go b/db/task_archives.go
+index 3552bed8..9d6b8b61 100644
+--- a/db/task_archives.go
++++ b/db/task_archives.go
+@@ -16,7 +16,7 @@ import (
+ )
+ 
+ const (
+-	TaskArchiveFormatVersion       = 4
++	TaskArchiveFormatVersion       = 5
+ 	TaskArchiveLegacyFormatVersion = 1
+ 	TaskArchiveLLMRecordsPath      = "database/llm_records.ndjson"
+ )
+@@ -621,6 +621,12 @@ func (d *DB) snapshotTaskArchive(taskID int64, llmRecords io.Writer) (*TaskArchi
+ 		{"task_llm_profiles", `SELECT * FROM task_llm_profiles WHERE task_id=$1 ORDER BY position`, []any{taskID}},
+ 		{"task_scope", `SELECT * FROM task_scope WHERE task_id=$1 ORDER BY id`, []any{taskID}},
+ 		{"findings", `SELECT * FROM findings WHERE task_id=$1 ORDER BY id`, []any{taskID}},
++		{"finding_cases", `SELECT * FROM finding_cases WHERE task_id=$1 ORDER BY id`, []any{taskID}},
++		{"finding_case_members", `SELECT m.* FROM finding_case_members m JOIN finding_cases c ON c.id=m.case_id WHERE c.task_id=$1 ORDER BY m.finding_id`, []any{taskID}},
++		{"finding_case_events", `SELECT e.* FROM finding_case_events e JOIN finding_cases c ON c.id=e.case_id WHERE c.task_id=$1 ORDER BY e.id`, []any{taskID}},
++		{"finding_case_suggestions", `SELECT * FROM finding_case_suggestions WHERE task_id=$1 ORDER BY id`, []any{taskID}},
++		{"finding_case_suggestion_members", `SELECT m.* FROM finding_case_suggestion_members m JOIN finding_case_suggestions s ON s.id=m.suggestion_id WHERE s.task_id=$1 ORDER BY m.suggestion_id,m.finding_id`, []any{taskID}},
++		{"finding_case_blocks", `SELECT b.* FROM finding_case_blocks b JOIN findings f ON f.id=b.left_id JOIN findings r ON r.id=b.right_id WHERE f.task_id=$1 AND r.task_id=$1 ORDER BY b.left_id,b.right_id`, []any{taskID}},
+ 		{"finding_traffic_bindings", `SELECT b.* FROM finding_traffic_bindings b JOIN findings f ON f.id=b.finding_id WHERE f.task_id=$1 ORDER BY b.finding_id,b.position,b.id`, []any{taskID}},
+ 		{"traffic_evidence_snapshots", `SELECT s.* FROM traffic_evidence_snapshots s WHERE EXISTS(SELECT 1 FROM finding_traffic_bindings b JOIN findings f ON f.id=b.finding_id WHERE b.snapshot_id=s.id AND f.task_id=$1) ORDER BY s.id`, []any{taskID}},
+ 		{"llm_records", `SELECT * FROM llm_records WHERE COALESCE(task_id,'')=$1 ORDER BY id`, []any{strconv.FormatInt(taskID, 10)}},
+diff --git a/db/task_archives_restore.go b/db/task_archives_restore.go
+index 3685922d..c6c6c242 100644
+--- a/db/task_archives_restore.go
++++ b/db/task_archives_restore.go
+@@ -84,6 +84,12 @@ WHERE relation.source_task_id=$1 LIMIT 1`, taskID).Scan(&dependent)
+ 	if _, err := tx.Exec(`DELETE FROM reference_docs WHERE task_id=$1`, taskID); err != nil {
+ 		return err
+ 	}
++	if _, err := tx.Exec(`DELETE FROM finding_cases WHERE task_id=$1`, taskID); err != nil {
++		return err
++	}
++	if _, err := tx.Exec(`DELETE FROM finding_case_suggestions WHERE task_id=$1`, taskID); err != nil {
++		return err
++	}
+ 	if _, err := tx.Exec(`DELETE FROM findings WHERE task_id=$1`, taskID); err != nil {
+ 		return err
+ 	}
+@@ -286,6 +292,9 @@ WHERE archive.id=$1 FOR UPDATE OF archive,task`, archiveID).Scan(&taskID, &expID
+ 	if err := restoreFindingTrafficTx(tx, snapshot); err != nil {
+ 		return nil, fmt.Errorf("restore finding traffic: %w", err)
+ 	}
++	if err := restoreFindingCasesTx(tx, snapshot); err != nil {
++		return nil, fmt.Errorf("restore finding cases: %w", err)
++	}
+ 	if streamedLLMRecords != "" {
+ 		count, err := insertArchiveJSONSequenceRows(tx, "llm_records", llmRecords)
+ 		if err != nil {
+@@ -419,6 +428,8 @@ func insertArchiveRows(tx *sql.Tx, table string, raw json.RawMessage) error {
+ 		"llm_records": true, "llm_usage": true, "skill_usage": true, "tool_usage": true,
+ 		"side_question_sessions": true, "side_question_requests": true,
+ 		"reference_docs": true,
++		"finding_cases":  true, "finding_case_members": true, "finding_case_events": true,
++		"finding_case_suggestions": true, "finding_case_suggestion_members": true, "finding_case_blocks": true,
+ 	}
+ 	if !allowed[table] {
+ 		return fmt.Errorf("archive restore table %q is not allowed", table)
+diff --git a/evidence/store.go b/evidence/store.go
+index 68e42321..b92927bd 100644
+--- a/evidence/store.go
++++ b/evidence/store.go
+@@ -6,6 +6,7 @@ import (
+ 	"crypto/sha256"
+ 	"database/sql"
+ 	"encoding/hex"
++	"encoding/json"
+ 	"errors"
+ 	"fmt"
+ 	"io"
+@@ -130,9 +131,16 @@ func (s *Store) StageFindingsExport(ctx context.Context, findings []*db.DBFindin
+ 			f.TrafficCount = len(list.Bindings)
+ 			f.EvidenceVersion = list.Version
+ 			f.ReportEvidenceVersion = list.ReportVersion
+-			if err = tx.QueryRow(`SELECT report FROM findings WHERE id=$1`, f.ID).Scan(&f.Report); err != nil {
++			var reproduction []byte
++			if err = tx.QueryRow(`SELECT report,reproduction,verification_status,verification_note,poe_level FROM findings WHERE id=$1`, f.ID).Scan(&f.Report, &reproduction, &f.VerificationStatus, &f.VerificationNote, &f.PoELevel); err != nil {
+ 				return err
+ 			}
++			f.Reproduction = nil
++			if len(reproduction) > 0 && string(reproduction) != "null" {
++				if err := json.Unmarshal(reproduction, &f.Reproduction); err != nil {
++					return err
++				}
++			}
+ 			for _, b := range list.Bindings {
+ 				snapshots = append(snapshots, b.Snapshot)
+ 			}
+diff --git a/report/docx.go b/report/docx.go
+index 6c4a0735..707f6cbb 100644
+--- a/report/docx.go
++++ b/report/docx.go
+@@ -8,6 +8,7 @@ import (
+ 	"archive/zip"
+ 	"bytes"
+ 	"encoding/base64"
++	"encoding/json"
+ 	"encoding/xml"
+ 	"errors"
+ 	"fmt"
+@@ -305,6 +306,9 @@ func (b *docxTextBudget) add(text string) error {
+ // never changes records, contacts targets or retrieves Markdown-linked files.
+ // Validation finishes before output is written, except for io.Writer failures.
+ func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time.Time) error {
++	return writeDOCX(w, t, findings, generatedAt, "")
++}
++func writeDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time.Time, caseHeader string) error {
+ 	if w == nil {
+ 		return errors.New("report writer is required")
+ 	}
+@@ -318,6 +322,9 @@ func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
+ 	seen := make(map[int64]bool, len(findings))
+ 	imageCount, imageBytes, bindingCount := 0, 0, 0
+ 	budget := docxTextBudget{}
++	if err := budget.add(caseHeader); err != nil {
++		return err
++	}
+ 	for _, item := range findings {
+ 		if item.Finding == nil || item.Finding.ID <= 0 || seen[item.Finding.ID] {
+ 			return errors.New("report records must have distinct positive IDs")
+@@ -330,6 +337,15 @@ func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
+ 				return err
+ 			}
+ 		}
++		if f.Reproduction != nil {
++			if err := f.Reproduction.Validate(); err != nil {
++				return err
++			}
++			raw, _ := json.Marshal(f.Reproduction)
++			if err := budget.add(string(raw)); err != nil {
++				return err
++			}
++		}
+ 		if len(f.TrafficBindings) > docxMaxBindings-bindingCount {
+ 			return errDOCXSize
+ 		}
+@@ -376,6 +392,9 @@ func WriteDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
+ 	d.paragraph("Normal", "This document exports saved records. Exporting it performs no new tests and does not change their verification or evidence status. Saved text is not translated.")
+ 	d.paragraph("Heading1", "Contents")
+ 	d.writeXML(`<w:p><w:fldSimple w:instr='TOC \o "1-2" \h \z \u'><w:r><w:t>Update this table of contents in Word</w:t></w:r></w:fldSimple></w:p>`)
++	if caseHeader != "" {
++		d.markdown(caseHeader)
++	}
+ 	d.markdown(text)
+ 	for _, item := range findings {
+ 		if len(item.Images) == 0 {
+diff --git a/report/finding_cases.go b/report/finding_cases.go
+new file mode 100644
+index 00000000..7edee634
+--- /dev/null
++++ b/report/finding_cases.go
+@@ -0,0 +1,35 @@
++package report
++
++import (
++	"fmt"
++	"github.com/Autumn-27/artex/db"
++	"io"
++	"strings"
++	"time"
++)
++
++// A case is an editorial grouping. Its severity and prose never replace the
++// base verification/proof/evidence fields of its original finding records.
++func findingCaseHeader(c *db.FindingCase) string {
++	var out strings.Builder
++	fmt.Fprintf(&out, "# Finding case #%d: %s\n\n", c.ID, c.Title)
++	fmt.Fprintf(&out, "Case version: %d; report version: %d.\n\n", c.Version, c.ReportVersion)
++	fmt.Fprintf(&out, "Grouping reason: %s\n\nUnified severity: %s\n\nSeverity rationale: %s\n\n", c.Reason, nz(c.Severity, "not assessed"), c.SeverityReason)
++	out.WriteString("Grouping does not verify a finding or increase its proof level. Each original record retains its own verification and evidence state.\n\n")
++	if c.Report == "" || c.Version != c.ReportVersion {
++		out.WriteString("**The unified report is missing or stale. Review the original evidence below before using this case.**\n\n")
++	}
++	if c.Report != "" {
++		out.WriteString(detailedReportFull(c.Report, "## Unified case report"))
++	}
++	return out.String()
++}
++func FindingCaseMarkdown(c *db.FindingCase, fs []*db.DBFinding, now time.Time) string {
++	return findingCaseHeader(c) + "\n## Original finding records\n\n" + FindingsMarkdown(fs, now)
++}
++func WriteCaseDOCX(w io.Writer, t Template, c *db.FindingCase, fs []DocxFinding, now time.Time) error {
++	if c == nil {
++		return db.ErrFindingNotFound
++	}
++	return writeDOCX(w, t, fs, now, findingCaseHeader(c))
++}
+diff --git a/report/findings.go b/report/findings.go
+index e3edc0e8..4e0be22a 100644
+--- a/report/findings.go
++++ b/report/findings.go
+@@ -88,6 +88,7 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
+ 		}
+ 		b.WriteString(qualityNarrative(q))
+ 		b.WriteString(detailedReportFull(f.Report, "**Detailed report:**"))
++		b.WriteString(reproductionMarkdown(f.Reproduction))
+ 		b.WriteString(findingTrafficMarkdown(f, false))
+ 		b.WriteString("---\n\n")
+ 	}
+@@ -119,6 +120,7 @@ func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
+ 	}
+ 	b.WriteString(qualityNarrative(q))
+ 	b.WriteString(detailedReportFull(f.Report, "## Detailed Report"))
++	b.WriteString(reproductionMarkdown(f.Reproduction))
+ 	b.WriteString(findingTrafficMarkdown(f, true))
+ 	return b.String()
+ }
+diff --git a/report/reproduction.go b/report/reproduction.go
+new file mode 100644
+index 00000000..bff19806
+--- /dev/null
++++ b/report/reproduction.go
+@@ -0,0 +1,38 @@
++package report
++
++import (
++	"fmt"
++	"strings"
++
++	"github.com/Autumn-27/artex/db"
++)
++
++func reproductionMarkdown(r *db.Reproduction) string {
++	if r == nil {
++		return ""
++	}
++	var b strings.Builder
++	b.WriteString("\n## Saved structured reproduction\n\n")
++	fmt.Fprintf(&b, "Entry point: %s\n\n", r.EntryPoint)
++	for _, pre := range r.Prerequisites {
++		fmt.Fprintf(&b, "- %s\n", pre)
++	}
++	for i, s := range r.Steps {
++		fmt.Fprintf(&b, "\n### Step %d: %s\n\n", i+1, s.Title)
++		for _, text := range []string{s.Request, s.Response} {
++			if text != "" {
++				fence := "```"
++				for strings.Contains(text, fence) {
++					fence += "`"
++				}
++				fmt.Fprintf(&b, "%stext\n%s\n%s\n\n", fence, text, fence)
++			}
++		}
++		fmt.Fprintf(&b, "Expected: %s\n\nProof and limitations: %s\n\n", s.Expected, s.Proves)
++		if len(s.TrafficIDs) > 0 {
++			fmt.Fprintf(&b, "Bound traffic IDs: %s\n\n", strings.Join(s.TrafficIDs, ", "))
++		}
++	}
++	fmt.Fprintf(&b, "Source: %s\n\n", r.Provenance)
++	return b.String()
++}
+diff --git a/server/dto.go b/server/dto.go
+index 80efde65..dffcd815 100644
+--- a/server/dto.go
++++ b/server/dto.go
+@@ -318,6 +318,7 @@ func coverageAssetRefDTO(ref db.AssetRef) CoverageAssetRefDTO {
+ // ---- Finding (frontend "Finding") ----
+ 
+ type FindingDTO struct {
++	Reproduction          *db.Reproduction           `json:"reproduction,omitempty"`
+ 	TrafficCount          int                        `json:"traffic_count"`
+ 	EvidenceVersion       int64                      `json:"evidence_version"`
+ 	ReportEvidenceVersion int64                      `json:"report_evidence_version"`
+@@ -470,6 +471,7 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
+ 	}
+ 	d := FindingDTO{
+ 		ID:           i64s(f.ID),
++		Reproduction: f.Reproduction,
+ 		FindingID:    i64s(f.ID),
+ 		TrafficCount: f.TrafficCount, EvidenceVersion: f.EvidenceVersion, ReportEvidenceVersion: f.ReportEvidenceVersion,
+ 		ReportStale: f.Report != "" && f.EvidenceVersion != f.ReportEvidenceVersion, TrafficBindings: f.TrafficBindings,
+diff --git a/server/finding_cases.go b/server/finding_cases.go
+new file mode 100644
+index 00000000..937388cd
+--- /dev/null
++++ b/server/finding_cases.go
+@@ -0,0 +1,315 @@
++package server
++
++import (
++	"encoding/json"
++	"errors"
++	"github.com/Autumn-27/artex/db"
++	"net/http"
++	"strconv"
++	"strings"
++)
++
++type findingCaseRequest struct {
++	TaskID         json.RawMessage   `json:"task_id"`
++	FindingID      json.RawMessage   `json:"finding_id"`
++	IDs            []json.RawMessage `json:"finding_ids"`
++	CaseID         json.RawMessage   `json:"case_id"`
++	Version        int64             `json:"version"`
++	Title          string            `json:"title"`
++	Reason         string            `json:"reason"`
++	Report         string            `json:"report"`
++	Severity       string            `json:"severity"`
++	SeverityReason string            `json:"severity_reason"`
++	Page           int               `json:"page"`
++}
++
++func (a findingCaseRequest) ids() []int64 {
++	out := []int64{}
++	for _, raw := range a.IDs {
++		out = append(out, parseProfileID(raw))
++	}
++	return out
++}
++func caseHTTPError(w http.ResponseWriter, err error) {
++	code := 400
++	if errors.Is(err, db.ErrFindingCaseConflict) {
++		code = 409
++	}
++	writeErr(w, code, err.Error())
++}
++func decodeCaseRequest(w http.ResponseWriter, r *http.Request, a any) bool {
++	return reportDecode(w, r, a)
++}
++func (s *Server) caseFindingDTO(f *db.DBFinding) FindingDTO {
++	return findingFromDB(f, s.resolveAssetIDs(f.AssetIDs))
++}
++func (s *Server) listFindingCases(w http.ResponseWriter, r *http.Request) {
++	q := r.URL.Query()
++	page := findingPaginationParam(q.Get("page"), 1, 0)
++	size := findingPaginationParam(q.Get("limit"), 20, 100)
++	filter := findingFilterFromQuery(q)
++	if context := q.Get("context_task"); context != "" {
++		task := s.m.ResolveTask(context)
++		if task == nil {
++			writeErr(w, 404, "Context task not found")
++			return
++		}
++		filter.TaskID = task.ID
++	}
++	rows, total, err := s.m.pg.ListFindingCases(filter, page, size)
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	caseIDs := []int64{}
++	for _, row := range rows {
++		if row.Case != nil {
++			caseIDs = append(caseIDs, row.Case.ID)
++		}
++	}
++	contexts, err := s.m.pg.FindingCaseListContexts(caseIDs)
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	assetIDs := []int64{}
++	for _, c := range contexts {
++		assetIDs = append(assetIDs, c.AssetIDs...)
++	}
++	assets := s.resolveAssetIDs(assetIDs)
++	items := []map[string]any{}
++	for _, row := range rows {
++		v := map[string]any{"case": row.Case, "matched_ids": row.MatchedIDs}
++		if row.Case != nil {
++			c := contexts[row.Case.ID]
++			v["task_name"], v["task_description"], v["last_found_at"], v["asset_count"] = c.TaskName, c.TaskDescription, c.LastFoundAt, c.AssetCount
++			v["assets"] = append([]FindingAssetDTO{}, findingFromDB(&db.DBFinding{AssetIDs: c.AssetIDs}, assets).Assets...)
++		}
++		if row.FindingID > 0 {
++			f, err := s.m.pg.FindingCaseSummary(row.FindingID, q.Get("original_rows") == "1")
++			if err != nil {
++				caseHTTPError(w, err)
++				return
++			}
++			if f == nil {
++				continue
++			}
++			f.Report = ""
++			v["finding"] = s.caseFindingDTO(f)
++		}
++		items = append(items, v)
++	}
++	stats, err := s.m.pg.DistinctFindingStats(filter.TaskID)
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	matchingReports, err := s.m.pg.MatchingFindingReportCount(filter)
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	writeJSON(w, 200, map[string]any{"items": items, "total": total, "matching_reports": matchingReports, "page": page, "page_size": size, "stats": stats})
++}
++func (s *Server) findingCaseAccess(w http.ResponseWriter, r *http.Request, mutation bool) (*db.FindingCase, bool) {
++	id := int64(atoiDefault(r.PathValue("id"), 0))
++	c, err := s.m.pg.GetFindingCase(id)
++	if err != nil {
++		caseHTTPError(w, err)
++		return nil, false
++	}
++	if c == nil {
++		writeErr(w, 404, "漏洞组不存在")
++		return nil, false
++	}
++	if ctx := r.URL.Query().Get("context_task"); ctx != "" {
++		t := s.m.ResolveTask(ctx)
++		_, inherited, allowed := findingProvenanceInTask(t, c.TaskID)
++		if !allowed {
++			writeErr(w, 404, "任务中没有该漏洞组")
++			return nil, false
++		}
++		if mutation && inherited {
++			writeErr(w, 403, "继承漏洞组只读")
++			return nil, false
++		}
++	}
++	return c, true
++}
++func (s *Server) getFindingCase(w http.ResponseWriter, r *http.Request) {
++	c, ok := s.findingCaseAccess(w, r, false)
++	if !ok {
++		return
++	}
++	events, err := s.m.pg.FindingCaseEvents(c.ID)
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	writeJSON(w, 200, map[string]any{"case": c, "events": events})
++}
++func (s *Server) getFindingCaseMembers(w http.ResponseWriter, r *http.Request) {
++	c, ok := s.findingCaseAccess(w, r, false)
++	if !ok {
++		return
++	}
++	page := findingPaginationParam(r.URL.Query().Get("page"), 1, 0)
++	size := findingPaginationParam(r.URL.Query().Get("limit"), 20, 100)
++	fs, total, err := s.m.pg.FindingCaseMembers(c.ID, page, size)
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	assets := s.resolveFindingAssets(fs)
++	items := []FindingDTO{}
++	for _, f := range fs {
++		dto := findingFromDB(f, assets)
++		if ctx := r.URL.Query().Get("context_task"); ctx != "" {
++			dto.SourceTaskID, dto.Inherited, _ = findingProvenanceInTask(s.m.ResolveTask(ctx), f.TaskID)
++		}
++		items = append(items, dto)
++	}
++	writeJSON(w, 200, map[string]any{"items": items, "total": total, "page": page, "page_size": size})
++}
++func (s *Server) removeFindingCaseMember(w http.ResponseWriter, r *http.Request) {
++	c, ok := s.findingCaseAccess(w, r, true)
++	if !ok {
++		return
++	}
++	fid := int64(atoiDefault(r.PathValue("fid"), 0))
++	var body struct {
++		Reason string `json:"reason"`
++	}
++	if !decodeCaseRequest(w, r, &body) {
++		return
++	}
++	if strings.TrimSpace(body.Reason) == "" {
++		body.Reason = "人工移出归并组"
++	}
++	if err := s.m.pg.RemoveFindingCaseMember(r.Context(), c.ID, fid, body.Reason); err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	writeJSON(w, 200, map[string]bool{"ok": true})
++}
++func (s *Server) caseSuggestions(w http.ResponseWriter, r *http.Request) {
++	items, err := s.m.pg.FindingCaseSuggestions(int64(atoiDefault(r.URL.Query().Get("task_id"), 0)))
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	writeJSON(w, 200, items)
++}
++func (s *Server) resolveCaseSuggestion(w http.ResponseWriter, r *http.Request) {
++	var a struct {
++		Accept     bool     `json:"accept"`
++		ExcludeIDs []string `json:"exclude_ids"`
++	}
++	if !decodeCaseRequest(w, r, &a) {
++		return
++	}
++	exclude := make([]int64, 0, len(a.ExcludeIDs))
++	for _, raw := range a.ExcludeIDs {
++		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
++		if err != nil || id <= 0 {
++			caseHTTPError(w, errors.New("无效的排除记录编号"))
++			return
++		}
++		exclude = append(exclude, id)
++	}
++	suggestionID := int64(atoiDefault(r.PathValue("id"), 0))
++	var taskID int64
++	if err := s.m.pg.QueryRow(`SELECT task_id FROM finding_case_suggestions WHERE id=$1`, suggestionID).Scan(&taskID); err != nil {
++		writeErr(w, 404, "Finding suggestion not found")
++		return
++	}
++	if !caseTaskContext(w, r, taskID) {
++		return
++	}
++	id, err := s.m.pg.ResolveFindingCaseSuggestion(r.Context(), suggestionID, a.Accept, exclude)
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	writeJSON(w, 200, map[string]string{"case_id": i64s(id)})
++}
++func (s *Server) mergeFindingCase(w http.ResponseWriter, r *http.Request) {
++	var a findingCaseRequest
++	if !decodeCaseRequest(w, r, &a) {
++		return
++	}
++	if !caseTaskContext(w, r, parseProfileID(a.TaskID)) {
++		return
++	}
++	id, err := s.m.pg.MergeFindingCase(r.Context(), parseProfileID(a.TaskID), a.ids(), a.Title, a.Reason, "human")
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	writeJSON(w, 200, map[string]string{"case_id": i64s(id)})
++}
++func (s *Server) updateCaseReport(w http.ResponseWriter, r *http.Request) {
++	c, ok := s.findingCaseAccess(w, r, true)
++	if !ok {
++		return
++	}
++	var a findingCaseRequest
++	if !decodeCaseRequest(w, r, &a) {
++		return
++	}
++	if err := s.m.pg.UpdateFindingCaseReport(r.Context(), c.ID, a.Version, a.Title, a.Report, a.Severity, a.SeverityReason); err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	writeJSON(w, 200, map[string]bool{"ok": true})
++}
++
++func caseTaskContext(w http.ResponseWriter, r *http.Request, taskID int64) bool {
++	if context := r.URL.Query().Get("context_task"); context != "" && context != strconv.FormatInt(taskID, 10) {
++		writeErr(w, 403, "Finding cases in another task are read-only")
++		return false
++	}
++	return true
++}
++func (s *Server) registerFindingCaseRoutes(mux *http.ServeMux) {
++	mux.HandleFunc("GET /api/finding-cases", s.listFindingCases)
++	mux.HandleFunc("POST /api/finding-cases/merge", s.mergeFindingCase)
++	mux.HandleFunc("GET /api/finding-cases/suggestions", s.caseSuggestions)
++	mux.HandleFunc("POST /api/finding-cases/suggestions", s.suggestFindingCase)
++	mux.HandleFunc("PUT /api/finding-cases/suggestions/{id}", s.resolveCaseSuggestion)
++	mux.HandleFunc("GET /api/finding-cases/{id}", s.getFindingCase)
++	mux.HandleFunc("GET /api/finding-cases/{id}/members", s.getFindingCaseMembers)
++	mux.HandleFunc("DELETE /api/finding-cases/{id}/members/{fid}", s.removeFindingCaseMember)
++	mux.HandleFunc("PUT /api/finding-cases/{id}/report", s.updateCaseReport)
++	mux.HandleFunc("GET /api/exploration/findings/{id}/duplicates", s.findingCaseCandidates)
++	mux.HandleFunc("GET /api/finding-cases/{id}/export", s.exportFindingCase)
++}
++func (s *Server) suggestFindingCase(w http.ResponseWriter, r *http.Request) {
++	var input findingCaseRequest
++	if !decodeCaseRequest(w, r, &input) {
++		return
++	}
++	tid := parseProfileID(input.TaskID)
++	if !caseTaskContext(w, r, tid) {
++		return
++	}
++	id, err := s.m.pg.SuggestFindingCase(r.Context(), tid, input.ids(), input.Title, input.Reason)
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	writeJSON(w, 200, map[string]string{"suggestion_id": i64s(id)})
++}
++func (s *Server) findingCaseCandidates(w http.ResponseWriter, r *http.Request) {
++	id, ok := s.findingTrafficAccess(w, r, false)
++	if !ok {
++		return
++	}
++	page := findingPaginationParam(r.URL.Query().Get("page"), 1, 0)
++	items, total, strong, err := s.m.pg.FindingCaseCandidates(id, page, 20)
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	writeJSON(w, 200, map[string]any{"items": items, "total": total, "strong_total": strong, "page": page, "page_size": 20})
++}
+diff --git a/server/finding_cases_export.go b/server/finding_cases_export.go
+new file mode 100644
+index 00000000..7254a365
+--- /dev/null
++++ b/server/finding_cases_export.go
+@@ -0,0 +1,88 @@
++package server
++
++import (
++	"bytes"
++	"github.com/Autumn-27/artex/db"
++	"github.com/Autumn-27/artex/report"
++	"net/http"
++	"os"
++	"strconv"
++	"time"
++)
++
++func (s *Server) exportFindingCase(w http.ResponseWriter, r *http.Request) {
++	c, ok := s.findingCaseAccess(w, r, false)
++	if !ok {
++		return
++	}
++	version, err := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64)
++	if err != nil || version != c.Version || !c.Active {
++		writeErr(w, 409, "Finding case changed; reload before exporting")
++		return
++	}
++	format := r.URL.Query().Get("format")
++	if format != "md" && format != "docx" {
++		writeErr(w, 400, "Case export format must be md or docx")
++		return
++	}
++	members, total, err := s.m.pg.FindingCaseMembers(c.ID, 1, report.MaxDOCXFindings+1)
++	if err != nil {
++		caseHTTPError(w, err)
++		return
++	}
++	if total < 2 || total > report.MaxDOCXFindings {
++		writeErr(w, 413, "A case export requires 2–100 original records")
++		return
++	}
++	ids := make([]int64, len(members))
++	for i, f := range members {
++		ids[i] = f.ID
++	}
++	records, err := s.m.pg.ListFindingsForExportBounded(db.FindingFilter{}, ids, report.MaxDOCXFindings+1)
++	if err != nil || len(records) != total {
++		writeErr(w, 409, "Case membership changed; reload before exporting")
++		return
++	}
++	stage, err := os.MkdirTemp("", "artex-case-export-")
++	if err != nil {
++		writeErr(w, 503, "Could not stage case export")
++		return
++	}
++	defer os.RemoveAll(stage)
++	if err = s.evidenceStore().StageFindingsExport(r.Context(), records, stage, false); err != nil {
++		evidenceError(w, err)
++		return
++	}
++	now := time.Now()
++	var output bytes.Buffer
++	contentType := "text/markdown; charset=utf-8"
++	extension := "md"
++	if format == "docx" {
++		template, ok := s.selectedReportTemplate(w, r)
++		if !ok {
++			return
++		}
++		items := make([]report.DocxFinding, len(records))
++		for i, f := range records {
++			items[i] = report.DocxFinding{Finding: f}
++		}
++		if err = report.WriteCaseDOCX(&output, template, c, items, now); err != nil {
++			writeErr(w, 422, err.Error())
++			return
++		}
++		contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
++		extension = "docx"
++	} else {
++		output.WriteString(report.FindingCaseMarkdown(c, records, now))
++	}
++	// Native finding updates invalidate the case via its version trigger.
++	current, err := s.m.pg.GetFindingCase(c.ID)
++	if err != nil || current == nil || !current.Active || current.Version != c.Version || current.ReportVersion != c.ReportVersion || current.Report != c.Report || current.Title != c.Title || current.Severity != c.Severity || current.SeverityReason != c.SeverityReason {
++		writeErr(w, 409, "Case evidence or report changed during export; reload before retrying")
++		return
++	}
++	w.Header().Set("Cache-Control", "no-store")
++	w.Header().Set("Content-Type", contentType)
++	w.Header().Set("Content-Disposition", `attachment; filename="finding-case-`+i64s(c.ID)+`.`+extension+`"`)
++	_, _ = w.Write(output.Bytes())
++}
+diff --git a/server/finding_reports_port_test.go b/server/finding_reports_port_test.go
+new file mode 100644
+index 00000000..7c2eac51
+--- /dev/null
++++ b/server/finding_reports_port_test.go
+@@ -0,0 +1,165 @@
++package server
++
++import (
++	"archive/zip"
++	"bytes"
++	"encoding/json"
++	"fmt"
++	"github.com/Autumn-27/artex/db"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strconv"
++	"strings"
++	"testing"
++)
++
++func reportPortRequest(t *testing.T, s *Server, token, method, path string, value any) *httptest.ResponseRecorder {
++	t.Helper()
++	raw, _ := json.Marshal(value)
++	r := httptest.NewRequest(method, path, bytes.NewReader(raw))
++	if token != "" {
++		r.Header.Set("Authorization", "Bearer "+token)
++	}
++	w := httptest.NewRecorder()
++	s.Handler().ServeHTTP(w, r)
++	return w
++}
++func TestFindingReportsTemplateAPIAndNativeEvidenceSemantics(t *testing.T) {
++	s, token, prefix := pocTestServer(t)
++	if w := reportPortRequest(t, s, "", http.MethodGet, "/api/report-templates", nil); w.Code != 401 {
++		t.Fatal("anonymous template access", w.Code)
++	}
++	w := reportPortRequest(t, s, token, http.MethodPost, "/api/report-templates", map[string]any{"name": prefix, "title": "Saved report fixture", "client": "Synthetic client"})
++	if w.Code != 200 {
++		t.Fatal(w.Code, w.Body.String())
++	}
++	var template struct {
++		ID      int64 `json:"id"`
++		Version int64 `json:"version"`
++	}
++	if err := json.Unmarshal(w.Body.Bytes(), &template); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _, _ = s.m.pg.Exec(`DELETE FROM report_templates WHERE id=$1`, template.ID) })
++	task, err := s.m.CreateTask(prefix, "synthetic", nil, 0, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	tid, _ := strconv.ParseInt(task.ID, 10, 64)
++	t.Cleanup(func() {
++		_, _ = s.m.pg.Exec(`DELETE FROM finding_cases WHERE task_id=$1`, tid)
++		_, _ = s.m.pg.DeleteFindingsByTask(tid)
++		_ = s.m.pg.DeleteTask(tid)
++	})
++	fid, err := s.m.pg.AddFinding(tid, 0, "fixture", "Saved observation", "low", "synthetic summary", "saved observation", "fixture", nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	path := fmt.Sprintf("/api/exploration/findings/%d/reproduction", fid)
++	if w = reportPortRequest(t, s, "", http.MethodPut, path, nil); w.Code != 401 {
++		t.Fatal("anonymous step edit", w.Code)
++	}
++	f, err := s.m.pg.GetFinding(fid)
++	if err != nil {
++		t.Fatal(err)
++	}
++	input := map[string]any{"evidence_version": f.EvidenceVersion, "reproduction": map[string]any{"entry_point": "fixture.invalid/observed", "steps": []map[string]any{{"title": "Observed fixture", "request": "GET /saved-only", "response": "synthetic response"}}}}
++	w = reportPortRequest(t, s, token, http.MethodPut, path, input)
++	if w.Code != 200 {
++		t.Fatal(w.Code, w.Body.String())
++	}
++	if w = reportPortRequest(t, s, token, http.MethodPut, path, input); w.Code != 409 {
++		t.Fatal("stale step edit", w.Code)
++	}
++	f, err = s.m.pg.GetFinding(fid)
++	if err != nil || f.VerificationStatus != db.VerificationUnverified || f.PoELevel != 0 {
++		t.Fatal("saved steps changed native verification", f, err)
++	}
++	export := fmt.Sprintf("/api/exploration/findings/export?format=docx&scope=selected&ids=%d&template_id=%d&template_version=%d", fid, template.ID, template.Version)
++	w = reportPortRequest(t, s, token, http.MethodGet, export, nil)
++	if w.Code != 200 {
++		t.Fatal(w.Code, w.Body.String())
++	}
++	z, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
++	if err != nil {
++		t.Fatal(err)
++	}
++	part, err := z.Open("word/document.xml")
++	if err != nil {
++		t.Fatal(err)
++	}
++	data, err := io.ReadAll(part)
++	part.Close()
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, want := range []string{"Saved report fixture", "Synthetic client", "GET /saved-only", "unverified"} {
++		if !strings.Contains(string(data), want) {
++			t.Fatalf("export lost %q", want)
++		}
++	}
++	w = reportPortRequest(t, s, token, http.MethodGet, export+"0", nil)
++	if w.Code != 409 || w.Header().Get("Content-Disposition") != "" {
++		t.Fatal("stale template became a download", w.Code, w.Header())
++	}
++}
++func TestFindingCasesAPIGroupingDoesNotReplaceNativeVerdicts(t *testing.T) {
++	s, token, prefix := pocTestServer(t)
++	task, err := s.m.CreateTask(prefix, "synthetic", nil, 0, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	tid, _ := strconv.ParseInt(task.ID, 10, 64)
++	t.Cleanup(func() {
++		_, _ = s.m.pg.Exec(`DELETE FROM finding_cases WHERE task_id=$1`, tid)
++		_, _ = s.m.pg.DeleteFindingsByTask(tid)
++		_ = s.m.pg.DeleteTask(tid)
++	})
++	ids := []int64{}
++	for range 2 {
++		fid, err := s.m.pg.AddFinding(tid, 0, "fixture", "Observed fixture", "low", "synthetic", "observed output", "fixture", nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		ids = append(ids, fid)
++	}
++	merge := map[string]any{"task_id": task.ID, "finding_ids": ids, "title": "Fixture group", "reason": "same observed handler"}
++	if w := reportPortRequest(t, s, "", http.MethodPost, "/api/finding-cases/merge", merge); w.Code != 401 {
++		t.Fatal("anonymous merge", w.Code)
++	}
++	w := reportPortRequest(t, s, token, http.MethodPost, "/api/finding-cases/merge?context_task=999999999", merge)
++	if w.Code != 403 {
++		t.Fatal("inherited context mutation", w.Code)
++	}
++	w = reportPortRequest(t, s, token, http.MethodPost, "/api/finding-cases/merge", merge)
++	if w.Code != 200 {
++		t.Fatal(w.Code, w.Body.String())
++	}
++	var out map[string]string
++	if err = json.Unmarshal(w.Body.Bytes(), &out); err != nil {
++		t.Fatal(err)
++	}
++	cid, _ := strconv.ParseInt(out["case_id"], 10, 64)
++	c, err := s.m.pg.GetFindingCase(cid)
++	if err != nil {
++		t.Fatal(err)
++	}
++	w = reportPortRequest(t, s, token, http.MethodGet, fmt.Sprintf("/api/finding-cases/%d/export?format=docx&version=%d", cid, c.Version), nil)
++	if w.Code != 200 || !bytes.HasPrefix(w.Body.Bytes(), []byte("PK")) {
++		t.Fatal(w.Code, w.Body.String())
++	}
++	for _, id := range ids {
++		f, err := s.m.pg.GetFinding(id)
++		if err != nil || f.VerificationStatus != db.VerificationUnverified || f.PoELevel != 0 || f.Severity != "low" {
++			t.Fatal("group mutated native finding", f, err)
++		}
++	}
++	if _, err = s.m.pg.Exec(`UPDATE findings SET evidence='new saved observation' WHERE id=$1`, ids[0]); err != nil {
++		t.Fatal(err)
++	}
++	w = reportPortRequest(t, s, token, http.MethodGet, fmt.Sprintf("/api/finding-cases/%d/export?format=docx&version=%d", cid, c.Version), nil)
++	if w.Code != 409 || w.Header().Get("Content-Disposition") != "" {
++		t.Fatal("stale case export accepted", w.Code)
++	}
++}
+diff --git a/server/findings_word_export.go b/server/findings_word_export.go
+index 4709f382..8a648f46 100644
+--- a/server/findings_word_export.go
++++ b/server/findings_word_export.go
+@@ -11,12 +11,16 @@ import (
+ 
+ // Called after the normal export scope and evidence-version checks.
+ func writeSavedFindingsWord(w http.ResponseWriter, records []*db.DBFinding, now time.Time) {
++	writeSavedFindingsWordTemplate(w, records, report.Template{Name: "Audit report"}, now)
++}
++
++func writeSavedFindingsWordTemplate(w http.ResponseWriter, records []*db.DBFinding, template report.Template, now time.Time) {
+ 	rows := make([]report.DocxFinding, len(records))
+ 	for i, f := range records {
+ 		rows[i] = report.DocxFinding{Finding: f}
+ 	}
+ 	var file bytes.Buffer
+-	if err := report.WriteDOCX(&file, report.Template{Name: "Audit report"}, rows, now); err != nil {
++	if err := report.WriteDOCX(&file, template, rows, now); err != nil {
+ 		writeErr(w, http.StatusUnprocessableEntity, "these saved records could not be exported to Word: "+err.Error())
+ 		return
+ 	}
+diff --git a/server/report_templates.go b/server/report_templates.go
+new file mode 100644
+index 00000000..3eb2d992
+--- /dev/null
++++ b/server/report_templates.go
+@@ -0,0 +1,152 @@
++package server
++
++import (
++	"encoding/json"
++	"errors"
++	"io"
++	"net/http"
++	"strconv"
++
++	"github.com/Autumn-27/artex/db"
++	"github.com/Autumn-27/artex/report"
++)
++
++func (s *Server) registerFindingReportRoutes(mux *http.ServeMux) {
++	mux.HandleFunc("GET /api/report-templates", s.listReportTemplates)
++	mux.HandleFunc("POST /api/report-templates", s.saveReportTemplate)
++	mux.HandleFunc("PUT /api/report-templates/{id}", s.saveReportTemplate)
++	mux.HandleFunc("DELETE /api/report-templates/{id}", s.deleteReportTemplate)
++	mux.HandleFunc("PUT /api/exploration/findings/{id}/reproduction", s.saveFindingReproduction)
++}
++func reportDecode(w http.ResponseWriter, r *http.Request, v any) bool {
++	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 400000))
++	d.DisallowUnknownFields()
++	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
++		writeErr(w, 400, "Invalid or oversized report JSON object")
++		return false
++	}
++	return true
++}
++func reportTemplateError(w http.ResponseWriter, err error) {
++	switch {
++	case errors.Is(err, db.ErrReportTemplateConflict):
++		writeErr(w, 409, err.Error())
++	case errors.Is(err, db.ErrReportTemplateQuota):
++		writeErr(w, 413, err.Error())
++	case errors.Is(err, db.ErrReportTemplateInput):
++		writeErr(w, 400, err.Error())
++	default:
++		writeErr(w, 503, "Report template operation failed")
++	}
++}
++func (s *Server) listReportTemplates(w http.ResponseWriter, r *http.Request) {
++	rows, err := s.m.pg.ReportTemplates(r.Context())
++	if err != nil {
++		reportTemplateError(w, err)
++		return
++	}
++	items := []report.Template{}
++	for _, row := range rows {
++		var template report.Template
++		if json.Unmarshal(row.Body, &template) != nil || template.Validate() != nil {
++			writeErr(w, 503, "Stored report template is invalid")
++			return
++		}
++		template.ID, template.Version = row.ID, row.Version
++		items = append(items, template)
++	}
++	writeJSON(w, 200, map[string]any{"items": items})
++}
++func (s *Server) saveReportTemplate(w http.ResponseWriter, r *http.Request) {
++	var template report.Template
++	if !reportDecode(w, r, &template) {
++		return
++	}
++	if r.Method == http.MethodPut {
++		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
++		if err != nil || id < 1 || (template.ID != 0 && template.ID != id) || template.Version < 1 {
++			writeErr(w, 400, "Invalid template ID or version")
++			return
++		}
++		template.ID = id
++	} else if template.ID != 0 || template.Version != 0 {
++		writeErr(w, 400, "New templates cannot specify an ID or version")
++		return
++	}
++	if err := template.Validate(); err != nil {
++		writeErr(w, 400, err.Error())
++		return
++	}
++	raw, _ := json.Marshal(template)
++	row, err := s.m.pg.SaveReportTemplate(r.Context(), db.ReportTemplateRow{ID: template.ID, Version: template.Version, Body: raw})
++	if err != nil {
++		reportTemplateError(w, err)
++		return
++	}
++	template.ID, template.Version = row.ID, row.Version
++	writeJSON(w, 200, template)
++}
++func (s *Server) deleteReportTemplate(w http.ResponseWriter, r *http.Request) {
++	id, e1 := strconv.ParseInt(r.PathValue("id"), 10, 64)
++	version, e2 := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64)
++	if e1 != nil || e2 != nil || id < 1 || version < 1 {
++		writeErr(w, 400, "Invalid template ID or version")
++		return
++	}
++	if err := s.m.pg.DeleteReportTemplate(r.Context(), id, version); err != nil {
++		reportTemplateError(w, err)
++		return
++	}
++	writeJSON(w, 200, map[string]bool{"deleted": true})
++}
++func (s *Server) selectedReportTemplate(w http.ResponseWriter, r *http.Request) (report.Template, bool) {
++	template := report.Template{Name: "Audit report"}
++	q := r.URL.Query()
++	if !q.Has("template_id") && !q.Has("template_version") {
++		return template, true
++	}
++	id, e1 := strconv.ParseInt(q.Get("template_id"), 10, 64)
++	version, e2 := strconv.ParseInt(q.Get("template_version"), 10, 64)
++	if e1 != nil || e2 != nil || id < 1 || version < 1 {
++		writeErr(w, 400, "Invalid template ID or version")
++		return template, false
++	}
++	row, err := s.m.pg.ReportTemplate(r.Context(), id, version)
++	if err != nil {
++		reportTemplateError(w, err)
++		return template, false
++	}
++	if json.Unmarshal(row.Body, &template) != nil || template.Validate() != nil {
++		writeErr(w, 503, "Stored report template is invalid")
++		return template, false
++	}
++	template.ID, template.Version = row.ID, row.Version
++	return template, true
++}
++func (s *Server) saveFindingReproduction(w http.ResponseWriter, r *http.Request) {
++	id, ok := s.findingTrafficAccess(w, r, true)
++	if !ok {
++		return
++	}
++	var input struct {
++		EvidenceVersion int64            `json:"evidence_version"`
++		Reproduction    *db.Reproduction `json:"reproduction"`
++	}
++	if !reportDecode(w, r, &input) {
++		return
++	}
++	if err := s.m.pg.SaveFindingReproduction(r.Context(), id, input.EvidenceVersion, input.Reproduction); err != nil {
++		if errors.Is(err, db.ErrReproduction) {
++			writeErr(w, 400, err.Error())
++		} else {
++			evidenceError(w, err)
++		}
++		return
++	}
++	f, err := s.m.pg.GetFinding(id)
++	if err != nil || f == nil {
++		writeErr(w, 503, "Saved reproduction could not be reloaded; refresh the finding")
++		return
++	}
++	writeJSON(w, 200, findingFromDB(f, s.resolveAssetIDs(f.AssetIDs)))
++}
+diff --git a/server/server.go b/server/server.go
+index 5210836e..6789fadb 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -804,6 +804,8 @@ func (s *Server) Handler() http.Handler {
+ 	s.registerReferenceRoutes(mux)
+ 	s.registerMemoryRoutes(mux)
+ 	s.registerCalendarRoutes(mux)
++	s.registerFindingReportRoutes(mux)
++	s.registerFindingCaseRoutes(mux)
+ 
+ 	// Auth routes — exempt from JWT check (handled in requireAuth)
+ 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
+@@ -2607,7 +2609,11 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
+ 
+ 	switch format {
+ 	case "docx":
+-		writeSavedFindingsWord(w, fs, now)
++		template, ok := s.selectedReportTemplate(w, r)
++		if !ok {
++			return
++		}
++		writeSavedFindingsWordTemplate(w, fs, template, now)
+ 	case "md-single":
+ 		setDownload("text/markdown; charset=utf-8", "findings-"+stamp+".md")
+ 		_, _ = w.Write([]byte(report.FindingsMarkdown(fs, now)))
+-- 
+2.54.0 (Apple Git-157)
+
