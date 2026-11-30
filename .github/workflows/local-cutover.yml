@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: bb7199166c5b94ae6320c675f8fe24df23a45c60
+  CANDIDATE: cfda29a47e27769efcdf22bfbb150a7d4a637e65
 jobs:
   verify:
     runs-on: ubuntu-24.04
@@ -99,7 +99,7 @@ jobs:
           path: server/webui/dist
       - name: Build embedded macOS ARM64 installation package
         env:
-          ARTEX_BUILD_VERSION: 2.4.25-baarai.20261130.bb719916
+          ARTEX_BUILD_VERSION: 2.4.25-baarai.20261130.cfda29a4
           ARTEX_REVISION: ${{ env.CANDIDATE }}
           ARTEX_SKIP_FRONTEND: '1'
           ARTEX_SKIP_NPM_CI: '1'
