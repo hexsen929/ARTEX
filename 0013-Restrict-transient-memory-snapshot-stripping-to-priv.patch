@@ -1,0 +1,104 @@
+From 6bbc14371a7b40733adb499a2544eed680a8f63a Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 09:33:49 +0800
+Subject: [PATCH] Restrict transient-memory snapshot stripping to private
+ recall contexts
+
+
+diff --git a/packaging/local-capabilities/memory.md b/packaging/local-capabilities/memory.md
+index 388ef8eaf0dfc01cd62a03e59fbb09a7e5a5063c..5f17b8a104b96970d45ab62efe3be9dd8a89046e 100644
+--- a/packaging/local-capabilities/memory.md
++++ b/packaging/local-capabilities/memory.md
+@@ -38,8 +38,8 @@ The formatted UTF-8 byte budget gives the existing RSI block priority and omits
+ exact duplicate lesson content; it is a conservative byte cap, not a tokenizer.
+ 
+ Temporary memory/extraction calls suppress normalized body and raw-wire recording
+-while keeping usage/context-size metering. Side-question checkpoint copies strip
+-only the dedicated transient memory segment. Ordinary request/recording behavior
++while keeping usage/context-size metering. Side-question checkpoint copies in private recall scopes strip
++only the dedicated transient memory segment; ordinary request cloning stays unchanged. Ordinary request/recording behavior
+ is unchanged when no memory is involved. Configured model keys and common secret
+ patterns are checked without logging compared values. These checks are bounded
+ screening, not proof that arbitrary prose contains no secret.
+diff --git a/sidequestion/capture.go b/sidequestion/capture.go
+index 6eb864848d5b4fe4ee911187fc1c9c57fb0958f1..270a3e9c3ee330026518f50d091c5229da550f39 100644
+--- a/sidequestion/capture.go
++++ b/sidequestion/capture.go
+@@ -54,7 +54,6 @@ type Snapshot struct {
+ }
+ 
+ func CloneRequest(req llm.CompletionRequest) (llm.CompletionRequest, error) {
+-	req.System = memcontext.StripSystem(req.System)
+ 	b, err := json.Marshal(req)
+ 	if err != nil {
+ 		return llm.CompletionRequest{}, err
+@@ -106,7 +105,10 @@ func Attach(ctx context.Context, parent Parent, deps harness.QueryDeps, provider
+ 	return context.WithValue(ctx, captureKey{}, c), deps
+ }
+ 
+-func (c *Capture) save(req llm.CompletionRequest, model Model) {
++func (c *Capture) save(req llm.CompletionRequest, model Model, private ...bool) {
++	if len(private) > 0 && private[0] {
++		req.System = memcontext.StripSystem(req.System)
++	}
+ 	copy, err := CloneRequest(req)
+ 	if err != nil {
+ 		return
+@@ -160,7 +162,7 @@ func (p *boundProvider) Stream(ctx context.Context, req llm.CompletionRequest) i
+ 			}
+ 			return
+ 		}
+-		c.save(req, p.model)
++		c.save(req, p.model, memcontext.MetadataOnly(ctx))
+ 		acc := llm.NewAccumulator()
+ 		failed := false
+ 		complete := false
+@@ -180,7 +182,7 @@ func (p *boundProvider) Stream(ctx context.Context, req llm.CompletionRequest) i
+ 		if !failed && complete && ctx.Err() == nil {
+ 			msg := acc.Message()
+ 			req.Messages = llm.MessagesForAPI(append(append([]llm.Message{}, req.Messages...), msg))
+-			c.save(req, p.model)
++			c.save(req, p.model, memcontext.MetadataOnly(ctx))
+ 		}
+ 	}
+ }
+@@ -188,12 +190,12 @@ func (p *boundProvider) Stream(ctx context.Context, req llm.CompletionRequest) i
+ func (p *boundProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+ 	c, _ := ctx.Value(attemptKey{}).(*Capture)
+ 	if c != nil {
+-		c.save(req, p.model)
++		c.save(req, p.model, memcontext.MetadataOnly(ctx))
+ 	}
+ 	msg, stop, usage, err := p.inner.Complete(ctx, req)
+ 	if c != nil && err == nil && ctx.Err() == nil {
+ 		req.Messages = llm.MessagesForAPI(append(append([]llm.Message{}, req.Messages...), msg))
+-		c.save(req, p.model)
++		c.save(req, p.model, memcontext.MetadataOnly(ctx))
+ 	}
+ 	return msg, stop, usage, err
+ }
+diff --git a/sidequestion/memory_capture_test.go b/sidequestion/memory_capture_test.go
+index 349c6435c11f9d3feee3276ebe8a88d5c12f2a20..30cb5ca44ed78eeaccd9722525b10b7334a83419 100644
+--- a/sidequestion/memory_capture_test.go
++++ b/sidequestion/memory_capture_test.go
+@@ -11,10 +11,14 @@ func TestMemoryTransientContextExcludedFromSideSnapshotCopy(t *testing.T) {
+ 	block := memcontext.FormatBlock("synthetic private recall", []memcontext.Reference{{ID: 7, Version: 1}})
+ 	system := []string{"baseline", block, "ordinary later segment"}
+ 	request := llm.CompletionRequest{System: system, Messages: []llm.Message{llm.UserText("ordinary question")}}
+-	cloned, err := CloneRequest(request)
+-	if err != nil {
+-		t.Fatal(err)
++	ordinary, err := CloneRequest(request)
++	if err != nil || len(ordinary.System) != 3 {
++		t.Fatal("ordinary clone changed", err)
+ 	}
++	var snapshot Snapshot
++	capture := &Capture{publish: func(value Snapshot) { snapshot = value }}
++	capture.save(request, Model{}, true)
++	cloned := snapshot.Request
+ 	if len(cloned.System) != 2 || strings.Contains(strings.Join(cloned.System, "\n"), "private recall") || len(request.System) != 3 || request.System[1] != block {
+ 		t.Fatal("checkpoint copied transient memory or changed the live request")
+ 	}
+-- 
+2.54.0 (Apple Git-157)
+
