@@ -1,0 +1,259 @@
+From 0a9dbb4684de6e9aa6dd16e2720042dba632f120 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 12:21:58 +0800
+Subject: [PATCH] Finish localized report exports and verify native case
+ suggestion resolution
+
+---
+ db/finding_cases.go                         |  2 +-
+ report/docx.go                              | 17 +++++------
+ report/docx_locale.go                       | 24 +++++++++++++++
+ report/finding_reports_port_test.go         | 33 +++++++++++++++++++++
+ report/reproduction.go                      | 14 +++++++--
+ server/finding_reports_port_test.go         | 14 ++++++++-
+ web/src/components/finding-case-manager.tsx |  6 ++--
+ web/src/lib/report-api.ts                   |  7 +++--
+ 8 files changed, 97 insertions(+), 20 deletions(-)
+ create mode 100644 report/docx_locale.go
+ create mode 100644 report/finding_reports_port_test.go
+
+diff --git a/db/finding_cases.go b/db/finding_cases.go
+index 10be0608..e3c27da3 100644
+--- a/db/finding_cases.go
++++ b/db/finding_cases.go
+@@ -123,7 +123,7 @@ func (d *DB) ListFindingCases(filter FindingFilter, page, size int) ([]FindingCa
+ 	if err := d.QueryRow(base+` SELECT count(*) FROM entities`, args...).Scan(&total); err != nil {
+ 		return nil, 0, err
+ 	}
+-	order := `e.created ` + "DESC" + `,e.fid DESC`
++	order := `e.created DESC,e.fid DESC`
+ 	if filter.Sort == "severity" {
+ 		order = `e.severity_rank DESC,` + order
+ 	}
+diff --git a/report/docx.go b/report/docx.go
+index 707f6cbb..f1d36dec 100644
+--- a/report/docx.go
++++ b/report/docx.go
+@@ -382,16 +382,13 @@ func writeDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
+ 			return err
+ 		}
+ 	}
+-	title := nz(t.Title, "Saved security audit report")
+-	if t.Locale == "zh-CN" {
+-		title = nz(t.Title, "已保存安全审计报告")
+-	}
+-	d.paragraph("Title", title)
++	label := func(key string) string { return docxLabel(t.Locale, key) }
++	d.paragraph("Title", nz(t.Title, label("Saved security audit report")))
+ 	d.paragraph("Subtitle", t.Project)
+-	d.table([][2]string{{"Prepared by", t.Company}, {"Client", t.Client}, {"Personnel", t.Personnel}, {"Generated", generatedAt.Format(time.RFC3339)}})
+-	d.paragraph("Normal", "This document exports saved records. Exporting it performs no new tests and does not change their verification or evidence status. Saved text is not translated.")
+-	d.paragraph("Heading1", "Contents")
+-	d.writeXML(`<w:p><w:fldSimple w:instr='TOC \o "1-2" \h \z \u'><w:r><w:t>Update this table of contents in Word</w:t></w:r></w:fldSimple></w:p>`)
++	d.table([][2]string{{label("Prepared by"), t.Company}, {label("Client"), t.Client}, {label("Personnel"), t.Personnel}, {label("Generated"), generatedAt.Format(time.RFC3339)}})
++	d.paragraph("Normal", label("This document exports saved records. Exporting it performs no new tests and does not change their verification or evidence status. Saved text is not translated."))
++	d.paragraph("Heading1", label("Contents"))
++	d.writeXML(`<w:p><w:fldSimple w:instr='TOC \o "1-2" \h \z \u'><w:r><w:t>`, wordEscape(label("Update this table of contents in Word")), `</w:t></w:r></w:fldSimple></w:p>`)
+ 	if caseHeader != "" {
+ 		d.markdown(caseHeader)
+ 	}
+@@ -400,7 +397,7 @@ func writeDOCX(w io.Writer, t Template, findings []DocxFinding, generatedAt time
+ 		if len(item.Images) == 0 {
+ 			continue
+ 		}
+-		d.paragraph("Heading2", fmt.Sprintf("Saved images — record #%d", item.Finding.ID))
++		d.paragraph("Heading2", fmt.Sprintf(label("Saved images — record #%d"), item.Finding.ID))
+ 		for _, img := range item.Images {
+ 			if err := d.picture(img); err != nil {
+ 				return err
+diff --git a/report/docx_locale.go b/report/docx_locale.go
+new file mode 100644
+index 00000000..e271eaae
+--- /dev/null
++++ b/report/docx_locale.go
+@@ -0,0 +1,24 @@
++package report
++
++// Saved evidence and report bodies retain their original language. These labels
++// only control the generated cover, contents and attachment headings.
++func docxLabel(locale, key string) string {
++	labels := map[string]map[string]string{
++		"zh-CN": {
++			"Saved security audit report": "已保存安全审计报告", "Prepared by": "编制单位", "Client": "委托单位", "Personnel": "项目人员", "Generated": "生成时间", "Contents": "目录", "Update this table of contents in Word": "请在 Word 中更新目录", "Saved images — record #%d": "已保存图片 — 记录 #%d",
++			"This document exports saved records. Exporting it performs no new tests and does not change their verification or evidence status. Saved text is not translated.": "本报告导出已保存记录，不执行新测试，也不改变验证或证据状态；已保存正文保留原始语言。",
++		},
++		"tr": {
++			"Saved security audit report": "Kayıtlı güvenlik denetimi raporu", "Prepared by": "Hazırlayan", "Client": "Müşteri", "Personnel": "Personel", "Generated": "Oluşturulma zamanı", "Contents": "İçindekiler", "Update this table of contents in Word": "Bu içindekiler tablosunu Word'de güncelleyin", "Saved images — record #%d": "Kayıtlı görseller — kayıt #%d",
++			"This document exports saved records. Exporting it performs no new tests and does not change their verification or evidence status. Saved text is not translated.": "Bu belge kayıtlı bulguları dışa aktarır; yeni test yapmaz, doğrulama veya kanıt durumlarını değiştirmez. Kayıtlı metin çevrilmez.",
++		},
++		"vi": {
++			"Saved security audit report": "Báo cáo kiểm tra bảo mật đã lưu", "Prepared by": "Đơn vị thực hiện", "Client": "Khách hàng", "Personnel": "Nhân sự", "Generated": "Thời gian tạo", "Contents": "Mục lục", "Update this table of contents in Word": "Cập nhật mục lục này trong Word", "Saved images — record #%d": "Ảnh đã lưu — bản ghi #%d",
++			"This document exports saved records. Exporting it performs no new tests and does not change their verification or evidence status. Saved text is not translated.": "Tài liệu xuất các bản ghi đã lưu; không chạy thử nghiệm mới hoặc thay đổi trạng thái xác minh và bằng chứng. Nội dung đã lưu giữ nguyên ngôn ngữ.",
++		},
++	}
++	if value := labels[locale][key]; value != "" {
++		return value
++	}
++	return key
++}
+diff --git a/report/finding_reports_port_test.go b/report/finding_reports_port_test.go
+new file mode 100644
+index 00000000..f7b96979
+--- /dev/null
++++ b/report/finding_reports_port_test.go
+@@ -0,0 +1,33 @@
++package report
++
++import (
++	"bytes"
++	"github.com/Autumn-27/artex/db"
++	"strings"
++	"testing"
++	"time"
++)
++
++func TestFindingReportsCaseDOCXRetainsOriginalQualityAndSteps(t *testing.T) {
++	f := docxFixtureFinding()
++	f.Reproduction = &db.Reproduction{EntryPoint: "fixture.invalid/observed", Steps: []db.ReproductionStep{{Title: "Observed fixture", Request: "GET /observed-only", Response: strings.Repeat("`", 12000), Proves: "fixture observation only"}}}
++	c := &db.FindingCase{ID: 7, Title: "Synthetic case", Version: 3, ReportVersion: 2, Severity: "high", Reason: "common observed handler", Report: "Saved unified narrative"}
++	for _, locale := range []string{"en", "zh-CN", "tr", "vi"} {
++		t.Run(locale, func(t *testing.T) {
++			var out bytes.Buffer
++			if err := WriteCaseDOCX(&out, Template{Name: "fixture", Locale: locale}, c, []DocxFinding{{Finding: f}}, time.Unix(0, 0)); err != nil {
++				t.Fatal(err)
++			}
++			parts := readDOCXParts(t, out.Bytes())
++			body := string(parts["word/document.xml"])
++			for _, want := range []string{"Synthetic case", "missing or stale", "GET /observed-only", "Unverified", "no bound traffic evidence", docxLabel(locale, "Contents")} {
++				if !strings.Contains(body, want) {
++					t.Fatalf("export lost %q", want)
++				}
++			}
++		})
++	}
++	if f.VerificationStatus != db.VerificationUnverified || f.PoELevel != 0 || f.EvidenceVersion != 4 || f.ReportEvidenceVersion != 3 {
++		t.Fatal("case export changed original quality")
++	}
++}
+diff --git a/report/reproduction.go b/report/reproduction.go
+index bff19806..c488910d 100644
+--- a/report/reproduction.go
++++ b/report/reproduction.go
+@@ -21,10 +21,18 @@ func reproductionMarkdown(r *db.Reproduction) string {
+ 		fmt.Fprintf(&b, "\n### Step %d: %s\n\n", i+1, s.Title)
+ 		for _, text := range []string{s.Request, s.Response} {
+ 			if text != "" {
+-				fence := "```"
+-				for strings.Contains(text, fence) {
+-					fence += "`"
++				longest, run := 2, 0
++				for _, ch := range text {
++					if ch == '`' {
++						run++
++						if run > longest {
++							longest = run
++						}
++					} else {
++						run = 0
++					}
+ 				}
++				fence := strings.Repeat("`", longest+1)
+ 				fmt.Fprintf(&b, "%stext\n%s\n%s\n\n", fence, text, fence)
+ 			}
+ 		}
+diff --git a/server/finding_reports_port_test.go b/server/finding_reports_port_test.go
+index f442bd93..0222d694 100644
+--- a/server/finding_reports_port_test.go
++++ b/server/finding_reports_port_test.go
+@@ -98,7 +98,7 @@ func TestFindingReportsTemplateAPIAndNativeEvidenceSemantics(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	for _, want := range []string{"Saved report fixture", "Synthetic client", "GET /saved-only", "unverified"} {
++	for _, want := range []string{"Saved report fixture", "Synthetic client", "GET /saved-only", "Unverified"} {
+ 		if !strings.Contains(string(data), want) {
+ 			t.Fatalf("export lost %q", want)
+ 		}
+@@ -136,6 +136,18 @@ func TestFindingCasesAPIGroupingDoesNotReplaceNativeVerdicts(t *testing.T) {
+ 	if w.Code != 403 {
+ 		t.Fatal("inherited context mutation", w.Code)
+ 	}
++	suggestion := reportPortRequest(t, s, token, http.MethodPost, "/api/finding-cases/suggestions", merge)
++	if suggestion.Code != 200 {
++		t.Fatal(suggestion.Code, suggestion.Body.String())
++	}
++	var suggested map[string]string
++	if err = json.Unmarshal(suggestion.Body.Bytes(), &suggested); err != nil {
++		t.Fatal(err)
++	}
++	resolved := reportPortRequest(t, s, token, http.MethodPost, "/api/finding-cases/suggestions/"+suggested["suggestion_id"]+"/resolve", map[string]any{"accept": true})
++	if resolved.Code != 200 {
++		t.Fatal(resolved.Code, resolved.Body.String())
++	}
+ 	w = reportPortRequest(t, s, token, http.MethodPost, "/api/finding-cases/merge", merge)
+ 	if w.Code != 200 {
+ 		t.Fatal(w.Code, w.Body.String())
+diff --git a/web/src/components/finding-case-manager.tsx b/web/src/components/finding-case-manager.tsx
+index 9035ef4f..0dd969b7 100644
+--- a/web/src/components/finding-case-manager.tsx
++++ b/web/src/components/finding-case-manager.tsx
+@@ -23,10 +23,12 @@ import { Label } from "@/components/ui/label";
+ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+ import { Textarea } from "@/components/ui/textarea";
+ import { useQueryState } from "@/hooks/use-query-state";
++import { useActiveCompany } from "@/stores/company/company-store";
+ 
+ const failure = (err: unknown) => (err instanceof Error ? t(err.message) : t("Finding case operation failed"));
+ 
+ export function FindingCaseManager() {
++  const company = useActiveCompany();
+   const [task, setTask] = useQueryState("task_id", "");
+   const [taskDraft, setTaskDraft] = React.useState(task);
+   const [query, setQuery] = React.useState("");
+@@ -49,7 +51,7 @@ export function FindingCaseManager() {
+     const request = ++sequence.current;
+     try {
+       const [rows, pending] = await Promise.all([
+-        reportAPI.cases(task, query, page),
++        reportAPI.cases(task, query, page, company),
+         task ? reportAPI.suggestions(task) : Promise.resolve([]),
+       ]);
+       if (sequence.current !== request) return;
+@@ -59,7 +61,7 @@ export function FindingCaseManager() {
+     } catch (err) {
+       if (sequence.current === request) setError(failure(err));
+     }
+-  }, [task, query, page]);
++  }, [task, query, page, company]);
+   React.useEffect(() => {
+     void load();
+     return () => {
+diff --git a/web/src/lib/report-api.ts b/web/src/lib/report-api.ts
+index 39144660..76120861 100644
+--- a/web/src/lib/report-api.ts
++++ b/web/src/lib/report-api.ts
+@@ -25,9 +25,9 @@ export const reportAPI = {
+       `/exploration/findings/${finding.finding_id ?? finding.id}/reproduction${contextTask ? `?context_task=${encodeURIComponent(contextTask)}` : ""}`,
+       { evidence_version: finding.evidence_version, reproduction },
+     ),
+-  cases: (taskID: string, query: string, page: number) =>
++  cases: (taskID: string, query: string, page: number, company = "") =>
+     http<FindingCasePage>(
+-      `/finding-cases?${new URLSearchParams({ task_id: taskID, q: query, page: String(page), limit: "20" })}`,
++      `/finding-cases?${new URLSearchParams({ task_id: taskID, q: query, page: String(page), limit: "20", company })}`,
+     ),
+   case: (id: string) => http<{ case: FindingCase; events: FindingCaseEvent[] }>(`/finding-cases/${id}`),
+   members: (id: string) => http<{ items: Finding[]; total: number }>(`/finding-cases/${id}/members?limit=100`),
+@@ -50,7 +50,8 @@ export const reportAPI = {
+     http(`/finding-cases/${row.id}/members/${findingID}`, { method: "DELETE", body: JSON.stringify({ reason }) }),
+   suggestions: (taskID: string) =>
+     http<FindingCaseSuggestion[]>(`/finding-cases/suggestions?task_id=${encodeURIComponent(taskID)}`),
+-  resolve: (id: string, accept: boolean) => post(`/finding-cases/suggestions/${id}/resolve`, { accept, exclude_ids: [] }),
++  resolve: (id: string, accept: boolean) =>
++    post(`/finding-cases/suggestions/${id}/resolve`, { accept, exclude_ids: [] }),
+   exportCase: async (row: FindingCase, format: "md" | "docx", template?: ReportTemplate | null) => {
+     const query = new URLSearchParams({ version: String(row.version), format });
+     if (template && format === "docx") {
+-- 
+2.54.0 (Apple Git-157)
+
