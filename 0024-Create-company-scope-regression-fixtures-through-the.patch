@@ -1,0 +1,30 @@
+From 8585b03ffaeae485282af711eef83c38b1be2755 Mon Sep 17 00:00:00 2001
+From: hexsen929 <hexsen929@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 12:35:29 +0800
+Subject: [PATCH] Create company-scope regression fixtures through the native
+ company store
+
+---
+ db/finding_reports_port_test.go | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/db/finding_reports_port_test.go b/db/finding_reports_port_test.go
+index 40fc8261..1552b016 100644
+--- a/db/finding_reports_port_test.go
++++ b/db/finding_reports_port_test.go
+@@ -190,9 +190,11 @@ func TestFindingCasesNativeCompanyFilterMatchesDistinctStatistics(t *testing.T)
+ 		target *int64
+ 		name   string
+ 	}{{&companyA, "case company fixture A"}, {&companyB, "case company fixture B"}} {
+-		if err := d.QueryRow(`INSERT INTO companies(name) VALUES($1) RETURNING id`, pair.name).Scan(pair.target); err != nil {
++		id, _, err := d.Companies().UpsertCompany(fmt.Sprintf("%s %d", pair.name, task.ID), "")
++		if err != nil {
+ 			t.Fatal(err)
+ 		}
++		*pair.target = id
+ 		defer d.Exec(`DELETE FROM companies WHERE id=$1`, *pair.target)
+ 	}
+ 	assets := []int64{}
+-- 
+2.54.0 (Apple Git-157)
+
