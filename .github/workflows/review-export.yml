@@ -75,6 +75,7 @@ jobs:
           expected.add('TestFindingReportsCaseDOCXRetainsOriginalQualityAndSteps')
           expected.add('TestReportFindingOptionalReproductionPreservesNativeRegistration')
           expected.add('TestFindingCasesNativeCompanyFilterMatchesDistinctStatistics')
+          expected.update({'TestExpertTemplateConflictsAndNativePromptPresetVersions','TestSkillSearchConfinedIndexAndCategoryPersistence'})
           expected.update({'TestRestrictedChatAssemblesOnlyNativeBoundSelectionTools','TestFindingCaseReviewQueueSelectionVersionsAndStop','TestFindingCaseReviewExactSelectionReadsAndSealedConclusion','TestFindingCaseReviewCannotExpandIntoUnselectedFolder'})
           expected.update({'TestReportTemplateConcurrentVersionAndDeletion','TestReproductionAtomicRecordingAndVersionedEditing','TestReproductionTrafficUnbindAndArchiveFence','TestFindingCasesArchiveRoundTripWithHumanVeto','TestFindingReportsTemplateAPIAndNativeEvidenceSemantics','TestFindingCasesAPIGroupingDoesNotReplaceNativeVerdicts','TestFindingCaseMergePreservesRecordsAndVersions'})
           passed={r.get('Test') for r in results if r.get('Action')=='pass'}
@@ -119,7 +120,7 @@ jobs:
           cache-dependency-path: candidate/go.sum
       - name: POC storage and runtime integration on PostgreSQL 18
         working-directory: candidate
-        run: go test -p 1 -count=1 -v ./docrefs ./db ./agent ./server -run '^(TestFindingCase|TestFindingReport|TestReportTemplate|TestReproduction|TestCalendar|TestRuntimeSchedule|TestEvaluateSchedule|TestMemory|TestReference|TestPOC|TestOperatorKnowledge)'
+        run: go test -p 1 -count=1 -v ./docrefs ./db ./agent ./server -run '^(TestExpert|TestSkillSearch|TestRestrictedChat|TestFindingCase|TestFindingReport|TestReportTemplate|TestReproduction|TestCalendar|TestRuntimeSchedule|TestEvaluateSchedule|TestMemory|TestReference|TestPOC|TestOperatorKnowledge)'
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
