@@ -41,12 +41,12 @@ func decodeMemoryRequest(w http.ResponseWriter, r *http.Request, target any) boo
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 24<<10))
 	d.DisallowUnknownFields()
 	if err := d.Decode(target); err != nil {
-		writeErr(w, http.StatusBadRequest, "记忆请求格式无效或正文过大")
+		writeErr(w, http.StatusBadRequest, "Invalid or oversized memory JSON object")
 		return false
 	}
 	var extra any
 	if d.Decode(&extra) != io.EOF {
-		writeErr(w, http.StatusBadRequest, "请求只接受一个 JSON 对象")
+		writeErr(w, http.StatusBadRequest, "Exactly one memory JSON object is required")
 		return false
 	}
 	return true
@@ -55,21 +55,21 @@ func decodeMemoryRequest(w http.ResponseWriter, r *http.Request, target any) boo
 func memoryAPIError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, db.ErrMemoryConflict), errors.Is(err, db.ErrMemoryStale):
-		writeErr(w, http.StatusConflict, "记忆或来源已变化，请刷新后重试")
+		writeErr(w, http.StatusConflict, "Memory entry or source changed; reload before retrying")
 	case errors.Is(err, sql.ErrNoRows):
-		writeErr(w, http.StatusNotFound, "记忆或来源不存在")
+		writeErr(w, http.StatusNotFound, "Memory entry or source not found")
 	case errors.Is(err, db.ErrMemoryInput), errors.Is(err, longmemory.ErrInvalid), errors.Is(err, longmemory.ErrSensitive):
-		writeErr(w, http.StatusBadRequest, "记忆内容无效、包含敏感信息或指令性内容，本次未保存")
+		writeErr(w, http.StatusBadRequest, "Memory content is invalid, sensitive or instruction-like; not saved")
 	default:
 		// Driver/provider errors can contain source fragments or credentials.
-		writeErr(w, http.StatusServiceUnavailable, "记忆服务暂不可用；写入结果请重新读取核对")
+		writeErr(w, http.StatusServiceUnavailable, "Memory service unavailable; reload to check an uncertain write")
 	}
 }
 
 func memoryID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		writeErr(w, http.StatusBadRequest, "记忆 ID 无效")
+		writeErr(w, http.StatusBadRequest, "Invalid memory ID")
 		return 0, false
 	}
 	return id, true
@@ -123,7 +123,7 @@ func (s *Server) memorySettingsView(settings db.MemorySettings) memorySettingsVi
 	_, _, err := s.memoryModel(settings)
 	v := memorySettingsView{MemorySettings: settings, ModelAvailable: err == nil}
 	if err != nil {
-		v.ModelError = "未配置可用的提炼模型；已有记忆仍可检索，自动学习等待模型可用"
+		v.ModelError = "Learning model unavailable; stored memory remains searchable"
 	}
 	return v
 }
@@ -156,7 +156,7 @@ func (s *Server) putMemorySettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if settings.Enabled && settings.AutoExtract && settings.ProfileID > 0 {
 		if _, _, err := s.memoryModel(settings); err != nil {
-			writeErr(w, http.StatusBadRequest, "所选记忆提炼模型不可用，请选择有效配置")
+			writeErr(w, http.StatusBadRequest, "Selected memory model is unavailable; choose a valid profile")
 			return
 		}
 	}
@@ -446,11 +446,11 @@ func (s *Server) extractMemoryHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !settings.Enabled || !settings.AutoExtract {
-		writeErr(w, http.StatusConflict, "请先开启记忆和自动提炼；本次未排队")
+		writeErr(w, http.StatusConflict, "Enable memory and completed-stage learning before queueing history")
 		return
 	}
 	if _, _, err := s.memoryModel(settings); err != nil {
-		writeErr(w, http.StatusServiceUnavailable, "提炼模型不可用；本次未排队")
+		writeErr(w, http.StatusServiceUnavailable, "Learning model unavailable; history was not queued")
 		return
 	}
 	progress, err := pg.QueueMemoryHistoryPage(r.Context(), input.TaskID, input.Cursor)
@@ -541,6 +541,10 @@ func (s *Server) wireMemoryRecall() {
 
 func (s *Server) recallMemory(ctx context.Context, info agent.RunInfo, role string, req llm.CompletionRequest) (agent.MemoryRecallResult, error) {
 	empty := agent.MemoryRecallResult{}
+	currentSettings, settingsErr := s.m.pg.GetMemorySettings(ctx)
+	if settingsErr != nil || !currentSettings.Enabled {
+		return empty, nil
+	}
 	if role == "credential_processor" || role == "asset_mapper" {
 		return empty, nil
 	}
@@ -563,7 +567,7 @@ func (s *Server) recallMemory(ctx context.Context, info agent.RunInfo, role stri
 		ForRecall: true,
 	})
 	if err != nil {
-		return empty, errors.New("记忆读取暂不可用，本次继续使用原任务上下文")
+		return empty, errors.New("Memory unavailable; continuing with original task context")
 	}
 	if !settings.Enabled || len(entries) == 0 {
 		return empty, nil
@@ -625,7 +629,7 @@ func (s *Server) recallMemory(ctx context.Context, info agent.RunInfo, role stri
 			index := map[string]any{"id": entry.ID, "title": entry.Title, "kind": entry.Kind,
 				"origin_task_id": entry.OriginTaskID, "origin_conversation_id": entry.OriginConversationID,
 				"representation": "index_only", "content_omitted": true,
-				"notice": "正文未注入，仅供历史索引；不作为当前目标事实或证据，完整内容见记忆中心。"}
+				"notice": "Index only: content was not injected; this does not prove a current finding. Full text remains in the memory center."}
 			next = append(append([]map[string]any(nil), selected...), index)
 			body, marshalErr = json.Marshal(next)
 			if marshalErr != nil || len(memcontext.FormatBlock(string(body), nextRefs)) > budget {
@@ -646,8 +650,11 @@ func (s *Server) recallMemory(ctx context.Context, info agent.RunInfo, role stri
 	return agent.MemoryRecallResult{Block: block, References: refs, Revalidate: func(callCtx context.Context) error {
 		checkCtx, cancel := context.WithTimeout(callCtx, 2*time.Second)
 		defer cancel()
+		if s.memoryKnownSecret(block) {
+			return errors.New("memory content matches newly configured credentials")
+		}
 		if err := s.m.pg.ValidateMemoryAdmission(checkCtx, admission); err != nil {
-			return errors.New("记忆或来源已失效；本次请求停止，请开始新一轮对话")
+			return errors.New("Memory revision or source was invalidated; start a new turn")
 		}
 		return nil
 	}}, nil

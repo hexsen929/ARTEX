@@ -83,6 +83,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "sync", title: t("Asset Sync"), url: "/function/sync", icon: FolderSync },
       { id: "workspace", title: t("Workspace"), url: "/function/workspace", icon: FolderOpen },
       { id: "references", title: t("Reference library"), url: "/function/references", icon: BookOpen },
+      { id: "memories", title: t("Experience and memory"), url: "/function/memories", icon: Brain },
     ],
   },
   {

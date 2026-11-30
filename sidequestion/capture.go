@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Autumn-27/artex/memcontext"
 	"iter"
 	"strings"
 	"sync"
@@ -53,6 +54,7 @@ type Snapshot struct {
 }
 
 func CloneRequest(req llm.CompletionRequest) (llm.CompletionRequest, error) {
+	req.System = memcontext.StripSystem(req.System)
 	b, err := json.Marshal(req)
 	if err != nil {
 		return llm.CompletionRequest{}, err
