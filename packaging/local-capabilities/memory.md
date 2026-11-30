@@ -38,8 +38,8 @@ The formatted UTF-8 byte budget gives the existing RSI block priority and omits
 exact duplicate lesson content; it is a conservative byte cap, not a tokenizer.
 
 Temporary memory/extraction calls suppress normalized body and raw-wire recording
-while keeping usage/context-size metering. Side-question checkpoint copies strip
-only the dedicated transient memory segment. Ordinary request/recording behavior
+while keeping usage/context-size metering. Side-question checkpoint copies in private recall scopes strip
+only the dedicated transient memory segment; ordinary request cloning stays unchanged. Ordinary request/recording behavior
 is unchanged when no memory is involved. Configured model keys and common secret
 patterns are checked without logging compared values. These checks are bounded
 screening, not proof that arbitrary prose contains no secret.

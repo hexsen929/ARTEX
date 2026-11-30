@@ -54,7 +54,6 @@ type Snapshot struct {
 }
 
 func CloneRequest(req llm.CompletionRequest) (llm.CompletionRequest, error) {
-	req.System = memcontext.StripSystem(req.System)
 	b, err := json.Marshal(req)
 	if err != nil {
 		return llm.CompletionRequest{}, err
@@ -106,7 +105,10 @@ func Attach(ctx context.Context, parent Parent, deps harness.QueryDeps, provider
 	return context.WithValue(ctx, captureKey{}, c), deps
 }
 
-func (c *Capture) save(req llm.CompletionRequest, model Model) {
+func (c *Capture) save(req llm.CompletionRequest, model Model, private ...bool) {
+	if len(private) > 0 && private[0] {
+		req.System = memcontext.StripSystem(req.System)
+	}
 	copy, err := CloneRequest(req)
 	if err != nil {
 		return
@@ -160,7 +162,7 @@ func (p *boundProvider) Stream(ctx context.Context, req llm.CompletionRequest) i
 			}
 			return
 		}
-		c.save(req, p.model)
+		c.save(req, p.model, memcontext.MetadataOnly(ctx))
 		acc := llm.NewAccumulator()
 		failed := false
 		complete := false
@@ -180,7 +182,7 @@ func (p *boundProvider) Stream(ctx context.Context, req llm.CompletionRequest) i
 		if !failed && complete && ctx.Err() == nil {
 			msg := acc.Message()
 			req.Messages = llm.MessagesForAPI(append(append([]llm.Message{}, req.Messages...), msg))
-			c.save(req, p.model)
+			c.save(req, p.model, memcontext.MetadataOnly(ctx))
 		}
 	}
 }
@@ -188,12 +190,12 @@ func (p *boundProvider) Stream(ctx context.Context, req llm.CompletionRequest) i
 func (p *boundProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	c, _ := ctx.Value(attemptKey{}).(*Capture)
 	if c != nil {
-		c.save(req, p.model)
+		c.save(req, p.model, memcontext.MetadataOnly(ctx))
 	}
 	msg, stop, usage, err := p.inner.Complete(ctx, req)
 	if c != nil && err == nil && ctx.Err() == nil {
 		req.Messages = llm.MessagesForAPI(append(append([]llm.Message{}, req.Messages...), msg))
-		c.save(req, p.model)
+		c.save(req, p.model, memcontext.MetadataOnly(ctx))
 	}
 	return msg, stop, usage, err
 }
