@@ -1,4 +1,4 @@
-name: Validate and package ARTEX memory and browser completion
+name: Validate and package reversible ARTEX memory expiry
 on:
   push:
     branches: [codex/local-cutover-20261130]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: a6981f6cafcaa1c51138e1b77af11c2bac011cbd
+  CANDIDATE: ed1ff663c89759c289a94e5bcca441be877b77a0
 jobs:
   web:
     runs-on: ubuntu-24.04
@@ -106,7 +106,7 @@ jobs:
           path: server/webui/dist
       - name: Build verified macOS ARM64 update
         env:
-          ARTEX_BUILD_VERSION: 2.4.25-baarai.browser-memory.20261201.a6981f6c
+          ARTEX_BUILD_VERSION: 2.4.25-baarai.memory-edit.20261202.ed1ff663
           ARTEX_REVISION: ${{ env.CANDIDATE }}
           ARTEX_SKIP_FRONTEND: '1'
           ARTEX_SKIP_NPM_CI: '1'
