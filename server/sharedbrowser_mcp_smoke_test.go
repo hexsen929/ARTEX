@@ -65,7 +65,7 @@ func TestSharedBrowserMCPPackagesSmoke(t *testing.T) {
 		if strings.HasPrefix(direction, "reply:") {
 			method = strings.TrimPrefix(direction, "reply:")
 		}
-		if strings.HasPrefix(method, "Target.") || method == "Runtime.runIfWaitingForDebugger" || method == "Page.navigate" || method == "Page.domContentEventFired" || method == "Page.lifecycleEvent" || method == "Page.setLifecycleEventsEnabled" {
+		if strings.HasPrefix(method, "Target.") || strings.HasPrefix(method, "Fetch.") || method == "Runtime.runIfWaitingForDebugger" || method == "Page.navigate" || method == "Page.domContentEventFired" || method == "Page.lifecycleEvent" || method == "Page.setLifecycleEventsEnabled" {
 			t.Logf("CDP fixture client=%s %s %s", client, direction, frame)
 		}
 	}})
