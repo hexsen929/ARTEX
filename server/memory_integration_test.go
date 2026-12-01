@@ -177,9 +177,11 @@ func TestMemoryAPINeverExpiresAndDeletion(t *testing.T) {
 	}
 
 	response = f.request(t, http.MethodPatch, path, map[string]any{"version": updated.Version, "expires_at": nil})
-	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &updated) != nil || updated.ExpiresAt != nil || updated.State != "disabled" {
+	var permanentAgain db.MemoryEntry
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &permanentAgain) != nil || permanentAgain.ExpiresAt != nil || permanentAgain.State != "disabled" {
 		t.Fatalf("expiry can be made permanent again without changing status: %d %s", response.Code, response.Body.String())
 	}
+	updated = permanentAgain
 
 	expired := f.create(t, " expired", map[string]any{"expires_at": before.Add(-time.Hour)})
 	response = f.request(t, http.MethodPatch, fmt.Sprintf("/api/memories/%d", expired.ID), map[string]any{"version": expired.Version, "expires_at": nil})
