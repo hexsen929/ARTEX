@@ -1,9 +1,8 @@
 // Loaded only in the per-run MCP child. The saved MCP and installed package are
 // left intact; its CDP token is revoked by ARTEX when the run ends.
-import { createRequire } from 'node:module';
+import { register } from 'node:module';
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 export function sharedBrowserDiscoveryFetch(originalFetch, endpoint) {
   const discovery = new URL(endpoint);
@@ -27,6 +26,29 @@ export function sharedBrowserDiscoveryFetch(originalFetch, endpoint) {
 }
 
 const installed = Symbol.for('artex.sharedBrowser.puppeteer');
+const hookedEntries = new Set();
+
+// Resolve through Node's original import conditions, then expose both default
+// and named launch/connect through the bridge. JSHook uses both import forms;
+// changing only the default Puppeteer object leaves its named connect unbound.
+const jshookLoader = `
+  let bridgeURL, endpoint;
+  export function initialize(data) { ({ bridgeURL, endpoint } = data); }
+  export async function resolve(specifier, context, nextResolve) {
+    const resolved = await nextResolve(specifier, context);
+    if (specifier !== 'rebrowser-puppeteer-core') return resolved;
+    const source = [
+      'import puppeteer from ' + JSON.stringify(resolved.url) + ';',
+      'import { sharePuppeteerBrowser } from ' + JSON.stringify(bridgeURL) + ';',
+      'sharePuppeteerBrowser(puppeteer, ' + JSON.stringify(endpoint) + ');',
+      'export * from ' + JSON.stringify(resolved.url) + ';',
+      'export const connect = (...args) => puppeteer.connect(...args);',
+      'export const launch = (...args) => puppeteer.launch(...args);',
+      'export default puppeteer;',
+    ].join('\\n');
+    return { url: 'data:text/javascript;base64,' + Buffer.from(source).toString('base64'), shortCircuit: true };
+  }
+`;
 
 export function sharePuppeteerBrowser(puppeteer, endpoint) {
   if (puppeteer[installed]) return;
@@ -71,44 +93,14 @@ export async function installJSHookBridge(entry, endpoint) {
   // NODE_OPTIONS is also inherited by npx. Wait for the real package process;
   // never try to load its browser library into npm or unrelated subprocesses.
   if (!isJSHook) return false;
-  const require = createRequire(pathToFileURL(main));
-  const module = await import(pathToFileURL(resolveImportEntry(require, 'rebrowser-puppeteer-core')).href);
-  sharePuppeteerBrowser(module.default ?? module, endpoint);
+  if (!hookedEntries.has(main)) {
+    register('data:text/javascript;base64,' + Buffer.from(jshookLoader).toString('base64'), {
+      parentURL: import.meta.url,
+      data: { bridgeURL: import.meta.url, endpoint },
+    });
+    hookedEntries.add(main);
+  }
   return true;
-}
-
-function importCondition(value) {
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return value.map(importCondition).find(Boolean);
-  if (value && typeof value === 'object') {
-    for (const [condition, target] of Object.entries(value)) {
-      if (['node', 'import', 'default'].includes(condition)) {
-        const result = importCondition(target);
-        if (result) return result;
-      }
-    }
-  }
-}
-
-function resolveImportEntry(require, name) {
-  const resolved = require.resolve(name);
-  let directory = dirname(resolved);
-  for (;;) {
-    try {
-      const pkg = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
-      if (pkg.name === name) {
-        // createRequire.resolve selects CommonJS, while JSHook dynamically
-        // imports ESM. Patch that exact ESM instance, not its unused CJS twin.
-        const target = importCondition(pkg.exports?.['.'] ?? pkg.exports);
-        return target ? join(directory, target) : resolved;
-      }
-    } catch (error) {
-      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
-    }
-    const parent = dirname(directory);
-    if (parent === directory) return resolved;
-    directory = parent;
-  }
 }
 
 const endpoint = process.env.ARTEX_SHARED_BROWSER_CDP_ENDPOINT;

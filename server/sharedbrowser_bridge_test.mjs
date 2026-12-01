@@ -65,7 +65,7 @@ test('JSHook preload patches the ESM dependency actually imported by its runtime
     const dependency = join(root, 'node_modules', 'rebrowser-puppeteer-core');
     mkdirSync(dirname(entry), { recursive: true });
     mkdirSync(dependency, { recursive: true });
-    writeFileSync(entry, '// synthetic JSHook entry\n');
+    writeFileSync(entry, "export { default, connections, connect } from 'rebrowser-puppeteer-core';\n");
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@jshookmcp/jshook', type: 'module' }));
     writeFileSync(join(dependency, 'package.json'), JSON.stringify({
       name: 'rebrowser-puppeteer-core', type: 'module',
@@ -74,29 +74,37 @@ test('JSHook preload patches the ESM dependency actually imported by its runtime
     writeFileSync(join(dependency, 'cjs.cjs'), 'throw new Error("must not patch unused CommonJS twin");\n');
     writeFileSync(join(dependency, 'esm.mjs'), `
       export const connections = [];
-      export default {
+      const puppeteer = {
         launch() { throw new Error('private browser must never launch'); },
         async connect(options) {
           connections.push(options);
           return { disconnect() {}, close() { throw new Error('must not close shared Chromium'); }, process() { return {pid: 1}; } };
         }
       };
+      export const connect = puppeteer.connect.bind(puppeteer);
+      export default puppeteer;
     `);
     assert.equal(await installJSHookBridge(entry, endpoint), true);
-    const module = await import(pathToFileURL(join(dependency, 'esm.mjs')).href);
+    const module = await import(pathToFileURL(entry).href);
     const browser = await module.default.launch();
     assert.equal(module.connections[0].browserWSEndpoint, endpoint);
     assert.equal(browser.process(), null);
     await browser.close();
+    const attached = await module.connect({ browserURL: 'http://other.invalid:9222' });
+    assert.equal(module.connections[1].browserWSEndpoint, endpoint);
+    await attached.close();
     // Exercise NODE_OPTIONS as used by ARTEX, before the real MCP imports its
     // dependency. No installed MCP or browser is executed by this fixture.
     const source = readSource();
     const preload = '--import=data:text/javascript;base64,' + Buffer.from(source).toString('base64');
     writeFileSync(entry, `
-      import puppeteer, { connections } from 'rebrowser-puppeteer-core';
+      import puppeteer, { connections, connect } from 'rebrowser-puppeteer-core';
       const browser = await puppeteer.launch();
       if (connections[0].browserWSEndpoint !== process.env.ARTEX_SHARED_BROWSER_CDP_ENDPOINT) throw new Error('wrong CDP endpoint');
       await browser.close();
+      const attached = await connect({browserURL: 'http://other.invalid:9222'});
+      if (connections[1].browserWSEndpoint !== process.env.ARTEX_SHARED_BROWSER_CDP_ENDPOINT) throw new Error('named connect escaped CDP');
+      await attached.close();
       console.log('shared browser preload ready');
     `);
     const output = execFileSync(process.execPath, [entry], {
