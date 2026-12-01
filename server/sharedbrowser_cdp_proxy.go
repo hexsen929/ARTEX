@@ -232,6 +232,9 @@ func (p *cdpProxy) handleWS(w http.ResponseWriter, r *http.Request, token, holde
 				if len(routed) == 0 {
 					continue
 				}
+				if trace := p.b.cfg.TraceCDP; trace != nil {
+					trace(browserSession.SessionID, "event", routed)
+				}
 				if writeText(routed) != nil {
 					return
 				}
@@ -262,12 +265,19 @@ func (p *cdpProxy) handleWS(w http.ResponseWriter, r *http.Request, token, holde
 		if err != nil {
 			return
 		}
+		if trace := p.b.cfg.TraceCDP; trace != nil {
+			trace(browserSession.SessionID, "command", msg)
+		}
 		reply, err := conn.ForwardRaw(r.Context(), routed)
 		if err != nil {
 			return
 		}
 		if len(reply) > 0 {
-			if writeText(client.reply(reply, root, method)) != nil {
+			reply = client.reply(reply, root, method)
+			if trace := p.b.cfg.TraceCDP; trace != nil {
+				trace(browserSession.SessionID, "reply:"+method, reply)
+			}
+			if writeText(reply) != nil {
 				return
 			}
 		}

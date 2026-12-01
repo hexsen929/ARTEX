@@ -80,6 +80,9 @@ type sharedBrowserConfig struct {
 	OperatorLockTimeout time.Duration
 	// Now overrides the clock in tests; nil uses time.Now.
 	Now func() time.Time
+	// TraceCDP observes proxied frames in disposable integration fixtures only.
+	// Production leaves this nil, so page/protocol data is never logged here.
+	TraceCDP func(client, direction string, frame json.RawMessage)
 }
 
 // sbPage is one open tab as the server tracks it.

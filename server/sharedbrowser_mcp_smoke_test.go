@@ -31,6 +31,7 @@ func TestSharedBrowserMCPPackagesSmoke(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Logf("fixture HTTP request %s", r.URL.String())
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, "<!doctype html><title>ARTEX synthetic shared browser fixture</title><p id=fixture>Shared browser fixture</p>")
 	}))
@@ -52,7 +53,22 @@ func TestSharedBrowserMCPPackagesSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := newSharedBrowser(ctx, sharedBrowserConfig{ProfileDir: t.TempDir()})
+	b := newSharedBrowser(ctx, sharedBrowserConfig{ProfileDir: t.TempDir(), TraceCDP: func(client, direction string, frame json.RawMessage) {
+		if ctx.Err() != nil {
+			return
+		}
+		var message struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(frame, &message)
+		method := message.Method
+		if strings.HasPrefix(direction, "reply:") {
+			method = strings.TrimPrefix(direction, "reply:")
+		}
+		if strings.HasPrefix(method, "Target.") || method == "Runtime.runIfWaitingForDebugger" || method == "Page.navigate" || method == "Page.domContentEventFired" || method == "Page.lifecycleEvent" || method == "Page.setLifecycleEventsEnabled" {
+			t.Logf("CDP fixture client=%s %s %s", client, direction, frame)
+		}
+	}})
 	t.Cleanup(b.Stop)
 	var firstPID int
 	var firstTools []actool.CoreTool
