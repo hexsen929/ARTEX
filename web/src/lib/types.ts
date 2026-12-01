@@ -1134,6 +1134,9 @@ export interface NotificationFilter {
   vulnclass_include?: string[]; // empty = accept all; non-empty requires the vulnerability type to match any keyword (case-insensitive substring)
   vulnclass_exclude?: string[]; // matching any keyword excludes (exclusion wins over inclusion)
   on_status_change?: boolean; // whether to also receive vulnerability status change events
+  on_finding_created?: boolean; // omitted preserves existing new-finding notifications
+  on_task_completed?: boolean;
+  on_goal_met?: boolean;
 }
 
 // NotificationChannel is one channel instance. config fields vary by kind, and

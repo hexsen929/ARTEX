@@ -300,6 +300,10 @@ type Manager struct {
 	// capture is on it becomes the MITM's upstream; when capture is off it is
 	// injected into agent bash env / WebFetch directly. See ProxyAddr.
 	globalProxy string
+	// poolProxy is an ephemeral managed-pool overlay. It never overwrites the
+	// operator's single-proxy setting; disabling the pool restores that setting.
+	poolProxy string
+	proxyMu   sync.Mutex // serializes persisted and managed egress changes
 }
 
 // Settings keys the UI toggles at runtime.
@@ -906,9 +910,7 @@ func (m *Manager) ProxyAddr() string {
 	if m.traffic != nil && m.TrafficEnabled() {
 		return m.traffic.ProxyAddr()
 	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.globalProxy
+	return m.EffectiveProxy()
 }
 
 // toolUsesProxy reports whether a custom tool's own configuration sends its
@@ -960,6 +962,48 @@ func (m *Manager) GlobalProxy() string {
 	return m.globalProxy
 }
 
+// EffectiveProxy is the upstream used for target traffic, independently of
+// whether the recording proxy is enabled. Settings continue to expose GlobalProxy.
+func (m *Manager) EffectiveProxy() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.poolProxy != "" {
+		return m.poolProxy
+	}
+	return m.globalProxy
+}
+
+// SetPoolProxy applies a validated, process-local egress overlay. The callback
+// may clear it on shutdown without changing the saved global-proxy preference.
+func (m *Manager) SetPoolProxy(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw != "" {
+		if _, err := traffic.ValidateProxyURL(raw); err != nil {
+			return err
+		}
+	}
+	m.proxyMu.Lock()
+	defer m.proxyMu.Unlock()
+	m.mu.RLock()
+	effective := raw
+	if effective == "" {
+		effective = m.globalProxy
+	}
+	m.mu.RUnlock()
+	if m.traffic != nil {
+		if err := m.traffic.SetUpstreamProxy(effective); err != nil {
+			return err
+		}
+	}
+	m.mu.Lock()
+	m.poolProxy = raw
+	m.mu.Unlock()
+	if m.pg != nil {
+		m.syncBrowserMCPProxy()
+	}
+	return nil
+}
+
 // SetGlobalProxy validates, persists and applies the global egress proxy
 // (http/https/socks5, optional user:pass; empty = direct). It updates the MITM's
 // upstream immediately; callers must rebuild agents (applyLLM) afterwards so the
@@ -971,14 +1015,20 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 			return err
 		}
 	}
+	m.proxyMu.Lock()
+	defer m.proxyMu.Unlock()
 	if err := m.pg.SetSetting(settingGlobalProxy, raw); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	m.globalProxy = raw
+	effective := raw
+	if m.poolProxy != "" {
+		effective = m.poolProxy
+	}
 	m.mu.Unlock()
 	if m.traffic != nil {
-		if err := m.traffic.SetUpstreamProxy(raw); err != nil {
+		if err := m.traffic.SetUpstreamProxy(effective); err != nil {
 			return err
 		}
 	}
@@ -1082,7 +1132,7 @@ func (m *Manager) targetGateEndpoints() []string {
 	if on {
 		out = append(out, searchBackendEndpoints[backend])
 	}
-	return append(out, searchProxy, m.ProxyAddr(), m.GlobalProxy())
+	return append(out, searchProxy, m.ProxyAddr(), m.GlobalProxy(), m.EffectiveProxy())
 }
 
 // UpdateTaskMetadata changes list-only task metadata without interrupting any

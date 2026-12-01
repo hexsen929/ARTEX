@@ -10,7 +10,9 @@
     "ARTEX_DATA_DIR": "ARTEX data directory; prepare browser JSON configuration locally",
     "ARTEX_REPO_DIR": "Checkout root containing the shipped guard script",
     "JSHOOK_RUNTIME_DIR": "Directory with installed @jshookmcp/jshook 0.4.2 runtime dependencies",
-    "SCOPESENTRY_URL": "Explicit HTTP MCP endpoint configured by the operator"
+    "SCOPESENTRY_URL": "Explicit HTTP MCP endpoint configured by the operator",
+    "FOFA_EMAIL": "FOFA account email; configure locally, secret-free placeholder is not accepted",
+    "FOFA_KEY": "FOFA API key; configure locally, kept in encrypted MCP environment"
   },
   "servers": [
     {
@@ -72,6 +74,21 @@
         "X-API-Key": "${SCOPESENTRY_X_API_KEY}"
       },
       "url": "${SCOPESENTRY_URL}",
+      "enabled": false,
+      "insecure": false
+    },
+    {
+      "name": "fofa",
+      "transport": "stdio",
+      "command": "python3",
+      "args": [
+        "${ARTEX_REPO_DIR}/packaging/local-capabilities/fofa/fofa_mcp.py"
+      ],
+      "env": {
+        "FOFA_EMAIL": "${FOFA_EMAIL}",
+        "FOFA_KEY": "${FOFA_KEY}"
+      },
+      "url": "",
       "enabled": false,
       "insecure": false
     }
@@ -166,6 +183,42 @@
       "server_name": "jshook",
       "mcp_tool_name": "",
       "enabled": false
+    },
+    {
+      "agent_key": "planner",
+      "server_name": "fofa",
+      "mcp_tool_name": "",
+      "enabled": true
+    },
+    {
+      "agent_key": "worker",
+      "server_name": "fofa",
+      "mcp_tool_name": "",
+      "enabled": true
+    },
+    {
+      "agent_key": "pentest",
+      "server_name": "fofa",
+      "mcp_tool_name": "",
+      "enabled": true
+    },
+    {
+      "agent_key": "mainagent",
+      "server_name": "fofa",
+      "mcp_tool_name": "",
+      "enabled": true
+    },
+    {
+      "agent_key": "verifier",
+      "server_name": "fofa",
+      "mcp_tool_name": "",
+      "enabled": true
+    },
+    {
+      "agent_key": "kb_curator",
+      "server_name": "fofa",
+      "mcp_tool_name": "",
+      "enabled": true
     }
   ],
   "conflict_policy": "keep_existing_case_insensitive",

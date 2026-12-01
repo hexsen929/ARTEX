@@ -143,7 +143,7 @@ func (e *Entry) Validate() error {
 		e.Kind = "poc"
 	}
 	switch e.Kind {
-	case "poc", "script", "template", "exp", "payload":
+	case "poc", "script", "template", "exp", "payload", "methodology", "playbook", "note", "markdown", "bash", "http":
 	default:
 		return fmt.Errorf("unsupported entry kind")
 	}

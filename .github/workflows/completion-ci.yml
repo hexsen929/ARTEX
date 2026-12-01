@@ -1,0 +1,235 @@
+name: Validate and package ARTEX completion
+
+on:
+  push:
+    branches: [codex/completion-20261202]
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact 40-character source commit; empty uses this workflow ref
+        required: false
+        type: string
+      version:
+        description: Three-part application version embedded in the package
+        required: true
+        default: '2.4.26'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: completion-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.identity.outputs.sha }}
+      tree: ${{ steps.identity.outputs.tree }}
+      version: ${{ steps.identity.outputs.version }}
+    steps:
+      - name: Validate requested source identity
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+          VERSION: ${{ inputs.version || '2.4.26' }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected an exact lowercase commit SHA'; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a three-part release version'; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+      - name: Record immutable source and version
+        id: identity
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+          VERSION: ${{ inputs.version || '2.4.26' }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git cat-file -t HEAD)" = commit
+          printf 'sha=%s\n' "$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          printf 'tree=%s\n' "$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
+          printf 'Source commit: `%s`\n\nSource tree: `%s`\n\nPackage version: `%s`\n' \
+            "$SOURCE_SHA" "$(git rev-parse 'HEAD^{tree}')" "$VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+  backend:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['postgres:16-alpine', 'postgres:18-alpine']
+    services:
+      postgres:
+        image: ${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: artex
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: artextest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U artex"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ARTEX_PG_DSN: postgres://artex:testpass@localhost:5432/artextest?sslmode=disable
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Verify formatting and build the exact candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          files=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$files" ]; then printf 'gofmt required:\n%s\n' "$files"; exit 1; fi
+          go build ./...
+          go vet ./...
+      - name: All backend regressions on a fresh database
+        run: go test -count=1 -p 1 ./...
+      - name: Race check task, knowledge, notification and proxy lifecycles
+        env:
+          ARTEX_PG_DSN: postgres://artex:testpass@localhost:5432/artextest_race?sslmode=disable
+        run: go test -race -count=1 -p 1 ./agent ./db ./notify ./proxypool ./server
+
+  python-shell:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Resource import, capability packaging and FOFA protocol regressions
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 scripts/posture_check_test.py
+          python3 -B -m unittest discover -s scripts/benchmark -p 'test_*.py' -v
+          python3 -B -m unittest discover -s scripts -p 'test_offline_resources.py' -v
+          python3 -B -m unittest discover -s scripts -p 'test_*capabilities.py' -v
+          python3 -B -m unittest discover -s packaging/local-capabilities/fofa -p 'test_*.py' -v
+          node --test scripts/capability_bundle.test.mjs
+          node --check skills/cve-search/scripts/cve.js
+          bash -n skills/shodan/scripts/shodan
+      - name: Shell and launcher regressions
+        run: |
+          shellcheck -S warning install.sh update.sh start.sh scripts/backup.sh scripts/verify.sh reset-password.sh scripts/extract-changelog-section.sh scripts/test-extract-changelog-section.sh .github/scripts/bot.sh scripts/test-bot-context.sh
+          bash scripts/test-extract-changelog-section.sh
+          bash scripts/test-bot-context.sh
+
+  web:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Types, translations and existing frontend regression suites
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          npm ci --no-audit --no-fund
+          npx --no-install tsc --noEmit
+          for check in polling replay upload traffic-stream sse auth tamper-hooks i18n navigation chat-filter bash openai-compatible; do npm run "test:$check"; done
+          node --test src/lib/runtime-status.test.mjs
+          npm run build:static
+      - name: Install disposable browser fixture runtime
+        run: |
+          npm install --prefix "$RUNNER_TEMP/artex-ui-tools" --no-package-lock --no-audit --no-fund playwright@1.58.2
+          "$RUNNER_TEMP/artex-ui-tools/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Render responsive console and completion pages with synthetic APIs
+        env:
+          ARTEX_UI_PLAYWRIGHT: ${{ runner.temp }}/artex-ui-tools/package.json
+        run: |
+          node scripts/layout-smoke.mjs
+          node scripts/completion-smoke.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: completion-layout-verification
+          path: web/ui-artifacts
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: completion-web-dist
+          path: web/out
+          if-no-files-found: error
+
+  package:
+    needs: [source, backend, python-shell, web]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
+      SOURCE_TREE: ${{ needs.source.outputs.tree }}
+      ARTEX_BUILD_VERSION: ${{ needs.source.outputs.version }}
+      ARTEX_REVISION: ${{ needs.source.outputs.sha }}
+      ARTEX_SKIP_FRONTEND: '1'
+      ARTEX_SKIP_NPM_CI: '1'
+      ARTEX_COMPRESS: '0'
+      ARTEX_PACKAGE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: completion-web-dist
+          path: server/webui/dist
+      - name: Package the validated macOS ARM64 source
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          ./build.sh --target darwin/arm64
+          printf '%s\n' "$SOURCE_SHA" > dist/SOURCE_COMMIT
+          printf '%s\n' "$SOURCE_TREE" > dist/SOURCE_TREE
+          printf '%s\n' "$ARTEX_BUILD_VERSION" > dist/VERSION
+          (cd dist && sha256sum --check SHA256SUMS)
+          test -f "dist/artex-${ARTEX_BUILD_VERSION}-darwin-arm64.zip"
+          printf 'Verified package: `artex-%s-darwin-arm64.zip`\n\nSource: `%s`\n' \
+            "$ARTEX_BUILD_VERSION" "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: artex-completion-darwin-arm64
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS
+            dist/SOURCE_COMMIT
+            dist/SOURCE_TREE
+            dist/VERSION
+          if-no-files-found: error

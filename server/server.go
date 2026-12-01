@@ -32,6 +32,7 @@ import (
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
+	"github.com/Autumn-27/artex/proxypool"
 	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/session"
 	stagepkg "github.com/Autumn-27/artex/stage"
@@ -62,10 +63,12 @@ type Server struct {
 	// Managed foothold resources. These are additive to BaaRai's task/asset
 	// execution model: session/tunnel operations still enter the task deletion
 	// barrier before touching an external resource.
-	stage     *stagepkg.Manager
-	sessReg   *session.Registry
-	sessStore *db.SessionStore
-	tunnels   *tunnel.Manager
+	stage         *stagepkg.Manager
+	sessReg       *session.Registry
+	sessStore     *db.SessionStore
+	tunnels       *tunnel.Manager
+	proxyPool     *proxypool.Manager
+	runtimeStatus *runtimeSampler
 
 	scrubSecrets bool // drop ARTEX_PG_DSN and the API keys from the environment once read (binary only)
 
@@ -314,6 +317,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 				ProfileDir:          filepath.Join(m.dir, sharedBrowserProfileDir),
 				Priv:                s.execPriv,
 				OperatorLockTimeout: s.sharedBrowserLockTimeout,
+				RuntimeProxy:        func() (string, string) { return s.m.ProxyAddr(), s.m.ProxyCACert() },
 			})
 		}
 		s.initPOCLibrary()
@@ -326,6 +330,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		seedPrompts(m.pg)            // seed built-in agent default prompt bodies into agent_prompts (only when empty)
 		warnBrokenSkills(s.skillDir) // surface skills whose frontmatter silently failed to parse
 		s.seedOrchestrationTools()   // seed P2 cross-task orchestration tools into the tools table (bindable per agent)
+		s.seedOfflineTools()
+		s.seedProxyPoolTools()
 		s.seedStageShareTool()
 		s.seedSessionTools()
 		s.seedTunnelTools()
@@ -378,6 +384,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if s.scrubSecrets {
 		ScrubSecretEnv()
 	}
+	s.runtimeStatus = newRuntimeSampler(ctx, dataDir)
+	s.initProxyPool()
 	// Fill the tool cache for any enabled MCP that has none yet (notably the
 	// seeded browser MCP on first run). Async so it never blocks startup.
 	go s.discoverEmptyMCPsOnStartup()
@@ -442,12 +450,21 @@ func (s *Server) Wait(ctx context.Context) error {
 	}
 	done := make(chan struct{})
 	go func() {
+		if s.proxyPool != nil {
+			s.proxyPool.Close()
+		}
 		s.archiveWG.Wait()
 		s.reviewWG.Wait()
 		if s.c2Ops != nil {
 			s.c2Ops.wg.Wait()
 		}
 		s.memoryWG.Wait()
+		if s.runtimeStatus != nil {
+			select {
+			case <-s.runtimeStatus.done:
+			case <-ctx.Done():
+			}
+		}
 		close(done)
 	}()
 	select {
@@ -834,6 +851,8 @@ func (s *Server) Handler() http.Handler {
 	s.registerSideRoutes(mux)
 	s.registerSharedBrowserRoutes(mux)
 	s.registerPOCLibraryRoutes(mux)
+	s.registerKBTransferRoutes(mux)
+	s.registerOfflineRoutes(mux)
 	s.registerReferenceRoutes(mux)
 	s.registerMemoryRoutes(mux)
 	s.registerCalendarRoutes(mux)
@@ -845,6 +864,10 @@ func (s *Server) Handler() http.Handler {
 	s.registerC2Routes(mux)
 	s.registerVPSRoutes(mux)
 	s.registerFootholdRoutes(mux)
+	s.registerProxyPoolRoutes(mux)
+	mux.HandleFunc("POST /api/mcp/{id}/fofa-bindings", s.ensureFOFABinding)
+	mux.HandleFunc("GET /api/sidebar-status", s.sidebarStatus)
+	mux.HandleFunc("GET /api/system/resources", s.systemResources)
 	mux.HandleFunc("POST /api/remote-conversations/{kind}/{id}", s.createRemoteConversation)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)

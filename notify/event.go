@@ -25,15 +25,28 @@ type Snapshot struct {
 	// Non-empty only when kind=finding_status_changed.
 	FromStatus string `json:"from_status,omitempty"`
 	ToStatus   string `json:"to_status,omitempty"`
+	// Lifecycle events contain only identifiers and aggregate counts, not task
+	// bodies or evidence payloads. Their delivery is separately opt-in.
+	TaskStatus    string  `json:"task_status,omitempty"`
+	GoalID        int64   `json:"goal_id,omitempty"`
+	EvidenceIDs   []int64 `json:"evidence_ids,omitempty"`
+	GoalsTotal    int64   `json:"goals_total,omitempty"`
+	GoalsMet      int64   `json:"goals_met,omitempty"`
+	FindingsTotal int64   `json:"findings_total,omitempty"`
 }
 
 // Item is a single vulnerability to be pushed, rendered by channels.
 type Item struct {
-	FindingID int64
-	Name      string
-	VulnClass string
-	Severity  string
-	Summary   string
+	Kind        string
+	TaskID      int64
+	GoalID      int64
+	TaskStatus  string
+	EvidenceIDs []int64
+	FindingID   int64
+	Name        string
+	VulnClass   string
+	Severity    string
+	Summary     string
 	// Assets holds the resolved display names of the assets (e.g. domain/IP).
 	// Filled by the server layer — this package never touches the database
 	// and has no way to look up names.
@@ -49,6 +62,28 @@ type Item struct {
 
 // IsStatusChange reports whether this item is a status-change event.
 func (i Item) IsStatusChange() bool { return i.FromStatus != "" || i.ToStatus != "" }
+
+// Label distinguishes lifecycle events from vulnerability severity in all six
+// adapters; a completed task must never look like an unclassified finding.
+func (i Item) Label() string {
+	switch i.Kind {
+	case EventTaskCompleted:
+		return "Task finished"
+	case EventGoalMet:
+		return "Goal achieved"
+	default:
+		return SeverityLabel(i.Severity)
+	}
+}
+
+func (m Message) hasLifecycleItems() bool {
+	for _, it := range m.Items {
+		if it.Kind == EventTaskCompleted || it.Kind == EventGoalMet {
+			return true
+		}
+	}
+	return false
+}
 
 // Title returns the display title of the item: prefer the human-assigned name,
 // fall back to the vulnerability class vulnclass, and use a placeholder when both

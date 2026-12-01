@@ -228,7 +228,7 @@ func feishuButton(label, url string) map[string]any {
 // (single-lining + escaping) — otherwise a single vulnerability title could turn
 // into a clickable external link inside Feishu.
 func feishuItemLines(it Item, lim Limits) string {
-	out := fmt.Sprintf("**%s · %s**", SeverityLabel(it.Severity), markdownText(it.Title(), 0))
+	out := fmt.Sprintf("**%s · %s**", it.Label(), markdownText(it.Title(), 0))
 	if it.IsStatusChange() {
 		out += fmt.Sprintf("\n**Status change**: %s → %s",
 			markdownText(StatusLabel(it.FromStatus), 0), markdownText(StatusLabel(it.ToStatus), 0))
@@ -249,7 +249,10 @@ func feishuItemLines(it Item, lim Limits) string {
 
 // feishuBatchLine renders one entry of a digest card.
 func feishuBatchLine(it Item, index int, lim Limits) string {
-	line := fmt.Sprintf("**%d. %s · %s**", index, SeverityLabel(it.Severity), markdownText(it.Title(), 0))
+	line := fmt.Sprintf("**%d. %s · %s**", index, it.Label(), markdownText(it.Title(), 0))
+	if it.Kind == EventTaskCompleted || it.Kind == EventGoalMet {
+		return line + " — " + markdownText(it.Summary, 100)
+	}
 	if a := assetLine(it.Assets, lim.AssetsShown); a != "" {
 		line += " — " + markdownText(a, 0)
 	}

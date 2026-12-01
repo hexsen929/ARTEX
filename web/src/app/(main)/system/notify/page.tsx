@@ -128,6 +128,9 @@ export default function NotifyPage() {
       taskIDsText: (f.task_ids ?? []).join(","),
       assetIDsText: (f.asset_ids ?? []).join(","),
       onStatusChange: f.on_status_change ?? false,
+      onFindingCreated: f.on_finding_created ?? true,
+      onTaskCompleted: f.on_task_completed ?? false,
+      onGoalMet: f.on_goal_met ?? false,
     });
     setOpen(true);
   }
@@ -185,6 +188,9 @@ export default function NotifyPage() {
       task_ids: parseIDs(form.taskIDsText),
       asset_ids: parseIDs(form.assetIDsText),
       on_status_change: form.onStatusChange,
+      on_finding_created: form.onFindingCreated,
+      on_task_completed: form.onTaskCompleted,
+      on_goal_met: form.onGoalMet,
     };
   }
 
@@ -583,6 +589,22 @@ export default function NotifyPage() {
               <div className="border-t pt-4">
                 <p className="mb-3 text-sm font-medium">{t("Filter rules (empty = no filtering)")}</p>
                 <div className="grid gap-4">
+                  <div className="grid gap-3 rounded-md border p-3">
+                    <p className="text-sm font-medium">{t("Notification events")}</p>
+                    <label className="flex items-center justify-between gap-3 text-sm">
+                      {t("New findings")}
+                      <Switch checked={form.onFindingCreated} onCheckedChange={(v) => setF({ onFindingCreated: v })} aria-label={t("New findings")} />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 text-sm">
+                      {t("Task completion summary")}
+                      <Switch checked={form.onTaskCompleted} onCheckedChange={(v) => setF({ onTaskCompleted: v })} aria-label={t("Task completion summary")} />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 text-sm">
+                      {t("Each proven goal achieved")}
+                      <Switch checked={form.onGoalMet} onCheckedChange={(v) => setF({ onGoalMet: v })} aria-label={t("Each proven goal achieved")} />
+                    </label>
+                    <p className="text-muted-foreground text-xs">{t("Task and goal messages include references and counts only. Severity and vulnerability type rules apply to findings; task and asset restrictions apply to every event.")}</p>
+                  </div>
                   <div className="grid gap-2">
                     <Label>{t("Minimum severity")}</Label>
                     <Select

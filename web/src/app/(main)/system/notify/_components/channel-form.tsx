@@ -141,6 +141,9 @@ export function ConfigField({
 // FilterSummary condenses the filter into one line so the card shows what a channel pushes without expanding it.
 export function FilterSummary({ filter }: { filter: NotificationFilter }) {
   const parts: string[] = [];
+  if (filter.on_finding_created === false) parts.push(t("New findings disabled"));
+  if (filter.on_task_completed) parts.push(t("Task completion summary"));
+  if (filter.on_goal_met) parts.push(t("Each proven goal achieved"));
   if (filter.min_severity) {
     parts.push(SEVERITY_OPTIONS.find((o) => o.value === filter.min_severity)?.label ?? filter.min_severity);
   }

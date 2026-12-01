@@ -39,6 +39,18 @@ import type {
 } from "@/navigation/sidebar/sidebar-items";
 import { setVisibleInterval } from "@/lib/polling";
 
+const GROUP_ACCENTS: Record<number, string> = {
+  1: "[--navigation-accent:var(--color-slate-500)] dark:[--navigation-accent:var(--color-slate-400)]",
+  2: "[--navigation-accent:var(--color-blue-600)] dark:[--navigation-accent:var(--color-blue-400)]",
+  3: "[--navigation-accent:var(--color-rose-600)] dark:[--navigation-accent:var(--color-rose-400)]",
+  4: "[--navigation-accent:var(--color-teal-600)] dark:[--navigation-accent:var(--color-teal-400)]",
+  5: "[--navigation-accent:var(--color-purple-600)] dark:[--navigation-accent:var(--color-purple-400)]",
+  6: "[--navigation-accent:var(--color-cyan-600)] dark:[--navigation-accent:var(--color-cyan-400)]",
+  7: "[--navigation-accent:var(--color-amber-600)] dark:[--navigation-accent:var(--color-amber-400)]",
+  8: "[--navigation-accent:var(--color-indigo-600)] dark:[--navigation-accent:var(--color-indigo-400)]",
+  9: "[--navigation-accent:var(--color-emerald-600)] dark:[--navigation-accent:var(--color-emerald-400)]",
+};
+
 interface NavMainProps {
   readonly items: readonly NavGroup[];
 }
@@ -115,9 +127,14 @@ export function NavMain({ items }: NavMainProps) {
   return (
     <>
       {items.map((group) => (
-        <SidebarGroup key={group.id}>
+        <SidebarGroup
+          key={group.id}
+          data-navigation-group={group.id}
+          className={cn("[&_[data-slot=sidebar-menu-button]>svg]:text-(--navigation-accent)", GROUP_ACCENTS[group.id])}
+        >
           {group.label && (
-            <SidebarGroupLabel className="group-data-[collapsible=icon]:pointer-events-none">
+            <SidebarGroupLabel className="gap-2 group-data-[collapsible=icon]:pointer-events-none">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-(--navigation-accent)" />
               {group.label}
             </SidebarGroupLabel>
           )}

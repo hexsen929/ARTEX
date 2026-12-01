@@ -32,6 +32,8 @@ const (
 const (
 	EventFindingCreated       = "finding_created"
 	EventFindingStatusChanged = "finding_status_changed"
+	EventTaskCompleted        = "task_completed"
+	EventGoalMet              = "goal_met"
 )
 
 // InitKind is the fallback value for an empty kind in config.

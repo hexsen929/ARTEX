@@ -104,7 +104,7 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
           <TableHeader>
             <TableRow>
               <TableHead className="w-40">{t("Time")}</TableHead>
-              <TableHead>{t("Vulnerability")}</TableHead>
+              <TableHead>{t("Notification events")}</TableHead>
               <TableHead className="w-40">{t("Channel")}</TableHead>
               <TableHead className="w-24">{t("Status")}</TableHead>
               <TableHead className="w-16">{t("Attempts")}</TableHead>
@@ -127,9 +127,13 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
-                      <Badge variant="outline" className={toneClasses[statusMeta("severity", d.severity).tone]}>
+                      {d.event_kind === "task_completed" || d.event_kind === "goal_met" ? (
+                        <Badge variant="outline" className="shrink-0">
+                          {d.event_kind === "task_completed" ? t("Task completion summary") : t("Each proven goal achieved")}
+                        </Badge>
+                      ) : <Badge variant="outline" className={toneClasses[statusMeta("severity", d.severity).tone]}>
                         {statusMeta("severity", d.severity).label}
-                      </Badge>
+                      </Badge>}
                       <span className="truncate text-sm">{d.title || t("(untitled)")}</span>
                       {d.event_kind === "finding_status_changed" && (
                         <Badge variant="outline" className="shrink-0">

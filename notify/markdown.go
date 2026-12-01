@@ -88,13 +88,16 @@ func markdownText(s string, maxRunes int) string {
 // backslashes like `\(1\)`.
 func markdownTitle(m Message) string {
 	if m.Batch {
+		if m.hasLifecycleItems() {
+			return fmt.Sprintf("Notification digest · %d total", len(m.Items))
+		}
 		return fmt.Sprintf("Vulnerability digest · %d total", len(m.Items))
 	}
 	if len(m.Items) == 0 {
 		return "Vulnerability notification"
 	}
 	it := m.Items[0]
-	return fmt.Sprintf("[%s] %s", SeverityLabel(it.Severity), OneLine(it.Title(), 0))
+	return fmt.Sprintf("[%s] %s", it.Label(), OneLine(it.Title(), 0))
 }
 
 // markdownBody renders the message body and returns it together with the
@@ -153,10 +156,14 @@ func markdownBody(m Message, maxBytes int) (string, int) {
 // UI.
 func markdownBatchIntro(m Message, items []Item, total int) string {
 	var b strings.Builder
+	noun := "vulnerabilities"
+	if m.hasLifecycleItems() {
+		noun = "notifications"
+	}
 	if m.WindowMinutes > 0 {
-		fmt.Fprintf(&b, "**%d new vulnerabilities in the last %d minutes**", total, m.WindowMinutes)
+		fmt.Fprintf(&b, "**%d new %s in the last %d minutes**", total, noun, m.WindowMinutes)
 	} else {
-		fmt.Fprintf(&b, "**%d new vulnerabilities**", total)
+		fmt.Fprintf(&b, "**%d new %s**", total, noun)
 	}
 	if extra := total - len(items); extra > 0 {
 		fmt.Fprintf(&b, " (this message shows the first %d, the remaining %d will continue in the next message)", len(items), extra)
@@ -192,7 +199,7 @@ func markdownBatchIntro(m Message, items []Item, total int) string {
 // admin-configured public_base_url, is not untrusted content, and must be a
 // clickable link, so it is emitted as-is.
 func writeItem(b *strings.Builder, it Item, prefix string, single bool, lim Limits) {
-	line := fmt.Sprintf("%s**%s · %s**", prefix, SeverityLabel(it.Severity), markdownText(it.Title(), 0))
+	line := fmt.Sprintf("%s**%s · %s**", prefix, it.Label(), markdownText(it.Title(), 0))
 	if !single {
 		// Digest mode: single-line presentation, with assets and summary
 		// compressed and appended.

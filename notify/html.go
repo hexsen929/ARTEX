@@ -55,10 +55,14 @@ func htmlBody(m Message, maxRunes int) string {
 // distribution.
 func htmlBatchIntro(m Message) string {
 	var b strings.Builder
+	noun := "vulnerabilities"
+	if m.hasLifecycleItems() {
+		noun = "notifications"
+	}
 	if m.WindowMinutes > 0 {
-		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">%d new vulnerabilities in the last %d minutes</h2>`, len(m.Items), m.WindowMinutes)
+		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">%d new %s in the last %d minutes</h2>`, len(m.Items), noun, m.WindowMinutes)
 	} else {
-		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">%d new vulnerabilities</h2>`, len(m.Items))
+		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">%d new %s</h2>`, len(m.Items), noun)
 	}
 	counts := map[string]int{}
 	for _, it := range m.Items {
@@ -88,7 +92,7 @@ func htmlItem(it Item, full bool, lim Limits) string {
 		fmt.Fprintf(&b, `<div style="border-left:3px solid %s;padding:4px 0 4px 10px;margin-bottom:8px;">`, color)
 	}
 	fmt.Fprintf(&b, `<div style="font-weight:600;">%s &middot; %s</div>`,
-		htmlEscape(SeverityLabel(it.Severity)), htmlEscape(it.Title()))
+		htmlEscape(it.Label()), htmlEscape(it.Title()))
 
 	if !full {
 		var extras []string

@@ -80,6 +80,8 @@ type sharedBrowserConfig struct {
 	OperatorLockTimeout time.Duration
 	// Now overrides the clock in tests; nil uses time.Now.
 	Now func() time.Time
+	// RuntimeProxy supplies live egress credentials without storing them on an MCP row.
+	RuntimeProxy func() (proxy, caCertPath string)
 	// TraceCDP observes proxied frames in disposable integration fixtures only.
 	// Production leaves this nil, so page/protocol data is never logged here.
 	TraceCDP func(client, direction string, frame json.RawMessage)
@@ -149,6 +151,7 @@ type sharedBrowser struct {
 	caSPKI       string // SHA-256 base64 SPKI pin of ARTEX's recording CA
 	executable   string // actual running engine; also used by the JSHook adapter
 	launchConfig sharedBrowserLaunchOptions
+	proxyBridge  *browserProxyBridge // ephemeral authenticated upstream, never an MCP endpoint
 	lastErr      string
 
 	pages    map[string]*sbPage
@@ -334,7 +337,7 @@ func sharedBrowserArgs(profileDir, proxy, caSPKI, goos string) []string {
 		args = append(args, "--no-sandbox")
 	}
 	if proxy != "" {
-		args = append(args, "--proxy-server="+proxy)
+		args = append(args, "--proxy-server="+proxy, "--proxy-bypass-list=<-loopback>")
 	}
 	if caSPKI != "" {
 		// Pin only ARTEX's recording-proxy CA public key; never disable TLS verification globally.
@@ -350,6 +353,11 @@ func (b *sharedBrowser) Ensure(ctx context.Context, scope, proxy, caCertPath, ho
 }
 
 func (b *sharedBrowser) ensureWithLaunch(ctx context.Context, scope string, launch sharedBrowserLaunchOptions, holder string) error {
+	b.launchMu.Lock()
+	defer b.launchMu.Unlock()
+	if b.cfg.RuntimeProxy != nil {
+		launch.Proxy, launch.CACertPath = b.cfg.RuntimeProxy()
+	}
 	proxy, caCertPath := launch.Proxy, launch.CACertPath
 	scope = sanitizeProfileScope(scope)
 	var caSPKI string
@@ -363,8 +371,6 @@ func (b *sharedBrowser) ensureWithLaunch(ctx context.Context, scope string, laun
 		}
 	}
 
-	b.launchMu.Lock()
-	defer b.launchMu.Unlock()
 	b.mu.Lock()
 	now := b.now()
 	running := b.conn != nil
@@ -433,7 +439,17 @@ func (b *sharedBrowser) launch(ctx context.Context, scope, proxy, caSPKI string,
 		return fmt.Errorf("browser profile: %w", err)
 	}
 
-	args := sharedBrowserArgs(profileDir, proxy, caSPKI, runtime.GOOS)
+	browserProxy, bridge, err := browserLaunchProxy(b.parent, proxy)
+	if err != nil {
+		return err
+	}
+	keepBridge := false
+	defer func() {
+		if !keepBridge && bridge != nil {
+			bridge.Close()
+		}
+	}()
+	args := sharedBrowserArgs(profileDir, browserProxy, caSPKI, runtime.GOOS)
 	// Keep about:blank last; additional configured flags precede the page URL.
 	args = append(append(args[:len(args)-1], sharedBrowserExtraArgs(launch.Args)...), "about:blank")
 	cmd := exec.Command(exe, args...)
@@ -453,6 +469,8 @@ func (b *sharedBrowser) launch(ctx context.Context, scope, proxy, caSPKI string,
 	b.mu.Lock()
 	b.cmd, b.conn, b.profileScope, b.proxy, b.caSPKI = cmd, conn, scope, proxy, caSPKI
 	b.executable, b.launchConfig = exe, launch
+	b.proxyBridge = bridge
+	keepBridge = true
 	b.pages = map[string]*sbPage{}
 	b.sessions = map[string]string{}
 	b.captcha = map[string]sbCaptcha{}
@@ -523,9 +541,11 @@ func (b *sharedBrowser) watch(cmd *exec.Cmd, conn *cdpConn, exited <-chan struct
 	}
 	b.mu.Lock()
 	var proxyToClose *cdpProxy
+	var bridgeToClose *browserProxyBridge
 	if b.conn == conn {
 		b.conn, b.cmd = nil, nil
 		proxyToClose, b.cdpProxy = b.cdpProxy, nil
+		bridgeToClose, b.proxyBridge = b.proxyBridge, nil
 		b.pages = map[string]*sbPage{}
 		b.sessions = map[string]string{}
 		b.captcha = map[string]sbCaptcha{}
@@ -540,19 +560,27 @@ func (b *sharedBrowser) watch(cmd *exec.Cmd, conn *cdpConn, exited <-chan struct
 	if proxyToClose != nil {
 		proxyToClose.Close()
 	}
+	if bridgeToClose != nil {
+		bridgeToClose.Close()
+	}
 	b.broadcastStatus()
 }
 
 func (b *sharedBrowser) stopLocked() {
 	b.mu.Lock()
-	conn, cmd, prx := b.conn, b.cmd, b.cdpProxy
-	b.conn, b.cmd, b.cdpProxy = nil, nil, nil
+	conn, cmd, prx, bridge := b.conn, b.cmd, b.cdpProxy, b.proxyBridge
+	b.conn, b.cmd, b.cdpProxy, b.proxyBridge = nil, nil, nil, nil
 	b.mu.Unlock()
 	if prx != nil {
 		prx.Close()
 	}
+	if bridge != nil {
+		bridge.Close()
+	}
 	if conn != nil {
-		_, _ = conn.Call(context.Background(), "", "Browser.close", nil)
+		closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_, _ = conn.Call(closeCtx, "", "Browser.close", nil)
+		cancel()
 		conn.Close()
 	}
 	if cmd != nil && cmd.Process != nil {

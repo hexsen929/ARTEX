@@ -233,8 +233,11 @@ jobs:
           python-version: "3.12"
       - run: python3 scripts/posture_check_test.py
       - run: python3 -m unittest discover -s scripts/benchmark -p 'test_*.py' -v
+      - run: python3 -B -m unittest discover -s scripts -p 'test_offline_resources.py' -v
       - name: Extension importer and release-package regression
         run: python3 -B -m unittest discover -s scripts -p 'test_*capabilities.py' -v
+      - name: FOFA MCP protocol and fake-transport checks
+        run: python3 -B -m unittest discover -s packaging/local-capabilities/fofa -p 'test_*.py' -v
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'

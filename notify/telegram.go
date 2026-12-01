@@ -170,10 +170,13 @@ const telegramReservedRunes = 160
 // telegramBatchLine renders one entry of a digest (unescaped; the caller escapes
 // it uniformly).
 func telegramBatchLine(it Item, idx int, lim Limits) string {
-	if a := assetLine(it.Assets, lim.AssetsShown); a != "" {
-		return fmt.Sprintf("%d. %s · %s — %s", idx, SeverityLabel(it.Severity), it.Title(), a)
+	if it.Kind == EventTaskCompleted || it.Kind == EventGoalMet {
+		return fmt.Sprintf("%d. %s · %s — %s", idx, it.Label(), it.Title(), OneLine(it.Summary, 100))
 	}
-	return fmt.Sprintf("%d. %s · %s", idx, SeverityLabel(it.Severity), it.Title())
+	if a := assetLine(it.Assets, lim.AssetsShown); a != "" {
+		return fmt.Sprintf("%d. %s · %s — %s", idx, it.Label(), it.Title(), a)
+	}
+	return fmt.Sprintf("%d. %s · %s", idx, it.Label(), it.Title())
 }
 
 // telegramBatchTitle renders the title line of a digest message. The count is
@@ -181,7 +184,11 @@ func telegramBatchLine(it Item, idx int, lim Limits) string {
 // total — otherwise readers would take the number in the header for the whole
 // batch.
 func telegramBatchTitle(m Message, items []Item, total int) string {
-	title := fmt.Sprintf("Vulnerability digest · %d total", total)
+	label := "Vulnerability digest"
+	if m.hasLifecycleItems() {
+		label = "Notification digest"
+	}
+	title := fmt.Sprintf("%s · %d total", label, total)
 	if extra := total - len(items); extra > 0 {
 		title += fmt.Sprintf(" (showing the first %d, %d more in the next message)", len(items), extra)
 	}

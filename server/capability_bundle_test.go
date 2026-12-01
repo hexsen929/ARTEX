@@ -101,9 +101,10 @@ func TestCapabilityBundleKeepsOptionalMCPDisabled(t *testing.T) {
 	if err := json.Unmarshal(b, &profile); err != nil {
 		t.Fatal(err)
 	}
-	if len(profile.Servers) != 4 {
-		t.Fatalf("got %d optional definitions, want 4", len(profile.Servers))
+	if len(profile.Servers) != 5 {
+		t.Fatalf("got %d optional definitions, want 5", len(profile.Servers))
 	}
+	fofa := false
 	for _, m := range profile.Servers {
 		if strings.EqualFold(m.Name, "browser") {
 			t.Error("base browser definition duplicated")
@@ -111,6 +112,16 @@ func TestCapabilityBundleKeepsOptionalMCPDisabled(t *testing.T) {
 		if m.Enabled {
 			t.Errorf("optional server default-enabled: %s", m.Name)
 		}
+		if m.Name == "fofa" {
+			fofa = true
+		}
+	}
+	if !fofa {
+		t.Fatal("FOFA MCP definition is missing")
+	}
+	fofaScript, err := os.ReadFile(filepath.Join("..", "packaging", "local-capabilities", "fofa", "fofa_mcp.py"))
+	if err != nil || !strings.Contains(string(fofaScript), "fofa_search") {
+		t.Fatal("bundled FOFA stdlib MCP is missing")
 	}
 	shodan, err := os.ReadFile(filepath.Join("..", "skills", "shodan", "scripts", "shodan"))
 	if err != nil {

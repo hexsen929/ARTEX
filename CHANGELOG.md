@@ -2,6 +2,29 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.4.26] - 2026-12-02
+
+### Added
+
+- BaaRai-based fork integration retaining the shared browser, reversible memory expiry, managed sessions, task schedules, reports, knowledge and reference libraries.
+- Fault-tolerant incremental knowledge import, streaming backup/export/restore with download progress, expiring read-only shares and previewed remote synchronization. Existing knowledge codes and local records are retained.
+- Offline CVE and deduplicated corpus search through an explicitly staged resource archive; imported materials remain reference data and are not executed by the importer.
+- Optional standard-library FOFA MCP packaging with disabled initial registration and missing-only role bindings.
+- Optional managed mihomo proxy pools, supported URI and Clash subscriptions, gateway country/session placeholders, health checks, rotation and pinning. Enabled unavailable pools block outbound traffic instead of silently using a direct route.
+- Independent new-finding, task-completion and proven-goal notification controls, backed by the existing durable delivery system.
+- A cached host-resource sidebar with one-minute CPU, memory and disk history, a task-scoped intranet workspace and nine navigation groups.
+
+### Fixed
+
+- Use this maintained fork's release channel for application updates and a three-part release version.
+- Preserve the existing single-proxy preference when switching managed pools, keep browser proxy credentials out of command arguments, and invalidate stale browser egress when the route changes.
+- Ship the duplicate-launch guard and default operator-visible shared browser in the supervisor, retaining explicit environment/flag opt-outs.
+
+### Upgrade notes
+
+- Migrations 0033–0035 are additive. Back up the application database before upgrading; replacing only the executable is not sufficient to roll back an applied migration.
+- Offline resource archives and proxy/FOFA credentials are supplied separately. Proxy pools remain disabled until explicitly configured; no system-proxy or service-autostart changes are made.
+
 ## [Unreleased]
 
 ### Added

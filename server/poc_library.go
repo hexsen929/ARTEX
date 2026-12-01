@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,10 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 )
 
+func fileExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular()
+}
 func (s *Server) registerPOCLibraryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/kb/status", s.pocLibraryStatus)
 	mux.HandleFunc("GET /api/kb/search", s.pocLibrarySearch)
@@ -62,7 +67,7 @@ func (s *Server) pocLibraryStatus(w http.ResponseWriter, r *http.Request) {
 		pocError(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"enabled": true, "total": total, "verified": verified, "negative": negative, "reused": reused, "categories": kb.Categories, "kinds": []string{"poc", "script", "template", "exp", "payload"}, "legacy_import_configured": strings.TrimSpace(os.Getenv("ARTEX_KB_DIR")) != "", "notice": "Verification labels are reference claims; applicability and current task evidence remain authoritative."})
+	writeJSON(w, 200, map[string]any{"enabled": true, "total": total, "verified": verified, "negative": negative, "reused": reused, "categories": kb.Categories, "kinds": []string{"poc", "script", "template", "exp", "payload", "methodology", "playbook", "note", "markdown", "bash", "http"}, "legacy_import_configured": strings.TrimSpace(os.Getenv("ARTEX_KB_DIR")) != "" || fileExists(filepath.Join(s.offlineRoot(), "redteam", "knowledge.db")), "notice": "Verification labels are reference claims; applicability and current task evidence remain authoritative."})
 }
 func (s *Server) searchPOCLibrary(ctx context.Context, q kb.Query) (kb.Result, error) {
 	entries, err := s.m.pg.KBSearchEntries(ctx, q)
@@ -158,34 +163,58 @@ func (s *Server) pocLibraryImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Entries *[]kb.Entry `json:"entries"`
+		Entries *[]json.RawMessage `json:"entries"`
 	}
-	if r.ContentLength != 0 && !pocDecode(w, r, &req) {
-		return
+	if r.ContentLength != 0 {
+		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20))
+		d.DisallowUnknownFields()
+		if d.Decode(&req) != nil || d.Decode(new(any)) != io.EOF {
+			writeErr(w, 400, "invalid or oversized knowledge import (16 MiB per batch)")
+			return
+		}
 	}
-	var n int
+	var entries []kb.Entry
 	var err error
 	if req.Entries != nil {
-		for i := range *req.Entries {
-			if e := (*req.Entries)[i]; e.Validate() != nil {
-				writeErr(w, 400, "invalid POC import entry")
-				return
-			}
+		if len(*req.Entries) > 10000 {
+			writeErr(w, 400, "at most 10000 entries per batch")
+			return
 		}
-		n, err = s.m.pg.KBImportEntries(r.Context(), *req.Entries)
+		// Keep malformed but syntactically valid records isolated: one bad
+		// field type must not prevent the following valid records importing.
+		raw, marshalErr := json.Marshal(req)
+		if marshalErr != nil {
+			writeErr(w, 400, "invalid knowledge entries")
+			return
+		}
+		report, importErr := decodeKBTransfer(r.Context(), s.m.pg, strings.NewReader(string(raw)), r.URL.Query().Get("dry_run") == "1")
+		if importErr != nil {
+			writeJSON(w, 422, map[string]any{"error": "Incomplete knowledge import; committed batches are listed in report", "report": report})
+			return
+		}
+		writeJSON(w, 200, report)
+		return
 	} else {
 		dir := strings.TrimSpace(os.Getenv("ARTEX_KB_DIR"))
+		if r.URL.Query().Get("offline") == "1" || dir == "" && fileExists(filepath.Join(s.offlineRoot(), "redteam", "knowledge.db")) {
+			dir = filepath.Join(s.offlineRoot(), "redteam")
+		}
 		if dir == "" {
 			writeErr(w, 400, "configure ARTEX_KB_DIR or supply entries")
 			return
 		}
-		n, err = s.m.pg.ImportLegacyKB(r.Context(), dir)
+		entries, err = db.ReadLegacyKB(r.Context(), dir)
+		if err != nil {
+			pocError(w, err)
+			return
+		}
 	}
+	report, err := s.m.pg.KBImportBatch(r.Context(), entries, r.URL.Query().Get("dry_run") == "1")
 	if err != nil {
 		pocError(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"imported": n, "existing": "preserved"})
+	writeJSON(w, 200, report)
 }
 func (s *Server) pocLibraryConfig(w http.ResponseWriter, r *http.Request) {
 	if s.pg(w) == nil {
@@ -273,7 +302,7 @@ func (s *Server) pocLibraryCapture(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pocLibraryTools() []actool.CoreTool {
-	searchSchema := objSchema(map[string]any{"q": strParam("Keywords and version anchors"), "category": strParam("Category, optionally comma-separated"), "kind": strParam("poc/script/template/exp/payload"), "polarity": strParam("positive/context/negative"), "cve": strParam("CVE"), "tag": strParam("Tag"), "component": strParam("Product/component"), "verified": map[string]any{"type": "boolean"}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}}, "q")
+	searchSchema := objSchema(map[string]any{"q": strParam("Keywords and version anchors"), "category": strParam("Category, optionally comma-separated"), "kind": strParam("poc/script/template/exp/payload/methodology/playbook/note/markdown/bash/http"), "polarity": strParam("positive/context/negative"), "cve": strParam("CVE"), "tag": strParam("Tag"), "component": strParam("Product/component"), "verified": map[string]any{"type": "boolean"}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}}, "q")
 	getSchema := objSchema(map[string]any{"code": strParam("Stable entry code or numeric ID"), "key": strParam("Compatibility alias for code")})
 	getSchema["anyOf"] = []any{map[string]any{"required": []string{"code"}}, map[string]any{"required": []string{"key"}}}
 	props := map[string]any{}

@@ -665,7 +665,7 @@ func (s *Server) httpProxyTransport(spec httpExec) *http.Transport {
 		if tr := s.m.Traffic(); tr != nil && s.m.TrafficEnabled() {
 			proxyStr = proxyURLString(tr.ProxyAddr())
 			caFile = tr.CACertPath()
-		} else if addr := proxyURLString(s.m.GlobalProxy()); addr != "" {
+		} else if addr := proxyURLString(s.m.EffectiveProxy()); addr != "" {
 			proxyStr = addr
 		}
 	}

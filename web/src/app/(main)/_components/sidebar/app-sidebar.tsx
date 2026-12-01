@@ -21,6 +21,7 @@ import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 import { CompanySwitcher } from "./company-switcher";
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
+import { RuntimeStatus } from "./runtime-status";
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const currentUser = useCurrentUser();
@@ -60,6 +61,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         {/* <NavSecondary items={data.navSecondary} className="mt-auto" /> */}
       </SidebarContent>
       <SidebarFooter>
+        <RuntimeStatus />
         <NavUser user={currentUser} />
       </SidebarFooter>
     </Sidebar>

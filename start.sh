@@ -17,6 +17,20 @@ cd "$(dirname "$0")" || exit 1
 BIN=./artex
 [ -x "$BIN" ] || { echo "[artex] executable $BIN not found" >&2; exit 1; }
 
+# A second foreground launch must not crash-loop on an occupied listener.
+if command -v lsof >/dev/null 2>&1; then
+	existing_pids=$(lsof -nP -t -a -c artex "$PWD/artex" 2>/dev/null | sort -u)
+	if [ -n "$existing_pids" ]; then
+		printf '[artex] ARTEX is already running (PID: %s).\n' "$existing_pids"
+		printf '[artex] Use the existing service. Stop it normally before changing startup arguments.\n'
+		exit 0
+	fi
+fi
+
+# Keep the operator-visible shared browser available unless explicitly disabled.
+: "${ARTEX_SHARED_BROWSER:=true}"
+export ARTEX_SHARED_BROWSER
+
 MAX_DELAY=60
 RESTART_CODE=75
 

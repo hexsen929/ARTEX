@@ -136,6 +136,9 @@ export type ChannelForm = {
   taskIDsText: string;
   assetIDsText: string;
   onStatusChange: boolean;
+  onFindingCreated: boolean;
+  onTaskCompleted: boolean;
+  onGoalMet: boolean;
 };
 
 export const emptyForm = (kind: string): ChannelForm => ({
@@ -151,6 +154,9 @@ export const emptyForm = (kind: string): ChannelForm => ({
   taskIDsText: "",
   assetIDsText: "",
   onStatusChange: false,
+  onFindingCreated: true,
+  onTaskCompleted: false,
+  onGoalMet: false,
 });
 
 // parseKV parses a "KEY=VALUE per line" textarea.

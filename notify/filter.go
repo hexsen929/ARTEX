@@ -30,6 +30,12 @@ type Filter struct {
 	// OnStatusChange decides whether the channel receives vulnerability
 	// status-change events (only meaningful in realtime mode).
 	OnStatusChange bool `json:"on_status_change"`
+	// Omitted means true, preserving existing new-finding delivery behavior.
+	OnFindingCreated *bool `json:"on_finding_created,omitempty"`
+	// Lifecycle events are opt-in to avoid changing existing channels or sending
+	// task progress to destinations intended only for vulnerability alerts.
+	OnTaskCompleted bool `json:"on_task_completed"`
+	OnGoalMet       bool `json:"on_goal_met"`
 }
 
 // ParseFilter parses a channel's filter configuration.
@@ -86,9 +92,27 @@ func (f Filter) Validate() error {
 // filter.
 //
 // **It never returns an error**, for the same reason as ParseFilter: any internal
-// anomaly is treated as "match". Order of checks: event kind → severity
-// threshold → task/asset scope → vulnerability class keywords.
+// anomaly is treated as "match" for legacy findings. Lifecycle kinds require
+// explicit opt-in. Task/asset scope is common; severity/type rules are findings-only.
 func Match(f Filter, s Snapshot) bool {
+	if len(f.TaskIDs) > 0 && !slices.Contains(f.TaskIDs, s.TaskID) {
+		return false
+	}
+	if len(f.AssetIDs) > 0 && !intersectsInt(f.AssetIDs, s.AssetIDs) {
+		return false
+	}
+	// Severity/type rules describe findings. They must not accidentally suppress
+	// a separately enabled task/goal event, while task/asset scope still applies.
+	switch s.Kind {
+	case EventTaskCompleted:
+		return f.OnTaskCompleted
+	case EventGoalMet:
+		return f.OnGoalMet
+	case EventFindingCreated:
+		if f.OnFindingCreated != nil && !*f.OnFindingCreated {
+			return false
+		}
+	}
 	// Status-change events are only received by channels that explicitly opted
 	// in. Default is off, because the vast majority of users expect "push" to
 	// mean "a new vulnerability was found", not a running log of every status
@@ -97,12 +121,6 @@ func Match(f Filter, s Snapshot) bool {
 		return false
 	}
 	if !AtLeast(s.Severity, f.MinSeverity) {
-		return false
-	}
-	if len(f.TaskIDs) > 0 && !slices.Contains(f.TaskIDs, s.TaskID) {
-		return false
-	}
-	if len(f.AssetIDs) > 0 && !intersectsInt(f.AssetIDs, s.AssetIDs) {
 		return false
 	}
 	// Exclusion first: hitting any exclusion keyword knocks the event out, even

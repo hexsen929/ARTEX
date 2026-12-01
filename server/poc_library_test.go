@@ -101,6 +101,34 @@ func TestPOCLibraryAPIAuthenticationCRUDAndImport(t *testing.T) {
 	if out["title"] != "edited reference" {
 		t.Fatal(code, out)
 	}
+	code, share := pocRequest(t, s, token, http.MethodPost, "/api/kb/share-tokens", map[string]any{"name": "fixture read-only", "ttl_minutes": 5})
+	if code != http.StatusCreated {
+		t.Fatal(code, share)
+	}
+	id := share["item"].(map[string]any)["id"].(string)
+	shareToken := share["token"].(string)
+	read := httptest.NewRequest(http.MethodGet, "/api/kb/export", nil)
+	read.Header.Set("X-ARTEX-KB-Token", shareToken)
+	readResult := httptest.NewRecorder()
+	s.Handler().ServeHTTP(readResult, read)
+	if readResult.Code != http.StatusOK || !strings.Contains(readResult.Body.String(), "edited reference") {
+		t.Fatal("scoped share export", readResult.Code, readResult.Body.String())
+	}
+	readOther := httptest.NewRequest(http.MethodGet, "/api/kb/status", nil)
+	readOther.Header.Set("X-ARTEX-KB-Token", shareToken)
+	otherResult := httptest.NewRecorder()
+	s.Handler().ServeHTTP(otherResult, readOther)
+	if otherResult.Code != http.StatusUnauthorized {
+		t.Fatal("share token authorized another API route", otherResult.Code)
+	}
+	if code, _ = pocRequest(t, s, token, http.MethodPost, "/api/kb/share-tokens/"+id+"/revoke", map[string]any{}); code != http.StatusOK {
+		t.Fatal("revoke share token", code)
+	}
+	revoked := httptest.NewRecorder()
+	s.Handler().ServeHTTP(revoked, read)
+	if revoked.Code != http.StatusUnauthorized {
+		t.Fatal("revoked token remained usable", revoked.Code)
+	}
 	if code, _ = pocRequest(t, s, token, http.MethodGet, "/api/kb/search?verified=invalid", nil); code != 400 {
 		t.Fatal(code)
 	}

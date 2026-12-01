@@ -62,3 +62,25 @@ export interface POCQuery {
   verified?: string;
   limit?: number;
 }
+
+
+export interface KBImportReport {
+  imported: number;
+  existing_count: number;
+  invalid: number;
+  missing_content: number;
+  dry_run: boolean;
+  errors: { index: number; code: string; error: string }[];
+}
+export interface KBOfflineStatus {
+	knowledge_available?: boolean;
+	knowledge_count?: number;
+  cve_available: boolean;
+  cve_count?: number;
+  corpus_available: boolean;
+  corpus_count?: number;
+  notice: string;
+}
+export interface KBBackup { name: string; size: number; modified: string }
+export interface KBShare { id: string; name: string; created_at: string; expires_at: string; revoked: boolean }
+export interface KBDocument { id: number; path: string; title: string; snippet: string; content?: string; sha256?: string; untrusted_reference?: boolean }

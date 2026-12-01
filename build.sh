@@ -202,7 +202,7 @@ package_binary() {
   # skills; neither is executed or imported when the application starts.
   mkdir -p "$package_root/packaging" "$package_root/scripts"
   cp -R packaging/local-capabilities "$package_root/packaging/"
-  cp scripts/import_capabilities.py "$package_root/scripts/"
+  cp scripts/import_capabilities.py scripts/import_offline_resources.py "$package_root/scripts/"
   cp config.example.json "$package_root/"
   if [ -f README.md ]; then cp README.md "$package_root/"; fi
   (cd "$ARTEX_PACKAGE_DIR" && zip -q -r -9 "$(basename "$archive")" "$(basename "$package_root")")

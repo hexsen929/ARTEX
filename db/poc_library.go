@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Autumn-27/artex/kb"
+	"io"
 	_ "modernc.org/sqlite"
 	"net/url"
 	"os"
@@ -93,16 +94,23 @@ func (d *DB) KBPut(ctx context.Context, e kb.Entry) (kb.Entry, bool, error) {
 	return d.kbWrite(ctx, e, true)
 }
 
-// ImportLegacyKB reads only the configured database, never follows its POC paths,
-// and never executes imported content. Existing human edits are preserved.
+// ImportLegacyKB preserves same-code entries and uses bounded, confined body reads.
 func (d *DB) ImportLegacyKB(ctx context.Context, dir string) (int, error) {
-	p := filepath.Join(dir, "knowledge.db")
-	fi, err := os.Lstat(p)
+	entries, err := ReadLegacyKB(ctx, dir)
 	if err != nil {
 		return 0, err
 	}
+	report, err := d.KBImportBatch(ctx, entries, false)
+	return report.Imported, err
+}
+func ReadLegacyKB(ctx context.Context, dir string) ([]kb.Entry, error) {
+	p := filepath.Join(dir, "knowledge.db")
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return nil, err
+	}
 	if !fi.Mode().IsRegular() || fi.Size() > 256<<20 {
-		return 0, fmt.Errorf("knowledge.db must be a regular database under 256 MiB")
+		return nil, fmt.Errorf("knowledge.db must be a regular database under 256 MiB")
 	}
 	metadata := map[string]struct {
 		Polarity string `json:"polarity"`
@@ -111,45 +119,38 @@ func (d *DB) ImportLegacyKB(ctx context.Context, dir string) (int, error) {
 	mp := filepath.Join(dir, "entry-meta.json")
 	if fi, err := os.Lstat(mp); err == nil {
 		if !fi.Mode().IsRegular() || fi.Size() > 1<<20 {
-			return 0, fmt.Errorf("invalid entry metadata file")
+			return nil, fmt.Errorf("invalid entry metadata file")
 		}
 		b, err := os.ReadFile(mp)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		if err = json.Unmarshal(b, &metadata); err != nil {
-			return 0, fmt.Errorf("invalid entry metadata JSON")
+			return nil, fmt.Errorf("invalid entry metadata JSON")
 		}
 	}
 	u := url.URL{Scheme: "file", Path: p}
 	q := u.Query()
 	q.Set("mode", "ro")
+	q.Set("immutable", "1")
 	u.RawQuery = q.Encode()
 	s, err := sql.Open("sqlite", u.String())
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer s.Close()
 	s.SetMaxOpenConns(1)
 	rows, err := s.QueryContext(ctx, `SELECT code,title,kind,category,cve,component,versions,severity,language,source,source_url,description,usage,content,path,verified,verified_note,hit_count,used_on,engagement_id,engagement_name,asset_target,found_by_agent,tags,created_by,created_at,updated_at FROM poc LIMIT 10001`)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer rows.Close()
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	n := 0
+	entries := []kb.Entry{}
 	scanned := 0
 	for rows.Next() {
 		scanned++
 		if scanned > 10000 {
-			return 0, fmt.Errorf("knowledge import exceeds 10000 entries")
-		}
-		if n >= 10000 {
-			return 0, fmt.Errorf("knowledge import exceeds 10000 entries")
+			return nil, fmt.Errorf("knowledge import exceeds 10000 entries")
 		}
 		vals := make([]sql.NullString, 27)
 		dest := make([]any, len(vals))
@@ -157,10 +158,13 @@ func (d *DB) ImportLegacyKB(ctx context.Context, dir string) (int, error) {
 			dest[i] = &vals[i]
 		}
 		if err = rows.Scan(dest...); err != nil {
-			return 0, err
+			return nil, err
 		}
 		f := func(i int) string { return vals[i].String }
 		e := kb.Entry{Code: f(0), Title: f(1), Kind: f(2), Category: f(3), CVE: f(4), Component: f(5), Versions: f(6), Severity: f(7), Language: f(8), Source: f(9), SourceURL: f(10), Description: f(11), Usage: f(12), Content: f(13), Path: portablePOCPath(dir, f(14)), Verified: f(15) == "1", VerifiedNote: f(16), UsedOn: f(18), EngagementID: f(19), EngagementName: f(20), AssetTarget: f(21), FoundByAgent: f(22), Tags: f(23), CreatedBy: f(24)}
+		if e.Verified && strings.TrimSpace(e.VerifiedNote) == "" {
+			e.VerifiedNote = "Imported legacy verification label; original evidence note was empty."
+		}
 		e.CreatedAt = f(25)
 		e.UpdatedAt = f(26)
 		e.HitCount, _ = strconv.ParseInt(f(17), 10, 64)
@@ -176,32 +180,17 @@ func (d *DB) ImportLegacyKB(ctx context.Context, dir string) (int, error) {
 				e.Category = meta.Category
 			}
 		}
-		b, er := json.Marshal(e)
-		if er != nil {
-			return 0, er
+		if strings.TrimSpace(e.Content) == "" && e.Path != "" {
+			if body, er := legacyPOCContent(dir, e.Path); er == nil {
+				e.Content = body
+			}
 		}
-		if len(b) > kb.MaxContent+(128<<10) {
-			return 0, fmt.Errorf("knowledge entry too large")
-		}
-		created, ce := time.Parse(time.RFC3339Nano, e.CreatedAt)
-		if ce != nil {
-			created = time.Now().UTC()
-		}
-		updated, ue := time.Parse(time.RFC3339Nano, e.UpdatedAt)
-		if ue != nil {
-			updated = created
-		}
-		res, er := tx.ExecContext(ctx, `INSERT INTO kb_entries(code,body,polarity,hit_count,used_on,created_at,updated_at) VALUES($1,$2::jsonb,$3,$4,$5,$6,$7) ON CONFLICT(code) DO NOTHING`, e.Code, b, e.Polarity, e.HitCount, e.UsedOn, created, updated)
-		if er != nil {
-			return 0, er
-		}
-		v, _ := res.RowsAffected()
-		n += int(v)
+		entries = append(entries, e)
 	}
 	if err = rows.Err(); err != nil {
-		return 0, err
+		return nil, err
 	}
-	return n, tx.Commit()
+	return entries, nil
 }
 func portablePOCPath(dir, p string) string {
 	p = strings.ReplaceAll(p, "\\", "/")
@@ -211,6 +200,9 @@ func portablePOCPath(dir, p string) string {
 	}
 	tail := ("/" + p)[i+6:]
 	root := filepath.Join(dir, "pocs")
+	if fi, err := os.Lstat(root); err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+		return ""
+	}
 	out := filepath.Join(root, filepath.FromSlash(tail))
 	rel, err := filepath.Rel(root, out)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -377,4 +369,50 @@ func (d *DB) KBStats(ctx context.Context) (int, int, int, int64, error) {
 // Automatic capture never overwrites a human-edited entry with the same code.
 func (d *DB) KBInsertIfAbsent(ctx context.Context, e kb.Entry) (kb.Entry, bool, error) {
 	return d.kbWrite(ctx, e, false)
+}
+
+// A legacy row can only name a regular POC under the explicitly configured tree.
+// EvalSymlinks prevents an imported path or symlink from reading local secrets.
+func legacyPOCContent(dir, path string) (string, error) {
+	configuredRoot := filepath.Join(dir, "pocs")
+	if fi, err := os.Lstat(configuredRoot); err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("POC resource root must be a regular directory")
+	}
+	root, err := filepath.EvalSymlinks(configuredRoot)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("POC path escapes resource root")
+	}
+	confined, err := os.OpenRoot(root)
+	if err != nil {
+		return "", err
+	}
+	defer confined.Close()
+	f, err := confined.Open(rel)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !st.Mode().IsRegular() || st.Size() > kb.MaxContent {
+		return "", fmt.Errorf("POC body too large or not regular")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, kb.MaxContent+1))
+	if err != nil {
+		return "", err
+	}
+	if len(b) > kb.MaxContent {
+		return "", fmt.Errorf("POC body too large")
+	}
+	return string(b), nil
 }

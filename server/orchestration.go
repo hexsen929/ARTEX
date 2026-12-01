@@ -48,6 +48,8 @@ func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
 	tools = append(tools, s.sessionTools()...)
 	tools = append(tools, s.tunnelTools()...)
 	tools = append(tools, s.pocHostTools()...)
+	tools = append(tools, s.offlineTools()...)
+	tools = append(tools, s.proxyPoolTools()...)
 	tools = append(tools, s.referenceHostTools()...)
 	tools = append(tools, s.findingRetestTools()...)
 	tools = append(tools, s.findingCaseTools()...)

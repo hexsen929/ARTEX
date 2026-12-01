@@ -117,6 +117,12 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 					}
 					usedSharedBrowser = usedSharedBrowser || shared
 				}
+				if !shared && browserMCPFallbackBlocked(browser, m, all) {
+					const reason = "configured proxy requires a working shared browser; private browser fallback is disabled"
+					log.Printf("[mcp] %s unavailable: %s", m.Name, reason)
+					_ = pg.UpdateMCPHealth(m.ID, false, reason)
+					continue
+				}
 				cl, err := connectMCP(ctx, dial, priv)
 				if err != nil {
 					log.Printf("[mcp] %s connect failed: %v", m.Name, err)

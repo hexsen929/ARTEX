@@ -4,7 +4,7 @@
 // are passed through and formatted at the call site.
 
 import { t } from "@/i18n";
-import type { POCConfig, POCEntry, POCQuery, POCResult, POCStatus } from "@/lib/poc-types";
+import type { KBBackup, KBDocument, KBImportReport, KBOfflineStatus, KBShare, POCConfig, POCEntry, POCQuery, POCResult, POCStatus } from "@/lib/poc-types";
 import type { ReferenceDocument, ReferenceConfig, ReferenceInfo, ReferenceResult } from "@/lib/reference-types";
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
@@ -147,6 +147,52 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
   }
+}
+
+async function downloadKnowledgeFile(
+  path: string,
+  filename: string,
+  failure: string,
+  onProgress?: (received: number, total?: number) => void,
+): Promise<void> {
+  const token = getToken();
+  const response = await fetch(`/api${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) throw new ApiError(failure, response.status);
+  const length = Number(response.headers.get("Content-Length"));
+  const total = Number.isFinite(length) && length > 0 ? length : undefined;
+  let received = 0;
+  onProgress?.(received, total);
+  const parts: BlobPart[] = [];
+  if (response.body) {
+    const reader = response.body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(new Uint8Array(value).buffer);
+        received += value.byteLength;
+        onProgress?.(received, total);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    const blob = await response.blob();
+    parts.push(blob);
+    received = blob.size;
+    onProgress?.(received, total);
+  }
+  const url = URL.createObjectURL(new Blob(parts, { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.hidden = true;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export async function http<T>(path: string, init?: RequestInit): Promise<T> {
@@ -330,7 +376,33 @@ export const api = {
   pocSave: (entry: POCEntry) => post<{ id: number; code: string; created: boolean }>("/kb/entry", entry),
   pocDelete: (code: string) => del<{ deleted: number }>(`/kb/entry?code=${encodeURIComponent(code)}`),
   pocImport: (entries?: POCEntry[]) =>
-    post<{ imported: number }>("/kb/import", entries === undefined ? {} : { entries }),
+    post<KBImportReport>("/kb/import", entries === undefined ? {} : { entries }),
+  pocImportOffline: (dryRun: boolean) => post<KBImportReport>(`/kb/import?offline=1${dryRun ? "&dry_run=1" : ""}`, {}),
+  kbRestore: async (file: File, dryRun: boolean): Promise<KBImportReport> => {
+    const token = getToken();
+    const response = await fetch(`/api/kb/restore${dryRun ? "?dry_run=1" : ""}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: file,
+    });
+    if (!response.ok) throw new ApiError(t("Knowledge restore failed"), response.status);
+    return response.json() as Promise<KBImportReport>;
+  },
+  pocExport: (content = true, onProgress?: (received: number, total?: number) => void): Promise<void> =>
+    downloadKnowledgeFile(`/kb/export?content=${content ? "1" : "0"}`, "artex-knowledge.json", t("Knowledge export failed"), onProgress),
+  kbBackups: () => get<{ items: KBBackup[] }>("/kb/backups").then((r) => arr(r.items)),
+  kbBackupCreate: () => post<{ name: string }>("/kb/backups", {}),
+  kbBackupDelete: (name: string) => del<{ deleted: boolean }>(`/kb/backups/${encodeURIComponent(name)}`),
+  kbBackupDownload: (name: string, onProgress?: (received: number, total?: number) => void): Promise<void> =>
+    downloadKnowledgeFile(`/kb/backups/${encodeURIComponent(name)}`, name, t("Knowledge backup download failed"), onProgress),
+  kbShareList: () => get<{ items: KBShare[] }>("/kb/share-tokens").then((r) => arr(r.items)),
+  kbShareCreate: (name: string, ttl_minutes: number) => post<{ item: KBShare; token: string; scope: string }>("/kb/share-tokens", { name, ttl_minutes }),
+  kbShareRevoke: (id: string) => post<{ ok: boolean }>(`/kb/share-tokens/${encodeURIComponent(id)}/revoke`, {}),
+  kbSync: (url: string, token: string, dry_run: boolean) => post<KBImportReport>("/kb/sync", { url, token, dry_run }),
+  offlineStatus: () => get<KBOfflineStatus>("/offline/status"),
+  offlineSearch: (q: string) => get<{ items: KBDocument[] }>(`/offline/search?q=${encodeURIComponent(q)}`).then((r) => arr(r.items)),
+  offlineDocument: (id: number) => get<KBDocument>(`/offline/document?id=${id}`),
+  offlineCVE: (q: string) => get<{ items: Record<string, unknown>[] }>(`/cve/search?q=${encodeURIComponent(q)}`).then((r) => arr(r.items)),
   pocConfig: () => get<POCConfig>("/kb/config"),
   pocSaveConfig: (config: Partial<Pick<POCConfig, "preflight" | "backfill">>) => put<POCConfig>("/kb/config", config),
   pocCapture: (taskID: string) => post<{ captured: number }>(`/tasks/${encodeURIComponent(taskID)}/kb-capture`),

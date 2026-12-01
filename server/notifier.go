@@ -493,6 +493,9 @@ func (n *Notifier) renderBatch(ctx context.Context, deliveries []*db.Notificatio
 // itemFor renders an event snapshot into a notification item, also resolving
 // asset names and the detail back-link.
 func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL string) (notify.Item, error) {
+	if snap.Kind == notify.EventTaskCompleted || snap.Kind == notify.EventGoalMet {
+		return lifecycleNotificationItem(snap, baseURL)
+	}
 	assets, err := n.pg.NotificationAssetNames(ctx, snap.AssetIDs)
 	if err != nil {
 		// Failing to resolve asset names must not block delivery: missing names is
@@ -501,6 +504,8 @@ func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL st
 		log.Printf("[notify] failed to resolve asset names finding=%d: %v", snap.FindingID, err)
 	}
 	item := notify.Item{
+		Kind:       snap.Kind,
+		TaskID:     snap.TaskID,
 		FindingID:  snap.FindingID,
 		Name:       snap.Name,
 		VulnClass:  snap.VulnClass,
@@ -629,7 +634,7 @@ func parseSnapshot(dl *db.NotificationDelivery) (notify.Snapshot, error) {
 	if err := json.Unmarshal(dl.Snapshot, &snap); err != nil {
 		return snap, fmt.Errorf("failed to parse event snapshot of delivery %d: %w", dl.ID, err)
 	}
-	if snap.Kind == "" {
+	if dl.EventKind != "" {
 		// The event kind is authoritative on the event row; the copy in the
 		// snapshot may have been written by an older version.
 		snap.Kind = dl.EventKind
