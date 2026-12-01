@@ -112,6 +112,63 @@ func (f *memoryHTTPFixture) create(t *testing.T, suffix string, extra map[string
 	f.entries = append(f.entries, entry.ID)
 	return entry
 }
+
+func TestMemoryAPINeverExpiresAndDeletion(t *testing.T) {
+	f := newMemoryHTTPFixture(t)
+	settings, err := f.pg.GetMemorySettings(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().UTC()
+	defaultEntry := f.create(t, " default retention", nil)
+	defaultExpiry := before.Add(time.Duration(settings.RetentionDays) * 24 * time.Hour)
+	if defaultEntry.ExpiresAt == nil || defaultEntry.ExpiresAt.Before(defaultExpiry) || defaultEntry.ExpiresAt.After(defaultExpiry.Add(time.Minute)) {
+		t.Fatalf("omitted expiry must retain the configured default: %+v", defaultEntry.ExpiresAt)
+	}
+	permanent := f.create(t, " permanent", map[string]any{"never_expires": true})
+	if permanent.ExpiresAt != nil {
+		t.Fatalf("explicit permanent entry acquired an expiry: %v", permanent.ExpiresAt)
+	}
+
+	response := f.request(t, http.MethodPost, "/api/memories", map[string]any{
+		"title": "conflicting expiry", "content": "Synthetic compatibility method", "kind": "procedure",
+		"never_expires": true, "expires_at": time.Now().UTC().Add(time.Hour),
+	})
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("contradictory expiry must be rejected: %d %s", response.Code, response.Body.String())
+	}
+	path := fmt.Sprintf("/api/memories/%d", defaultEntry.ID)
+	response = f.request(t, http.MethodPatch, path, map[string]any{"version": defaultEntry.Version, "expires_at": nil})
+	var updated db.MemoryEntry
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &updated) != nil || updated.ExpiresAt != nil {
+		t.Fatalf("clear existing expiry: %d %s", response.Code, response.Body.String())
+	}
+	response = f.request(t, http.MethodPatch, path, map[string]any{"version": defaultEntry.Version, "expires_at": nil})
+	if response.Code != http.StatusConflict {
+		t.Fatalf("permanent action must retain version checking: %d", response.Code)
+	}
+	response = f.request(t, http.MethodPatch, path, map[string]any{"version": updated.Version, "status": "disabled"})
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &updated) != nil || updated.ExpiresAt != nil || updated.State != "disabled" {
+		t.Fatalf("a later edit must preserve no expiry: %d %s", response.Code, response.Body.String())
+	}
+
+	expired := f.create(t, " expired", map[string]any{"expires_at": before.Add(-time.Hour)})
+	response = f.request(t, http.MethodPatch, fmt.Sprintf("/api/memories/%d", expired.ID), map[string]any{"version": expired.Version, "expires_at": nil})
+	var revived db.MemoryEntry
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &revived) != nil || revived.State != "active" || revived.ExpiresAt != nil {
+		t.Fatalf("permanent action on an expired entry: %d %s", response.Code, response.Body.String())
+	}
+
+	response = f.request(t, http.MethodDelete, path, map[string]any{"version": updated.Version})
+	if response.Code != http.StatusOK {
+		t.Fatalf("delete permanent entry: %d %s", response.Code, response.Body.String())
+	}
+	stored, err := f.pg.GetMemoryEntry(t.Context(), updated.ID)
+	if err != nil || stored == nil || stored.State != "deleted" || stored.Title != "" || stored.Content != "" {
+		t.Fatalf("delete must remove permanent content: %+v %v", stored, err)
+	}
+}
+
 func TestMemoryAPIAdmissionRolesExpiryAndRSIBudget(t *testing.T) {
 	f := newMemoryHTTPFixture(t)
 	entry := f.create(t, " method", map[string]any{"content": "Synthetic compatibility method", "allowed_roles": []string{"worker"}})

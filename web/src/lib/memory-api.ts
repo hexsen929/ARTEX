@@ -56,7 +56,7 @@ export interface MemoryLearning {
 }
 export interface MemoryUsage { id: number; entry_id: number; entry_version: number; task_id: number; conversation_id: number; agent_key: string; result: string; created_at: string }
 export interface MemoryHistory { queued: number; scanned: number; has_more: boolean; next_cursor: string; queue_full: boolean; interrupted: boolean; unit: "stages" }
-export type MemoryInput = Pick<MemoryEntry,"title"|"content"|"kind"|"status"|"applicability"|"confidence"|"target"|"tags"|"allowed_roles"|"origin_task_id"|"origin_conversation_id"|"agent_key"|"session_id"|"expires_at">;
+export type MemoryInput = Pick<MemoryEntry,"title"|"content"|"kind"|"status"|"applicability"|"confidence"|"target"|"tags"|"allowed_roles"|"origin_task_id"|"origin_conversation_id"|"agent_key"|"session_id"|"expires_at"> & {never_expires?:boolean};
 export type MemoryPatch = Partial<Pick<MemoryEntry,"title"|"content"|"kind"|"status"|"applicability"|"confidence"|"target"|"tags"|"allowed_roles"|"expires_at">> & {version: number};
 export const memoryAPI = {
   list: (query: {q?:string;kind?:string;status?:string;limit?:number;offset?:number} = {}, signal?: AbortSignal) => {

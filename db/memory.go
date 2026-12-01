@@ -221,6 +221,9 @@ var memorySecretPatterns = []*regexp.Regexp{
 }
 
 func validateMemoryInput(in MemoryInput, automatic bool) (MemoryInput, error) {
+	if in.NeverExpires && (in.ExpiresAt != nil || automatic) {
+		return in, ErrMemoryInput
+	}
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" || strings.TrimSpace(in.Content) == "" || utf8.RuneCountInString(in.Title) > 160 || len(in.Content) > 12000 ||
 		len(in.Applicability) > 2000 || len(in.Target) > 512 || len(in.AgentKey) > 128 || len(in.SessionID) > 160 ||
@@ -361,7 +364,7 @@ func (d *DB) CreateManualMemory(ctx context.Context, in MemoryInput) (*MemoryEnt
 		}
 		return nil, err
 	}
-	if in.ExpiresAt == nil {
+	if in.ExpiresAt == nil && !in.NeverExpires {
 		expires := time.Now().UTC().Add(time.Duration(settings.RetentionDays) * 24 * time.Hour)
 		in.ExpiresAt = &expires
 	}

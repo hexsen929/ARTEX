@@ -77,6 +77,9 @@ type MemoryInput struct {
 	ExpiresAt            *time.Time `json:"expires_at,omitempty"`
 	EvidenceIDs          []string   `json:"evidence_ids,omitempty"`
 	AllowedRoles         []string   `json:"allowed_roles"`
+	// Explicit operator choice on creation; an omitted expiry keeps the default
+	// retention. Updates already use a null expires_at to remove a deadline.
+	NeverExpires bool `json:"never_expires,omitempty"`
 }
 
 type MemoryFilter struct {

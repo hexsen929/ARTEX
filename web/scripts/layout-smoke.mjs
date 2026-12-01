@@ -39,6 +39,10 @@ let releaseVisibility;
 let visibilityGate = new Promise((done) => { releaseVisibility = done; });
 let deletes = 0;
 const mutations = [];
+const memoryTitle = "Synthetic expiring memory";
+const memoryFixture = { version: 1, content: "Synthetic bounded compatibility observation", kind: "procedure", status: "active", applicability: "Synthetic fixture only", confidence: "unverified", target: "", tags: [], allowed_roles: [], origin_task_id: 0, origin_conversation_id: 0, agent_key: "", session_id: "", source_kind: "manual", source_id: "", source_version: 0, automatic: false, updated_at: "2026-12-01T00:00:00Z", use_count: 0, expires_at: "2027-01-01T00:00:00Z" };
+let memories = [{ ...memoryFixture, id: 11, title: memoryTitle }, { ...memoryFixture, id: 12, title: "Synthetic disabled memory", status: "disabled" }, { ...memoryFixture, id: 13, title: "Synthetic invalid source", status: "source_invalid", automatic: true }];
+const memoryWrites = [];
 await context.route("**/api/**", async (route) => {
   const request = route.request();
   const path = new URL(request.url()).pathname.replace(/^\/api/, "");
@@ -65,6 +69,24 @@ await context.route("**/api/**", async (route) => {
   else if (path === "/tasks") data = { tasks: [] };
   else if (path === "/companies") data = [];
   else if (path === "/skills") data = { skills: [] };
+  else if (path === "/memories/settings") data = { enabled: true, auto_extract: false, global_share: false, profile_id: 0, max_entries: 5, max_tokens: 2000, max_jobs_per_hour: 3, retention_days: 90, epoch: 1, learn_after: "2026-12-01T00:00:00Z", model_available: false };
+  else if (path === "/memories/learning") data = { status: "disabled", queued: 0, running: 0, processed: 0, retryable_failed: 0, stopped_failed: 0, attempts_last_hour: 0, max_calls_per_hour: 3, entry_count: memories.length, outcome_counts: {} };
+  else if (path === "/memories/usage") data = { items: [] };
+  else if (path === "/memories" && method === "GET") data = { items: memories, total: memories.length };
+  else if (path === "/memories" && method === "POST") {
+    const input = request.postDataJSON();
+    memoryWrites.push({ method, input });
+    data = { ...memoryFixture, ...input, id: 20 + memories.length, expires_at: input.never_expires ? null : input.expires_at || "2027-03-01T00:00:00Z" };
+    memories = [...memories, data];
+    status = 201;
+  }
+  else if (/^\/memories\/\d+$/.test(path)) {
+    const id = Number(path.split("/").pop());
+    const input = request.postDataJSON();
+    memoryWrites.push({ method, id, input });
+    if (method === "DELETE") { memories = memories.filter((entry) => entry.id !== id); data = { deleted: true }; }
+    else { memories = memories.map((entry) => entry.id === id ? { ...entry, ...input, version: entry.version + 1 } : entry); data = memories.find((entry) => entry.id === id); }
+  }
   if (request.headers().accept?.includes("text/event-stream")) {
     await route.fulfill({ status: 200, contentType: "text/event-stream", body: ": synthetic\n\n" });
   } else {
@@ -177,6 +199,59 @@ try {
   assert.deepEqual(mutations, [{ method: "DELETE", path: "/mcp/1" }]);
   assert.deepEqual(pageErrors, [], "no uncaught browser errors");
   records.push("Confirmed deletion executes exactly once; no permission mutation");
+
+  await visit("/function/memories/");
+  const expiringRow = page.getByRole("row").filter({ hasText: memoryTitle });
+  await expiringRow.getByRole("button", { name: "Never expire", exact: true }).click();
+  await expiringRow.getByText("Never expires", { exact: true }).waitFor();
+  assert.deepEqual(memoryWrites[0], { method: "PATCH", id: 11, input: { version: 1, expires_at: null } });
+  await visit("/function/memories/");
+  await expiringRow.getByText("Never expires", { exact: true }).waitFor();
+  const invalidRow = page.getByRole("row").filter({ hasText: "Synthetic invalid source" });
+  assert.equal(await invalidRow.getByRole("button", { name: "Never expire", exact: true }).count(), 0, "expiry controls cannot revive an invalid source");
+
+  await page.getByRole("button", { name: "Add memory entry", exact: true }).click();
+  const memoryEditor = page.locator('[data-slot="card"]').filter({ has: page.locator("#memory-title") });
+  await page.getByLabel("Title", { exact: true }).fill("Synthetic permanent memory");
+  await page.getByLabel("Experience content", { exact: true }).fill("Synthetic permanent compatibility observation");
+  await memoryEditor.getByRole("button", { name: "Never expire", exact: true }).click();
+  assert.equal(await page.locator("#memory-expiry").isDisabled(), true);
+  await memoryEditor.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText("Memory entry saved", { exact: true }).waitFor();
+  const create = memoryWrites.find((write) => write.method === "POST");
+  assert.equal(create.input.never_expires, true, "permanent creation is explicit");
+  assert.equal(create.input.expires_at, null);
+  await page.getByRole("row").filter({ hasText: "Synthetic permanent memory" }).getByText("Never expires", { exact: true }).waitFor();
+
+  await page.getByRole("button", { name: "Add memory entry", exact: true }).click();
+  await page.getByLabel("Title", { exact: true }).fill("Synthetic default retention memory");
+  await page.getByLabel("Experience content", { exact: true }).fill("Synthetic default retention observation");
+  assert.equal(await memoryEditor.getByRole("button", { name: "Never expire", exact: true }).getAttribute("aria-pressed"), "false");
+  await memoryEditor.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("row").filter({ hasText: "Synthetic default retention memory" }).getByRole("button", { name: "Never expire", exact: true }).waitFor();
+  const defaultCreate = memoryWrites.filter((write) => write.method === "POST").at(-1);
+  assert.equal(defaultCreate.input.never_expires, false, "ordinary creation retains default retention");
+
+  await page.getByRole("button", { name: "Synthetic disabled memory", exact: true }).click();
+  await memoryEditor.getByRole("button", { name: "Never expire", exact: true }).click();
+  await memoryEditor.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("row").filter({ hasText: "Synthetic disabled memory" }).getByText("Never expires", { exact: true }).waitFor();
+  const edit = memoryWrites.filter((write) => write.method === "PATCH" && write.id === 12).at(-1);
+  assert.equal(edit.input.expires_at, null);
+  assert.equal(edit.input.status, "disabled", "removing expiry does not enable disabled entries");
+
+  const writesBeforeCancel = memoryWrites.length;
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await expiringRow.getByRole("button", { name: "Delete", exact: true }).click();
+  assert.equal(memoryWrites.length, writesBeforeCancel, "cancelling never deletes a memory");
+  page.once("dialog", (dialog) => dialog.accept());
+  await expiringRow.getByRole("button", { name: "Delete", exact: true }).click();
+  await expiringRow.waitFor({ state: "detached" });
+  assert.deepEqual(memoryWrites.at(-1), { method: "DELETE", id: 11, input: { version: 2 } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: resolve(artifacts, "memory-controls-390.png"), fullPage: true });
+  assert.deepEqual(pageErrors, [], "memory controls have no uncaught browser errors");
+  records.push("Memory permanence persists on reload, create/edit send explicit expiry, disabled/source-invalid entries retain their state, and deletion requires confirmation");
   await writeFile(resolve(artifacts, "results.json"), JSON.stringify({ passed: true, records }, null, 2));
   console.log(records.join("\n"));
 } catch (error) {
