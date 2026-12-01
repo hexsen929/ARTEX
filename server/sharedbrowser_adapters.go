@@ -181,6 +181,9 @@ func sharedBrowserAdapterConfig(m *db.MCPServer, endpoint, executable string) (*
 		cp.Args = encodeJSON(sharedBrowserMCPArgs(args, endpoint))
 	case sharedBrowserJSReverse, sharedBrowserJSHook:
 		env := jsonStrMap(m.Env)
+		if env == nil {
+			env = map[string]string{}
+		}
 		env["ARTEX_SHARED_BROWSER_CDP_ENDPOINT"] = endpoint
 		env["ARTEX_SHARED_BROWSER_ADAPTER"] = string(browserMCPAdapter(m))
 		preload := "--import=data:text/javascript;base64," + base64.StdEncoding.EncodeToString([]byte(sharedBrowserNodeBridge))

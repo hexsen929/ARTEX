@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -180,6 +181,22 @@ func (p *cdpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *cdpProxy) handleWS(w http.ResponseWriter, r *http.Request, token, holder string, conn *cdpConn) {
+	attachCtx, cancelAttach := context.WithTimeout(r.Context(), 10*time.Second)
+	attached, err := conn.Call(attachCtx, "", "Target.attachToBrowserTarget", nil)
+	cancelAttach()
+	var browserSession struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err != nil || json.Unmarshal(attached, &browserSession) != nil || browserSession.SessionID == "" {
+		http.Error(w, "cannot create an isolated browser CDP session", http.StatusBadGateway)
+		return
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, _ = conn.Call(ctx, "", "Target.detachFromTarget", map[string]any{"sessionId": browserSession.SessionID})
+	}()
+	client := newCDPClientSession(browserSession.SessionID)
 	ws, err := p.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -211,7 +228,11 @@ func (p *cdpProxy) handleWS(w http.ResponseWriter, r *http.Request, token, holde
 				if !ok {
 					return
 				}
-				if writeText(ev) != nil {
+				routed := client.event(ev)
+				if len(routed) == 0 {
+					continue
+				}
+				if writeText(routed) != nil {
 					return
 				}
 			}
@@ -237,12 +258,16 @@ func (p *cdpProxy) handleWS(w http.ResponseWriter, r *http.Request, token, holde
 		if opActive || leaseBlocked {
 			return
 		}
-		reply, err := conn.ForwardRaw(r.Context(), msg)
+		routed, root, method, err := client.command(msg)
+		if err != nil {
+			return
+		}
+		reply, err := conn.ForwardRaw(r.Context(), routed)
 		if err != nil {
 			return
 		}
 		if len(reply) > 0 {
-			if writeText(reply) != nil {
+			if writeText(client.reply(reply, root, method)) != nil {
 				return
 			}
 		}

@@ -107,6 +107,17 @@ func TestSharedBrowserRunOptionsPreserveCloakAndCapture(t *testing.T) {
 	}
 }
 
+func TestSharedBrowserAdapterAcceptsNullEnvironment(t *testing.T) {
+	for _, raw := range []json.RawMessage{nil, json.RawMessage(`null`), json.RawMessage(`{}`)} {
+		m := adapterFixture("js-reverse", "npx", "js-reverse-mcp")
+		m.Env = raw
+		got, err := sharedBrowserAdapterConfig(m, "ws://127.0.0.1:9222/cdp/0123456789abcdef/devtools/browser", "")
+		if err != nil || jsonStrMap(got.Env)["ARTEX_SHARED_BROWSER_ADAPTER"] != "js-reverse" {
+			t.Fatalf("empty MCP environment was not initialized: %v", err)
+		}
+	}
+}
+
 func TestSharedBrowserExtraArgsProtectOwnedSettings(t *testing.T) {
 	in := []string{"--fingerprint", "1234", "--user-data-dir", "/wrong", "--remote-debugging-port=9222", "--remote-debugging-pipe", "--proxy-server=http://other.invalid", "--ignore-certificate-errors", "--ignore-certificate-errors-spki-list=other", "--headless=false", "--no-sandbox"}
 	want := []string{"--fingerprint", "1234", "--no-sandbox"}
