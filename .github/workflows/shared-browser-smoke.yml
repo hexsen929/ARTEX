@@ -38,4 +38,4 @@ jobs:
           printf 'ARTEX_BROWSER_EXECUTABLE=%s\n' "$browser" >> "$GITHUB_ENV"
           printf 'ARTEX_BROWSER_MCP_SMOKE_DIR=%s\n' "$RUNNER_TEMP/artex-browser-mcps" >> "$GITHUB_ENV"
       - name: Verify shared pages, named attach, cleanup and operator hand-back
-        run: go test ./server -run '^TestSharedBrowserMCPPackagesSmoke$' -count=1 -v -timeout 5m
+        run: go test ./server -run '^TestSharedBrowserMCPPackagesSmoke$' -count=3 -v -timeout 5m

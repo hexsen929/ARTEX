@@ -118,6 +118,37 @@ func TestSharedBrowserAdapterAcceptsNullEnvironment(t *testing.T) {
 	}
 }
 
+func TestJSHookLifecycleUsesStableNativeConnectionKey(t *testing.T) {
+	const endpoint = "ws://127.0.0.1:9222/cdp/0123456789abcdef/devtools/browser"
+	for _, tt := range []struct{ name, input string }{
+		{"mcp__jshook__browser_launch", `{"mode":"launch","browserURL":"http://old.invalid","headless":true}`},
+		{"mcp__jshook__call_tool", `{"name":"browser_launch","args":{"mode":"launch"}}`},
+		{"mcp__jshook__call_tool", `{"name":"browser_attach","args":{"browserURL":"http://old.invalid","pageIndex":1}}`},
+		{"mcp__jshook__browser_list_tabs", `{}`},
+	} {
+		out, err := sharedBrowserJSHookInput(tt.name, json.RawMessage(tt.input), endpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var args map[string]json.RawMessage
+		if err := json.Unmarshal(out, &args); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(tt.name, "__call_tool") {
+			if err := json.Unmarshal(args["args"], &args); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var got string
+		if err := json.Unmarshal(args["wsEndpoint"], &got); err != nil || got != endpoint || strings.Contains(string(out), "old.invalid") {
+			t.Fatalf("lifecycle input did not keep the shared connect key: %s %v", out, err)
+		}
+		if strings.Contains(tt.input, "launch") && string(args["mode"]) != `"connect"` {
+			t.Fatalf("explicit launch must use native connect mode: %s", out)
+		}
+	}
+}
+
 func TestSharedBrowserExtraArgsProtectOwnedSettings(t *testing.T) {
 	in := []string{"--fingerprint", "1234", "--user-data-dir", "/wrong", "--remote-debugging-port=9222", "--remote-debugging-pipe", "--proxy-server=http://other.invalid", "--ignore-certificate-errors", "--ignore-certificate-errors-spki-list=other", "--headless=false", "--no-sandbox"}
 	want := []string{"--fingerprint", "1234", "--no-sandbox"}

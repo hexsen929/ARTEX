@@ -124,9 +124,16 @@ func sanitizeProfileScope(in string) string {
 // operator control, the one-run-at-a-time lease, and the CAPTCHA handoff.
 type sharedBrowserTool struct {
 	actool.CoreTool
-	b      *sharedBrowser
-	holder string
-	label  string
+	b        *sharedBrowser
+	holder   string
+	label    string
+	adapter  sharedBrowserAdapter
+	endpoint string
+}
+
+func newSharedBrowserTool(core actool.CoreTool, b *sharedBrowser, m *db.MCPServer, holder, label string) *sharedBrowserTool {
+	return &sharedBrowserTool{CoreTool: core, b: b, holder: holder, label: label,
+		adapter: browserMCPAdapter(m), endpoint: jsonStrMap(m.Env)["ARTEX_SHARED_BROWSER_CDP_ENDPOINT"]}
 }
 
 func (t *sharedBrowserTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
@@ -141,6 +148,13 @@ func (t *sharedBrowserTool) Call(ctx context.Context, in json.RawMessage, tc *ac
 	}
 	if refusal := t.b.AgentGate(ctx, t.holder, t.label, name); refusal != "" {
 		return actool.Errorf(refusal), nil
+	}
+	if t.adapter == sharedBrowserJSHook {
+		var err error
+		in, err = sharedBrowserJSHookInput(t.Name(), in, t.endpoint)
+		if err != nil {
+			return actool.Errorf("cannot bind JSHook to the shared browser: " + err.Error()), nil
+		}
 	}
 	return t.CoreTool.Call(ctx, in, tc)
 }

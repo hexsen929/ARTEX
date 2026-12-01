@@ -88,6 +88,9 @@ func TestSharedBrowserMCPPackagesSmoke(t *testing.T) {
 		if err != nil {
 			t.Fatalf("tools/list %s: %v", m.Name, err)
 		}
+		for i, tool := range tools {
+			tools[i] = newSharedBrowserTool(tool, b, dial, "t7/i1", "synthetic smoke")
+		}
 		call := func(name string, input map[string]any) {
 			t.Helper()
 			smokeBrowserToolCall(t, ctx, b, tools, name, input)
@@ -101,6 +104,7 @@ func TestSharedBrowserMCPPackagesSmoke(t *testing.T) {
 		case "jshook":
 			call("activate_tools", map[string]any{"names": []string{"browser_launch", "browser_attach", "page_navigate", "browser_close"}})
 			call("call_tool", map[string]any{"name": "browser_launch", "args": map[string]any{}})
+			call("call_tool", map[string]any{"name": "page_navigate", "args": map[string]any{"url": page.URL + "/?before=reattach", "waitUntil": "domcontentloaded"}})
 			// JSHook's named connect must also stay on the shared browser,
 			// regardless of a stale endpoint in an agent-generated attach call.
 			call("call_tool", map[string]any{"name": "browser_attach", "args": map[string]any{"browserURL": "http://127.0.0.1:1"}})

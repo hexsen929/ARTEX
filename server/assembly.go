@@ -139,7 +139,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 					tool := t
 					if shared {
 						desc += sharedBrowserToolNote
-						tool = &sharedBrowserTool{CoreTool: t, b: browser, holder: browserHolder, label: browserLabel}
+						tool = newSharedBrowserTool(t, browser, dial, browserHolder, browserLabel)
 					}
 					extra = append(extra, agent.DecorateTool(tool, desc, nil))
 					allNames = append(allNames, t.Name())

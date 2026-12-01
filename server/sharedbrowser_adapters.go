@@ -231,6 +231,62 @@ func stripJSReverseBrowserArgs(args []string) []string {
 	return out
 }
 
+// Use JSHook's own connect-key fast path for every explicit lifecycle call.
+// Launching and then reconnecting with a different input endpoint leaves its
+// cached PageController pointing at the disconnected browser's Frame objects.
+// The process bridge still covers nested workflows and borrowed-browser cleanup.
+func sharedBrowserJSHookInput(name string, input json.RawMessage, endpoint string) (json.RawMessage, error) {
+	if i := strings.LastIndex(name, "__"); i >= 0 {
+		name = name[i+2:]
+	}
+	var envelope map[string]json.RawMessage
+	dispatch := name == "call_tool"
+	if dispatch {
+		if err := json.Unmarshal(input, &envelope); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(envelope["name"], &name); err != nil {
+			return nil, err
+		}
+		input = envelope["args"]
+	}
+	if i := strings.LastIndex(name, "__"); i >= 0 {
+		name = name[i+2:]
+	}
+	switch name {
+	case "browser_launch", "browser_attach", "browser_list_tabs":
+	default:
+		if dispatch {
+			return encodeJSON(envelope), nil
+		}
+		return input, nil
+	}
+	if endpoint == "" {
+		return nil, fmt.Errorf("missing per-run CDP endpoint")
+	}
+	args := map[string]json.RawMessage{}
+	if len(input) > 0 {
+		if err := json.Unmarshal(input, &args); err != nil {
+			return nil, err
+		}
+	}
+	if args == nil {
+		args = map[string]json.RawMessage{}
+	}
+	for _, key := range []string{"browserURL", "autoConnect", "userDataDir", "channel"} {
+		delete(args, key)
+	}
+	args["wsEndpoint"] = encodeJSON(endpoint)
+	if name == "browser_launch" {
+		args["mode"], args["driver"] = encodeJSON("connect"), encodeJSON("chrome")
+	}
+	if dispatch {
+		envelope["args"] = encodeJSON(args)
+		return encodeJSON(envelope), nil
+	}
+	return encodeJSON(args), nil
+}
+
 // The distributed image has playwright-mcp on PATH. Native installations may
 // only have the already cached npx package (for example browser-cloak). Reuse
 // that package without downloading or changing the saved MCP configuration.
