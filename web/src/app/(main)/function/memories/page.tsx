@@ -22,6 +22,13 @@ const newNote = (): MemoryInput => ({title:"",content:"",kind:"lesson",status:"a
 const failed = (error:unknown) => t(error instanceof Error ? error.message : "Memory operation failed");
 const selectClass = "h-9 rounded-md border bg-background px-3 text-sm";
 const stamp = (raw?:string|null) => raw ? new Date(raw).toLocaleString(intlLocale) : "—";
+const localExpiry = (raw?:string|null) => {
+  if(!raw)return "";
+  const date=new Date(raw);
+  if(!Number.isFinite(date.getTime()))return "";
+  const pad=(value:number)=>String(value).padStart(2,"0");
+  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+};
 
 export default function MemoriesPage(){
   const [items,setItems] = React.useState<MemoryEntry[]>([]);
@@ -44,6 +51,8 @@ export default function MemoriesPage(){
   const [loading,setLoading] = React.useState(false);
   const [error,setError] = React.useState("");
   const serial = React.useRef(0);
+  const expiryInput = React.useRef<HTMLInputElement>(null);
+  const focusExpiry = React.useRef(false);
   const load = React.useCallback(async()=>{
     const id=++serial.current;setLoading(true);setError("");
     try{
@@ -55,8 +64,14 @@ export default function MemoriesPage(){
   },[query,offset]);
   React.useEffect(()=>{void load();return()=>{serial.current++;};},[load]);
   async function action(run:()=>Promise<unknown>){setBusy(true);try{await run();await load();}catch(failure){toast.error(failed(failure));}finally{setBusy(false);}}
-  function open(entry:MemoryEntry|null){
-    setEditing(entry);setEdit(entry ? {title:entry.title,content:entry.content,kind:entry.kind,status:entry.status,applicability:entry.applicability,confidence:entry.confidence,target:entry.target,tags:entry.tags,allowed_roles:entry.allowed_roles,origin_task_id:entry.origin_task_id,origin_conversation_id:entry.origin_conversation_id,agent_key:entry.agent_key,session_id:entry.session_id,expires_at:entry.expires_at,never_expires:!entry.expires_at} : newNote());
+  React.useEffect(()=>{
+    if(!edit||!focusExpiry.current)return;
+    focusExpiry.current=false;
+    expiryInput.current?.scrollIntoView({block:"center",behavior:"smooth"});
+    if(!edit.never_expires)expiryInput.current?.focus({preventScroll:true});
+  },[edit]);
+  function open(entry:MemoryEntry|null,neverExpires?:boolean){
+    setEditing(entry);setEdit(entry ? {title:entry.title,content:entry.content,kind:entry.kind,status:entry.status,applicability:entry.applicability,confidence:entry.confidence,target:entry.target,tags:entry.tags,allowed_roles:entry.allowed_roles,origin_task_id:entry.origin_task_id,origin_conversation_id:entry.origin_conversation_id,agent_key:entry.agent_key,session_id:entry.session_id,expires_at:entry.expires_at,never_expires:neverExpires??!entry.expires_at} : newNote());
     setTagText(entry?.tags.join(", ")??"");setRoleText(entry?.allowed_roles.join(", ")??"");
   }
   async function save(){
@@ -67,12 +82,9 @@ export default function MemoriesPage(){
       open(saved);toast.success(t("Memory entry saved"));
     });
   }
-  async function neverExpire(entry:MemoryEntry){
-    await action(async()=>{
-      const saved=await memoryAPI.update(entry.id,{version:entry.version,expires_at:null});
-      if(editing?.id===entry.id)open(saved);
-      toast.success(t("Memory will never expire"));
-    });
+  function editExpiry(entry:MemoryEntry){
+    focusExpiry.current=true;
+    open(entry,!!entry.expires_at);
   }
   async function remove(entry:MemoryEntry){
     if(!window.confirm(t("Delete this memory entry?")))return;
@@ -96,7 +108,7 @@ export default function MemoriesPage(){
     </CardContent></Card>}
     <Card><CardHeader><CardTitle>{t("Memory entries")}</CardTitle></CardHeader><CardContent>
       <form className="flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();setOffset(0);setQuery({...filters});}}><Input className="min-w-48 flex-1" aria-label={t("Memory query")} placeholder={t("Search title, content or tags")} value={filters.q} onChange={e=>setFilters({...filters,q:e.target.value})}/><select className={selectClass} aria-label={t("Memory kind")} value={filters.kind} onChange={e=>setFilters({...filters,kind:e.target.value})}><option value="">{t("All kinds")}</option>{Object.entries(kindLabels).map(([value,label])=><option key={value} value={value}>{t(label)}</option>)}</select><select className={selectClass} aria-label={t("Memory status")} value={filters.status} onChange={e=>setFilters({...filters,status:e.target.value})}><option value="">{t("All statuses")}</option>{Object.entries(statusLabels).map(([value,label])=><option key={value} value={value}>{t(label)}</option>)}</select><Button type="submit" disabled={loading}>{t("Search")}</Button></form>
-      <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="p-2">{t("Title")}</th><th className="p-2">{t("Kind")}</th><th className="p-2">{t("Status")}</th><th className="p-2">{t("Source")}</th><th className="p-2">{t("Expiry")}</th><th className="p-2">{t("Actions")}</th></tr></thead><tbody>{items.map(entry=><tr className="border-b" key={entry.id}><td className="max-w-md p-2"><button className="text-left font-medium hover:underline" onClick={()=>open(entry)}>{entry.title}</button><p className="truncate text-muted-foreground text-xs">{entry.applicability}</p></td><td className="p-2">{t(kindLabels[entry.kind]??entry.kind)}</td><td className="p-2"><Badge variant="outline">{t(statusLabels[entry.status]??entry.status)}</Badge></td><td className="p-2 text-xs">{entry.automatic ? t("Learned") : t("Manual")} · {entry.source_kind} {entry.source_id}<p>{t("Task ID")} {entry.origin_task_id||"—"} · {t("Version")} {entry.version}</p></td><td className="p-2 text-xs">{entry.expires_at?stamp(entry.expires_at):t("Never expires")}</td><td className="p-2"><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy||!["active","disabled"].includes(entry.status)} onClick={()=>void action(async()=>{await memoryAPI.update(entry.id,{version:entry.version,status:entry.status==="active"?"disabled":"active"});})}>{entry.status==="active"?t("Disable"):t("Enable")}</Button>{entry.expires_at&&entry.status!=="source_invalid"&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void neverExpire(entry)}><InfinityIcon className="size-4"/>{t("Never expire")}</Button>}<Button size="sm" variant="destructive" disabled={busy} onClick={()=>void remove(entry)}><Trash2 className="size-4"/>{t("Delete")}</Button></div></td></tr>)}</tbody></table></div>
+      <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="p-2">{t("Title")}</th><th className="p-2">{t("Kind")}</th><th className="p-2">{t("Status")}</th><th className="p-2">{t("Source")}</th><th className="p-2">{t("Expiry")}</th><th className="p-2">{t("Actions")}</th></tr></thead><tbody>{items.map(entry=><tr className="border-b" key={entry.id}><td className="max-w-md p-2"><button className="text-left font-medium hover:underline" onClick={()=>open(entry)}>{entry.title}</button><p className="truncate text-muted-foreground text-xs">{entry.applicability}</p></td><td className="p-2">{t(kindLabels[entry.kind]??entry.kind)}</td><td className="p-2"><Badge variant="outline">{t(statusLabels[entry.status]??entry.status)}</Badge></td><td className="p-2 text-xs">{entry.automatic ? t("Learned") : t("Manual")} · {entry.source_kind} {entry.source_id}<p>{t("Task ID")} {entry.origin_task_id||"—"} · {t("Version")} {entry.version}</p></td><td className="p-2 text-xs">{entry.expires_at?stamp(entry.expires_at):t("Never expires")}</td><td className="p-2"><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy||!["active","disabled"].includes(entry.status)} onClick={()=>void action(async()=>{await memoryAPI.update(entry.id,{version:entry.version,status:entry.status==="active"?"disabled":"active"});})}>{entry.status==="active"?t("Disable"):t("Enable")}</Button><Button size="sm" variant="outline" disabled={busy||entry.status==="source_invalid"} onClick={()=>open(entry)}>{t("Edit")}</Button>{entry.status!=="source_invalid"&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>editExpiry(entry)}><InfinityIcon className="size-4"/>{entry.expires_at?t("Never expire"):t("Set expiry")}</Button>}<Button size="sm" variant="destructive" disabled={busy} onClick={()=>void remove(entry)}><Trash2 className="size-4"/>{t("Delete")}</Button></div></td></tr>)}</tbody></table></div>
       {!loading&&items.length===0&&<p className="py-6 text-center text-muted-foreground text-sm">{t("No memory entries match these filters")}</p>}
       <div className="mt-3 flex items-center justify-between"><p className="text-muted-foreground text-xs">{t("{count} memory entries",{count:total})}</p><div className="flex gap-2"><Button size="sm" variant="outline" disabled={offset===0||loading} onClick={()=>setOffset(Math.max(0,offset-20))}><ChevronLeft className="size-4"/>{t("Previous")}</Button><Button size="sm" variant="outline" disabled={offset+20>=total||loading} onClick={()=>setOffset(offset+20)}>{t("Next")}<ChevronRight className="size-4"/></Button></div></div>
     </CardContent></Card>
@@ -105,9 +117,9 @@ export default function MemoriesPage(){
         <div><Label htmlFor="memory-origin-task">{t("Origin task ID (0 = none)")}</Label><Input id="memory-origin-task" type="number" min={0} disabled={!!editing} value={edit.origin_task_id} onChange={e=>setEdit({...edit,origin_task_id:Number(e.target.value)})}/></div><div><Label htmlFor="memory-origin-conv">{t("Origin conversation ID (0 = none)")}</Label><Input id="memory-origin-conv" type="number" min={0} disabled={!!editing} value={edit.origin_conversation_id} onChange={e=>setEdit({...edit,origin_conversation_id:Number(e.target.value)})}/></div>
         {edit.kind==="target"&&<div><Label htmlFor="memory-target">{t("Target context")}</Label><Input id="memory-target" value={edit.target} onChange={e=>setEdit({...edit,target:e.target.value})}/></div>}
         <div><Label htmlFor="memory-tags">{t("Tags (comma separated)")}</Label><Input id="memory-tags" value={tagText} onChange={e=>setTagText(e.target.value)}/></div><div><Label htmlFor="memory-roles">{t("Allowed roles (empty = eligible roles)")}</Label><Input id="memory-roles" placeholder="worker, planner" value={roleText} onChange={e=>setRoleText(e.target.value)}/></div>
-        <div className="space-y-2"><Label htmlFor="memory-expiry">{t("Expiry (ISO 8601)")}</Label><div className="flex flex-wrap gap-2"><Input id="memory-expiry" className="min-w-0 flex-1" disabled={edit.never_expires} value={edit.expires_at??""} placeholder="2027-01-01T00:00:00Z" onChange={e=>setEdit({...edit,expires_at:e.target.value||null})}/><Button variant={edit.never_expires?"secondary":"outline"} aria-pressed={!!edit.never_expires} onClick={()=>setEdit({...edit,never_expires:!edit.never_expires})}><InfinityIcon className="size-4"/>{t("Never expire")}</Button></div></div>
+        <div className="space-y-2"><div className="flex items-center gap-2"><Switch id="memory-never-expires" checked={!!edit.never_expires} disabled={busy} onCheckedChange={value=>setEdit({...edit,never_expires:value})}/><Label htmlFor="memory-never-expires">{t("Never expire")}</Label></div><Label htmlFor="memory-expiry">{t("Expiry (local time)")}</Label><Input ref={expiryInput} id="memory-expiry" type="datetime-local" step={1} className="min-w-0 w-full" disabled={busy||edit.never_expires} value={localExpiry(edit.expires_at)} onChange={e=>setEdit({...edit,expires_at:e.target.value?new Date(e.target.value).toISOString():null})}/></div>
       </div><Label htmlFor="memory-applicability">{t("Applicability")}</Label><Textarea id="memory-applicability" value={edit.applicability} onChange={e=>setEdit({...edit,applicability:e.target.value})}/><Label htmlFor="memory-content">{t("Experience content")}</Label><Textarea id="memory-content" className="min-h-44" value={edit.content} onChange={e=>setEdit({...edit,content:e.target.value})}/>
-      <p className="text-muted-foreground text-xs">{t("Choose Never expire to keep this memory without a time limit. New entries with a blank date otherwise use the default retention; existing entries require a date or Never expire. Save to apply.")}</p>
+      <p className="text-muted-foreground text-xs">{t("You can turn Never expire off at any time. Save applies expiry changes; Close discards them. New entries with a blank date otherwise use the default retention.")}</p>
       {editing&&<p className="text-muted-foreground text-xs">{t("Source")}: {editing.source_kind||t("Manual")} {editing.source_id} · {t("Evidence IDs")}: {editing.evidence_ids?.join(", ")||"—"} · {t("Reference reuses")}: {editing.use_count}</p>}
       <div className="flex flex-wrap gap-2"><Button disabled={busy||!edit.title.trim()||!edit.content.trim()||editing?.status==="source_invalid"||!!editing&& !edit.never_expires&&!edit.expires_at} onClick={()=>void save()}><Save className="size-4"/>{t("Save")}</Button><Button variant="outline" onClick={()=>{setEdit(null);setEditing(null);}}>{t("Close")}</Button>{editing&&<Button variant="destructive" disabled={busy} onClick={()=>void remove(editing)}><Trash2 className="size-4"/>{t("Delete")}</Button>}</div>
     </CardContent></Card>}

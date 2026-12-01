@@ -26,7 +26,7 @@ const server = createServer(async (req, res) => {
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true });
-const context = await browser.newContext();
+const context = await browser.newContext({ timezoneId: "Asia/Shanghai" });
 await context.addInitScript(() => {
   localStorage.setItem("artex_token", "synthetic-layout-fixture");
   localStorage.setItem("artex.locale", "en");
@@ -202,56 +202,127 @@ try {
 
   await visit("/function/memories/");
   const expiringRow = page.getByRole("row").filter({ hasText: memoryTitle });
+  const memoryEditor = page.locator('[data-slot="card"]').filter({ has: page.locator("#memory-title") });
+  const neverExpires = memoryEditor.getByRole("switch", { name: "Never expire", exact: true });
+  const expiryInput = page.getByLabel("Expiry (local time)", { exact: true });
+  const saveMemory = memoryEditor.getByRole("button", { name: "Save", exact: true });
+  const closeMemory = memoryEditor.getByRole("button", { name: "Close", exact: true });
+  async function saveMemoryDraft() {
+    const response = page.waitForResponse((response) => /\/api\/memories(?:\/\d+)?$/.test(new URL(response.url()).pathname) && ["POST", "PATCH"].includes(response.request().method()));
+    await saveMemory.click();
+    await response;
+    await saveMemory.click({ trial: true });
+  }
+
+  // A mistaken list click only opens a draft. Closing must not write anything.
   await expiringRow.getByRole("button", { name: "Never expire", exact: true }).click();
-  await expiringRow.getByText("Never expires", { exact: true }).waitFor();
-  assert.deepEqual(memoryWrites[0], { method: "PATCH", id: 11, input: { version: 1, expires_at: null } });
+  assert.equal(await neverExpires.getAttribute("aria-checked"), "true");
+  assert.equal(memoryWrites.length, 0, "expiry actions are not committed on a list click");
+  await closeMemory.click();
+  assert.equal(memoryWrites.length, 0, "closing discards the accidental expiry draft");
+  await expiringRow.getByRole("button", { name: "Never expire", exact: true }).waitFor();
+
+  await expiringRow.getByRole("button", { name: "Never expire", exact: true }).click();
+  await saveMemoryDraft();
+  await expiringRow.getByRole("button", { name: "Set expiry", exact: true }).waitFor();
+  assert.equal(memoryWrites[0].method, "PATCH");
+  assert.equal(memoryWrites[0].input.expires_at, null);
   await visit("/function/memories/");
-  await expiringRow.getByText("Never expires", { exact: true }).waitFor();
+  await expiringRow.getByRole("button", { name: "Set expiry", exact: true }).waitFor();
+
+  // Permanent entries remain fully editable, including after a page reload.
+  await expiringRow.getByRole("button", { name: "Edit", exact: true }).click();
+  assert.equal(await neverExpires.getAttribute("aria-checked"), "true");
+  await page.getByLabel("Experience content", { exact: true }).fill("Updated synthetic permanent observation");
+  await saveMemoryDraft();
+  await expiringRow.getByRole("button", { name: "Set expiry", exact: true }).waitFor();
+  assert.equal(memoryWrites.at(-1).input.content, "Updated synthetic permanent observation");
+  assert.equal(memoryWrites.at(-1).input.expires_at, null);
+  await closeMemory.click();
+
+  const localDate = "2031-06-15T09:30:45";
+  const utcDate = "2031-06-15T01:30:45.000Z";
+  const writesBeforeExpiryDraft = memoryWrites.length;
+  await expiringRow.getByRole("button", { name: "Set expiry", exact: true }).click();
+  assert.equal(await neverExpires.getAttribute("aria-checked"), "false");
+  assert.equal(await expiryInput.isEnabled(), true);
+  assert.equal(await saveMemory.isDisabled(), true, "an existing entry needs a date or Never expire");
+  await expiryInput.fill(localDate);
+  await neverExpires.click();
+  assert.equal(await expiryInput.isDisabled(), true);
+  await neverExpires.click();
+  assert.equal(await expiryInput.inputValue(), localDate, "toggling permanence retains the draft date");
+  await closeMemory.click();
+  assert.equal(memoryWrites.length, writesBeforeExpiryDraft, "closing a restored-expiry draft does not save it");
+  await expiringRow.getByRole("button", { name: "Set expiry", exact: true }).waitFor();
+
+  await expiringRow.getByRole("button", { name: "Set expiry", exact: true }).click();
+  await expiryInput.fill(localDate);
+  await saveMemoryDraft();
+  await expiringRow.getByRole("button", { name: "Never expire", exact: true }).waitFor();
+  assert.equal(memoryWrites.at(-1).input.expires_at, utcDate, "local date picker values are saved as UTC instants");
+  await visit("/function/memories/");
+  await expiringRow.getByRole("button", { name: "Edit", exact: true }).click();
+  assert.equal(await expiryInput.inputValue(), localDate, "restored expiry survives a reload in local time");
+  assert.equal(await page.getByLabel("Experience content", { exact: true }).inputValue(), "Updated synthetic permanent observation");
+  await closeMemory.click();
+
   const invalidRow = page.getByRole("row").filter({ hasText: "Synthetic invalid source" });
-  assert.equal(await invalidRow.getByRole("button", { name: "Never expire", exact: true }).count(), 0, "expiry controls cannot revive an invalid source");
+  assert.equal(await invalidRow.getByRole("button", { name: "Never expire", exact: true }).count(), 0);
+  assert.equal(await invalidRow.getByRole("button", { name: "Set expiry", exact: true }).count(), 0);
+  assert.equal(await invalidRow.getByRole("button", { name: "Edit", exact: true }).isDisabled(), true, "invalid sources remain protected");
 
   await page.getByRole("button", { name: "Add memory entry", exact: true }).click();
-  const memoryEditor = page.locator('[data-slot="card"]').filter({ has: page.locator("#memory-title") });
   await page.getByLabel("Title", { exact: true }).fill("Synthetic permanent memory");
   await page.getByLabel("Experience content", { exact: true }).fill("Synthetic permanent compatibility observation");
-  await memoryEditor.getByRole("button", { name: "Never expire", exact: true }).click();
-  assert.equal(await page.locator("#memory-expiry").isDisabled(), true);
-  await memoryEditor.getByRole("button", { name: "Save", exact: true }).click();
-  await page.getByText("Memory entry saved", { exact: true }).waitFor();
+  await neverExpires.click();
+  assert.equal(await expiryInput.isDisabled(), true);
+  await saveMemoryDraft();
+  const permanentRow = page.getByRole("row").filter({ hasText: "Synthetic permanent memory" });
+  await permanentRow.getByRole("button", { name: "Set expiry", exact: true }).waitFor();
   const create = memoryWrites.find((write) => write.method === "POST");
-  assert.equal(create.input.never_expires, true, "permanent creation is explicit");
+  assert.equal(create.input.never_expires, true);
   assert.equal(create.input.expires_at, null);
-  await page.getByRole("row").filter({ hasText: "Synthetic permanent memory" }).getByText("Never expires", { exact: true }).waitFor();
 
   await page.getByRole("button", { name: "Add memory entry", exact: true }).click();
   await page.getByLabel("Title", { exact: true }).fill("Synthetic default retention memory");
   await page.getByLabel("Experience content", { exact: true }).fill("Synthetic default retention observation");
-  assert.equal(await memoryEditor.getByRole("button", { name: "Never expire", exact: true }).getAttribute("aria-pressed"), "false");
-  await memoryEditor.getByRole("button", { name: "Save", exact: true }).click();
+  assert.equal(await neverExpires.getAttribute("aria-checked"), "false");
+  await saveMemoryDraft();
   await page.getByRole("row").filter({ hasText: "Synthetic default retention memory" }).getByRole("button", { name: "Never expire", exact: true }).waitFor();
   const defaultCreate = memoryWrites.filter((write) => write.method === "POST").at(-1);
   assert.equal(defaultCreate.input.never_expires, false, "ordinary creation retains default retention");
 
-  await page.getByRole("button", { name: "Synthetic disabled memory", exact: true }).click();
-  await memoryEditor.getByRole("button", { name: "Never expire", exact: true }).click();
-  await memoryEditor.getByRole("button", { name: "Save", exact: true }).click();
-  await page.getByRole("row").filter({ hasText: "Synthetic disabled memory" }).getByText("Never expires", { exact: true }).waitFor();
-  const edit = memoryWrites.filter((write) => write.method === "PATCH" && write.id === 12).at(-1);
-  assert.equal(edit.input.expires_at, null);
-  assert.equal(edit.input.status, "disabled", "removing expiry does not enable disabled entries");
+  const disabledRow = page.getByRole("row").filter({ hasText: "Synthetic disabled memory" });
+  await disabledRow.getByRole("button", { name: "Never expire", exact: true }).click();
+  await saveMemoryDraft();
+  await disabledRow.getByRole("button", { name: "Set expiry", exact: true }).waitFor();
+  assert.equal(memoryWrites.at(-1).input.status, "disabled");
+  await disabledRow.getByRole("button", { name: "Set expiry", exact: true }).click();
+  await expiryInput.fill(localDate);
+  await saveMemoryDraft();
+  await disabledRow.getByRole("button", { name: "Never expire", exact: true }).waitFor();
+  assert.equal(memoryWrites.at(-1).input.status, "disabled", "restoring an expiry does not enable a disabled entry");
+  assert.equal(memoryWrites.at(-1).input.expires_at, utcDate);
 
   const writesBeforeCancel = memoryWrites.length;
+  const versionBeforeDelete = memories.find((entry) => entry.id === 11).version;
   page.once("dialog", (dialog) => dialog.dismiss());
   await expiringRow.getByRole("button", { name: "Delete", exact: true }).click();
-  assert.equal(memoryWrites.length, writesBeforeCancel, "cancelling never deletes a memory");
+  assert.equal(memoryWrites.length, writesBeforeCancel);
   page.once("dialog", (dialog) => dialog.accept());
   await expiringRow.getByRole("button", { name: "Delete", exact: true }).click();
   await expiringRow.waitFor({ state: "detached" });
-  assert.deepEqual(memoryWrites.at(-1), { method: "DELETE", id: 11, input: { version: 2 } });
+  assert.deepEqual(memoryWrites.at(-1), { method: "DELETE", id: 11, input: { version: versionBeforeDelete } });
+
+  await permanentRow.getByRole("button", { name: "Set expiry", exact: true }).click();
+  await expiryInput.fill(localDate);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.screenshot({ path: resolve(artifacts, "memory-expiry-reversible-1280.png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: resolve(artifacts, "memory-controls-390.png"), fullPage: true });
-  assert.deepEqual(pageErrors, [], "memory controls have no uncaught browser errors");
-  records.push("Memory permanence persists on reload, create/edit send explicit expiry, disabled/source-invalid entries retain their state, and deletion requires confirmation");
+  assert.deepEqual(pageErrors, []);
+  records.push("Memory expiry is reversible after reload; permanent content stays editable; drafts can be cancelled; toggles retain dates; local dates round-trip to UTC; disabled/source-invalid entries stay protected; deletion requires confirmation");
   await writeFile(resolve(artifacts, "results.json"), JSON.stringify({ passed: true, records }, null, 2));
   console.log(records.join("\n"));
 } catch (error) {

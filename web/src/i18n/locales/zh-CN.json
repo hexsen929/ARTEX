@@ -3228,5 +3228,8 @@
   "Could not load MCP servers and agents.": "无法加载 MCP 服务和 Agent 列表。",
   "Could not load agent visibility. Retry before changing permissions.": "无法加载 Agent 授权，请重试后再修改权限。",
   "Loading visibility…": "正在加载授权…",
-  "Allow {agent} to use {server}": "允许 {agent} 使用 {server}"
+  "Allow {agent} to use {server}": "允许 {agent} 使用 {server}",
+  "Set expiry": "设置到期时间",
+  "Expiry (local time)": "到期时间（本地时间）",
+  "You can turn Never expire off at any time. Save applies expiry changes; Close discards them. New entries with a blank date otherwise use the default retention.": "「永不过期」随时可以关闭。点击「保存」才会更改到期设置，点击「关闭」放弃本次修改。新增条目未选择且日期留空时，使用默认保留天数。"
 }

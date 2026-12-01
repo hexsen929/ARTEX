@@ -3228,5 +3228,8 @@
   "Could not load MCP servers and agents.": "Không thể tải máy chủ MCP và tác nhân.",
   "Could not load agent visibility. Retry before changing permissions.": "Không thể tải quyền của tác nhân. Hãy thử lại trước khi thay đổi quyền.",
   "Loading visibility…": "Đang tải quyền…",
-  "Allow {agent} to use {server}": "Cho phép {agent} sử dụng {server}"
+  "Allow {agent} to use {server}": "Cho phép {agent} sử dụng {server}",
+  "Set expiry": "Đặt thời hạn",
+  "Expiry (local time)": "Thời hạn (giờ địa phương)",
+  "You can turn Never expire off at any time. Save applies expiry changes; Close discards them. New entries with a blank date otherwise use the default retention.": "Bạn có thể tắt Không bao giờ hết hạn bất cứ lúc nào. Lưu áp dụng thay đổi; Đóng hủy thay đổi. Mục mới để trống ngày sẽ dùng thời gian lưu mặc định."
 }

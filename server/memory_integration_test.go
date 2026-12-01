@@ -152,6 +152,35 @@ func TestMemoryAPINeverExpiresAndDeletion(t *testing.T) {
 		t.Fatalf("a later edit must preserve no expiry: %d %s", response.Code, response.Body.String())
 	}
 
+	// Permanence does not make the content immutable, and either expiry direction
+	// remains an ordinary version-checked edit.
+	permanentPath := fmt.Sprintf("/api/memories/%d", permanent.ID)
+	response = f.request(t, http.MethodPatch, permanentPath, map[string]any{
+		"version": permanent.Version, "content": "Updated synthetic permanent observation",
+	})
+	var edited db.MemoryEntry
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &edited) != nil || edited.ExpiresAt != nil || edited.Content != "Updated synthetic permanent observation" {
+		t.Fatalf("permanent content remains editable: %d %s", response.Code, response.Body.String())
+	}
+	restoredExpiry := before.Add(48 * time.Hour).Truncate(time.Microsecond)
+	response = f.request(t, http.MethodPatch, permanentPath, map[string]any{"version": edited.Version, "expires_at": restoredExpiry})
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &edited) != nil || edited.ExpiresAt == nil || !edited.ExpiresAt.Equal(restoredExpiry) {
+		t.Fatalf("restore a concrete expiry on a permanent entry: %d %s", response.Code, response.Body.String())
+	}
+	response = f.request(t, http.MethodPatch, permanentPath, map[string]any{"version": permanent.Version, "expires_at": nil})
+	if response.Code != http.StatusConflict {
+		t.Fatalf("restoring expiry must preserve version checks: %d", response.Code)
+	}
+	response = f.request(t, http.MethodPatch, path, map[string]any{"version": updated.Version, "expires_at": restoredExpiry})
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &updated) != nil || updated.ExpiresAt == nil || !updated.ExpiresAt.Equal(restoredExpiry) || updated.State != "disabled" {
+		t.Fatalf("restored expiry must preserve disabled status: %d %s", response.Code, response.Body.String())
+	}
+
+	response = f.request(t, http.MethodPatch, path, map[string]any{"version": updated.Version, "expires_at": nil})
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &updated) != nil || updated.ExpiresAt != nil || updated.State != "disabled" {
+		t.Fatalf("expiry can be made permanent again without changing status: %d %s", response.Code, response.Body.String())
+	}
+
 	expired := f.create(t, " expired", map[string]any{"expires_at": before.Add(-time.Hour)})
 	response = f.request(t, http.MethodPatch, fmt.Sprintf("/api/memories/%d", expired.ID), map[string]any{"version": expired.Version, "expires_at": nil})
 	var revived db.MemoryEntry

@@ -3228,5 +3228,8 @@
   "Could not load MCP servers and agents.": "MCP sunucuları ve ajanlar yüklenemedi.",
   "Could not load agent visibility. Retry before changing permissions.": "Ajan izinleri yüklenemedi. İzinleri değiştirmeden önce yeniden deneyin.",
   "Loading visibility…": "İzinler yükleniyor…",
-  "Allow {agent} to use {server}": "{agent} ajanının {server} kullanmasına izin ver"
+  "Allow {agent} to use {server}": "{agent} ajanının {server} kullanmasına izin ver",
+  "Set expiry": "Son kullanma tarihini ayarla",
+  "Expiry (local time)": "Son kullanma tarihi (yerel saat)",
+  "You can turn Never expire off at any time. Save applies expiry changes; Close discards them. New entries with a blank date otherwise use the default retention.": "Süresiz seçeneğini istediğiniz zaman kapatabilirsiniz. Kaydet değişiklikleri uygular; Kapat bunları iptal eder. Yeni kayıtlarda boş tarih, varsayılan saklama süresini kullanır."
 }
