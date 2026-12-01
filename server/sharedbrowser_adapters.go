@@ -113,7 +113,7 @@ func browserMCPLaunchOptions(m *db.MCPServer) (sharedBrowserLaunchOptions, error
 	return out, nil
 }
 
-// All MCPs visible to a run must attach to the same engine and profile. Prefer
+// All configured MCPs must attach to the same engine and profile. Prefer
 // the explicitly configured cloak engine, then the stock browser. Otherwise
 // processing the second MCP could restart the first MCP's live browser.
 func sharedBrowserRunOptions(servers []*db.MCPServer) (sharedBrowserLaunchOptions, error) {

@@ -89,13 +89,10 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 			var browserLaunch sharedBrowserLaunchOptions
 			var browserLaunchErr error
 			if browser != nil {
-				var visibleBrowsers []*db.MCPServer
-				for _, m := range all {
-					if m.Enabled && (want[m.ID] || gated[m.Name]) && isSharedBrowserMCP(m) {
-						visibleBrowsers = append(visibleBrowsers, m)
-					}
-				}
-				browserLaunch, browserLaunchErr = sharedBrowserRunOptions(visibleBrowsers)
+				// The engine and recording proxy are server-owned, like the live
+				// view's Start action. Agent visibility still gates connections below;
+				// it must not reset the browser or drop capture during an agent handoff.
+				browserLaunch, browserLaunchErr = sharedBrowserRunOptions(all)
 				if browserLaunchErr != nil {
 					logSharedBrowserFallback(browserLaunchErr)
 				}
