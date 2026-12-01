@@ -1,0 +1,128 @@
+name: Validate and package ARTEX memory and browser completion
+on:
+  push:
+    branches: [codex/local-cutover-20261130]
+    paths: ['.github/workflows/memory-browser-completion.yml']
+permissions:
+  contents: read
+env:
+  CANDIDATE: a6981f6cafcaa1c51138e1b77af11c2bac011cbd
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: hexsen929/ARTEX
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Verify types, translations and frontend regression suites
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npx --no-install tsc --noEmit
+          for check in polling replay upload traffic-stream sse auth tamper-hooks i18n navigation chat-filter bash openai-compatible; do npm run "test:$check"; done
+          npm run build:static
+      - name: Install browser fixture runtime in CI only
+        run: |
+          npm install --prefix "$RUNNER_TEMP/artex-ui-tools" --no-package-lock --no-audit --no-fund playwright@1.58.2
+          "$RUNNER_TEMP/artex-ui-tools/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Verify responsive layouts and MCP interactions with synthetic APIs
+        working-directory: web
+        run: ARTEX_UI_PLAYWRIGHT="$RUNNER_TEMP/artex-ui-tools/package.json" node scripts/layout-smoke.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: memory-browser-layout-verification
+          path: web/ui-artifacts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: memory-browser-web-dist
+          path: web/out
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['postgres:16-alpine', 'postgres:18-alpine']
+    services:
+      postgres:
+        image: ${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: artex
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: artextest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U artex"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ARTEX_PG_DSN: postgres://artex:testpass@localhost:5432/artextest?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: hexsen929/ARTEX
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Build and vet the exact candidate
+        run: |
+          go build ./...
+          go vet ./...
+      - name: Memory API, retention, deletion and shared-browser regressions
+        run: go test -count=1 -p 1 ./db ./server -run 'Memory|SharedBrowser'
+      - name: Race check memory and shared-browser paths on a fresh database
+        env:
+          ARTEX_PG_DSN: postgres://artex:testpass@localhost:5432/artextest_race?sslmode=disable
+        run: go test -race -count=1 -p 1 ./db ./server -run 'Memory|SharedBrowser'
+  package:
+    needs: [web, backend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: hexsen929/ARTEX
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: memory-browser-web-dist
+          path: server/webui/dist
+      - name: Build verified macOS ARM64 update
+        env:
+          ARTEX_BUILD_VERSION: 2.4.25-baarai.browser-memory.20261201.a6981f6c
+          ARTEX_REVISION: ${{ env.CANDIDATE }}
+          ARTEX_SKIP_FRONTEND: '1'
+          ARTEX_SKIP_NPM_CI: '1'
+          ARTEX_COMPRESS: '0'
+          ARTEX_PACKAGE: '1'
+        run: |
+          git rev-parse HEAD > dist-commit
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          ./build.sh --target darwin/arm64
+          cp dist-commit dist/SOURCE_COMMIT
+          git rev-parse HEAD^{tree} > dist/SOURCE_TREE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: artex-memory-browser-darwin-arm64
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS
+            dist/SOURCE_COMMIT
+            dist/SOURCE_TREE
