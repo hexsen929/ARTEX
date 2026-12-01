@@ -86,6 +86,20 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 			mcpIDs, _ := pg.AgentVisible(a.ID, "mcp")
 			want := idSet(mcpIDs)
 			all, _ := pg.ListMCP()
+			var browserLaunch sharedBrowserLaunchOptions
+			var browserLaunchErr error
+			if browser != nil {
+				var visibleBrowsers []*db.MCPServer
+				for _, m := range all {
+					if m.Enabled && (want[m.ID] || gated[m.Name]) && isSharedBrowserMCP(m) {
+						visibleBrowsers = append(visibleBrowsers, m)
+					}
+				}
+				browserLaunch, browserLaunchErr = sharedBrowserRunOptions(visibleBrowsers)
+				if browserLaunchErr != nil {
+					logSharedBrowserFallback(browserLaunchErr)
+				}
+			}
 			for _, m := range all {
 				if !m.Enabled {
 					continue
@@ -98,9 +112,9 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 				// The browser MCP drives the shared browser the operator can watch and
 				// take over, instead of a private headless one (sharedbrowser.go).
 				dial, shared := m, false
-				if browser != nil && isSharedBrowserMCP(m) {
+				if browser != nil && browserLaunchErr == nil && isSharedBrowserMCP(m) {
 					var revoke func()
-					dial, shared, revoke = prepareSharedBrowserMCP(ctx, browser, m, browserRunInfo, browserHolder)
+					dial, shared, revoke = prepareSharedBrowserMCP(ctx, browser, m, browserRunInfo, browserHolder, browserLaunch)
 					if revoke != nil {
 						browserRevokes = append(browserRevokes, revoke)
 					}

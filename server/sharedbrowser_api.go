@@ -59,20 +59,19 @@ func (s *Server) browserStart(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	proxy, caCertPath := "", ""
+	var launch sharedBrowserLaunchOptions
 	if s.m != nil && s.m.pg != nil {
 		if servers, err := s.m.pg.ListMCP(); err == nil {
-			for _, m := range servers {
-				if isSharedBrowserMCP(m) {
-					proxy, caCertPath = browserMCPProxy(jsonStrSlice(m.Args), jsonStrMap(m.Env))
-					break
-				}
+			launch, err = sharedBrowserRunOptions(servers)
+			if err != nil {
+				writeErr(w, 500, err.Error())
+				return
 			}
 		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	if err := s.browser.Ensure(ctx, scope, proxy, caCertPath, ""); err != nil {
+	if err := s.browser.ensureWithLaunch(ctx, scope, launch, ""); err != nil {
 		writeErr(w, 500, "start the shared browser: "+err.Error())
 		return
 	}
