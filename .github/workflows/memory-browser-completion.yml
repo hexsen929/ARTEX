@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: ed1ff663c89759c289a94e5bcca441be877b77a0
+  CANDIDATE: 6e68e8547a87d99d4fc9e1ef5b0c21acc5419374
 jobs:
   web:
     runs-on: ubuntu-24.04
@@ -106,7 +106,7 @@ jobs:
           path: server/webui/dist
       - name: Build verified macOS ARM64 update
         env:
-          ARTEX_BUILD_VERSION: 2.4.25-baarai.memory-edit.20261202.ed1ff663
+          ARTEX_BUILD_VERSION: 2.4.25-baarai.memory-edit.20261202.6e68e854
           ARTEX_REVISION: ${{ env.CANDIDATE }}
           ARTEX_SKIP_FRONTEND: '1'
           ARTEX_SKIP_NPM_CI: '1'
