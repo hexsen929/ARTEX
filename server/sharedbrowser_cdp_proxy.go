@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -180,12 +181,31 @@ func (p *cdpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *cdpProxy) handleWS(w http.ResponseWriter, r *http.Request, token, holder string, conn *cdpConn) {
+	attachCtx, cancelAttach := context.WithTimeout(r.Context(), 10*time.Second)
+	attached, err := conn.Call(attachCtx, "", "Target.attachToBrowserTarget", nil)
+	cancelAttach()
+	var browserSession struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err != nil || json.Unmarshal(attached, &browserSession) != nil || browserSession.SessionID == "" {
+		http.Error(w, "cannot create an isolated browser CDP session", http.StatusBadGateway)
+		return
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, _ = conn.Call(ctx, "", "Target.detachFromTarget", map[string]any{"sessionId": browserSession.SessionID})
+	}()
+	client := newCDPClientSession(browserSession.SessionID)
 	ws, err := p.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer ws.Close()
 	ws.SetReadLimit(32 << 20)
+	forwardCtx, cancelForward := context.WithCancel(r.Context())
+	defer cancelForward()
+	pending := make(chan struct{}, 128)
 
 	evCh, unsub := conn.SubscribeRawEvents()
 	defer unsub()
@@ -211,7 +231,14 @@ func (p *cdpProxy) handleWS(w http.ResponseWriter, r *http.Request, token, holde
 				if !ok {
 					return
 				}
-				if writeText(ev) != nil {
+				routed := client.event(ev)
+				if len(routed) == 0 {
+					continue
+				}
+				if trace := p.b.cfg.TraceCDP; trace != nil {
+					trace(browserSession.SessionID, "event", routed)
+				}
+				if writeText(routed) != nil {
 					return
 				}
 			}
@@ -237,14 +264,43 @@ func (p *cdpProxy) handleWS(w http.ResponseWriter, r *http.Request, token, holde
 		if opActive || leaseBlocked {
 			return
 		}
-		reply, err := conn.ForwardRaw(r.Context(), msg)
+		routed, root, method, err := client.command(msg)
 		if err != nil {
 			return
 		}
-		if len(reply) > 0 {
-			if writeText(reply) != nil {
+		if trace := p.b.cfg.TraceCDP; trace != nil {
+			trace(browserSession.SessionID, "command", msg)
+		}
+		select {
+		case pending <- struct{}{}:
+		default:
+			return // bound outstanding requests from any one MCP connection
+		}
+		wait, err := conn.startForwardRaw(routed)
+		if err != nil {
+			<-pending
+			return
+		}
+		if wait == nil {
+			<-pending
+			continue
+		}
+		go func(root bool, method string, wait func(context.Context) ([]byte, error)) {
+			defer func() { <-pending }()
+			reply, err := wait(forwardCtx)
+			if err != nil {
+				_ = ws.Close()
 				return
 			}
-		}
+			if len(reply) > 0 {
+				reply = client.reply(reply, root, method)
+				if trace := p.b.cfg.TraceCDP; trace != nil {
+					trace(browserSession.SessionID, "reply:"+method, reply)
+				}
+				if writeText(reply) != nil {
+					_ = ws.Close()
+				}
+			}
+		}(root, method, wait)
 	}
 }

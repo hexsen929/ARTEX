@@ -230,6 +230,17 @@ func (c *cdpConn) SubscribeRawEvents() (<-chan json.RawMessage, func()) {
 // with a remapped internal ID, returning the raw reply JSON with the client's
 // original ID restored.
 func (c *cdpConn) ForwardRaw(ctx context.Context, clientFrame []byte) ([]byte, error) {
+	wait, err := c.startForwardRaw(clientFrame)
+	if err != nil || wait == nil {
+		return nil, err
+	}
+	return wait(ctx)
+}
+
+// startForwardRaw writes in the caller's receive order, then lets the proxy wait
+// for replies independently. Page.navigate may need a later Fetch.continueRequest
+// on the same socket before it can reply; serial request/reply forwarding hangs.
+func (c *cdpConn) startForwardRaw(clientFrame []byte) (func(context.Context) ([]byte, error), error) {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(clientFrame, &envelope); err != nil {
 		return nil, fmt.Errorf("invalid CDP JSON: %w", err)
@@ -269,23 +280,25 @@ func (c *cdpConn) ForwardRaw(ctx context.Context, clientFrame []byte) ([]byte, e
 		c.mu.Unlock()
 		return nil, err
 	}
-	select {
-	case reply, ok := <-ch:
-		if !ok || len(reply) == 0 {
-			return nil, errCDPClosed
+	return func(ctx context.Context) ([]byte, error) {
+		select {
+		case reply, ok := <-ch:
+			if !ok || len(reply) == 0 {
+				return nil, errCDPClosed
+			}
+			var repEnv map[string]json.RawMessage
+			if err := json.Unmarshal(reply, &repEnv); err != nil {
+				return reply, nil
+			}
+			repEnv["id"] = origID
+			return json.Marshal(repEnv)
+		case <-ctx.Done():
+			c.mu.Lock()
+			delete(c.rawWaiter, internalID)
+			c.mu.Unlock()
+			return nil, ctx.Err()
 		}
-		var repEnv map[string]json.RawMessage
-		if err := json.Unmarshal(reply, &repEnv); err != nil {
-			return reply, nil
-		}
-		repEnv["id"] = origID
-		return json.Marshal(repEnv)
-	case <-ctx.Done():
-		c.mu.Lock()
-		delete(c.rawWaiter, internalID)
-		c.mu.Unlock()
-		return nil, ctx.Err()
-	}
+	}, nil
 }
 
 func (c *cdpConn) shutdown() {

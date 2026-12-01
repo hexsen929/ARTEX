@@ -246,7 +246,13 @@ worker remains confined to the intent it claimed.
 - **Opt-in shared browser with live view and take-over** (Function → Browser): disabled by default
   (each agent run launches its own private headless browser). Opt in with `-shared-browser` or
   `ARTEX_SHARED_BROWSER=true` to view the browser live and intervene on CAPTCHAs, email/SMS codes, 2FA,
-  or logins. No anti-bot stealth flags (`AutomationControlled` or `HeadlessChrome` user-agent rewriting)
+  or logins. Supported local MCPs are `browser` and `browser-cloak` (Playwright MCP),
+  `js-reverse` (`js-reverse-mcp`), and `jshook` (`@jshookmcp/jshook`). All adapters in a run use the
+  same scoped browser; an enabled `browser-cloak` retains its configured Chromium executable and
+  launch flags. JS Reverse's CDP discovery and JSHook's nested launch/connect/cleanup paths are
+  adapted per process without editing their installed packages or saved MCP rows. A missing stock
+  `playwright-mcp` command can reuse an already cached `@playwright/mcp` through `npx --offline --no-install`.
+  No additional anti-bot stealth flags (`AutomationControlled` or `HeadlessChrome` user-agent rewriting)
   are applied: when a human verification challenge appears, acting tools are refused and the agent hands
   off via `ask_operator`; press **Take over**, complete it in the view, and **Hand back** so the agent
   continues in the same tab (an idle operator lock or `ask_operator` hold expires automatically after

@@ -19,14 +19,9 @@ const sharedBrowserToolNote = "\nThis browser is shared with the human operator,
 	"At a CAPTCHA, a \"verify you are human\" page, an email/SMS code or a 2FA prompt: do not try to solve or bypass it; " +
 	"call ask_operator (attach a screenshot) and the operator completes it in this same browser, then continue after their reply."
 
-// isSharedBrowserMCP reports whether an MCP row is the browser MCP the shared
-// browser takes over: the seeded "browser" server running Playwright MCP.
+// isSharedBrowserMCP identifies an explicitly supported local browser adapter.
 func isSharedBrowserMCP(m *db.MCPServer) bool {
-	if m == nil || m.Name != browserMCPName || m.Transport != "stdio" {
-		return false
-	}
-	line := m.Command + " " + strings.Join(jsonStrSlice(m.Args), " ")
-	return strings.Contains(line, "playwright-mcp") || strings.Contains(line, "@playwright/mcp")
+	return browserMCPAdapter(m) != ""
 }
 
 // browserMCPProxy reads the proxy that syncBrowserMCPProxy put on the row, and
@@ -129,14 +124,37 @@ func sanitizeProfileScope(in string) string {
 // operator control, the one-run-at-a-time lease, and the CAPTCHA handoff.
 type sharedBrowserTool struct {
 	actool.CoreTool
-	b      *sharedBrowser
-	holder string
-	label  string
+	b        *sharedBrowser
+	holder   string
+	label    string
+	adapter  sharedBrowserAdapter
+	endpoint string
+}
+
+func newSharedBrowserTool(core actool.CoreTool, b *sharedBrowser, m *db.MCPServer, holder, label string) *sharedBrowserTool {
+	return &sharedBrowserTool{CoreTool: core, b: b, holder: holder, label: label,
+		adapter: browserMCPAdapter(m), endpoint: jsonStrMap(m.Env)["ARTEX_SHARED_BROWSER_CDP_ENDPOINT"]}
 }
 
 func (t *sharedBrowserTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
-	if refusal := t.b.AgentGate(ctx, t.holder, t.label, t.Name()); refusal != "" {
+	name := t.Name()
+	if strings.HasSuffix(name, "__call_tool") || name == "call_tool" {
+		var dispatch struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(in, &dispatch) == nil && dispatch.Name != "" {
+			name = dispatch.Name
+		}
+	}
+	if refusal := t.b.AgentGate(ctx, t.holder, t.label, name); refusal != "" {
 		return actool.Errorf(refusal), nil
+	}
+	if t.adapter == sharedBrowserJSHook {
+		var err error
+		in, err = sharedBrowserJSHookInput(t.Name(), in, t.endpoint)
+		if err != nil {
+			return actool.Errorf("cannot bind JSHook to the shared browser: " + err.Error()), nil
+		}
 	}
 	return t.CoreTool.Call(ctx, in, tc)
 }
@@ -151,11 +169,9 @@ func (t *sharedBrowserTool) AcceptsRawInput() bool {
 // isolated task/session profile, issues a per-run authenticated CDP proxy token,
 // and returns a copy of the MCP row pointed at that authenticated endpoint plus
 // a revoke callback for cleanup. ok is false when the browser could not start.
-func prepareSharedBrowserMCP(ctx context.Context, b *sharedBrowser, m *db.MCPServer, ri agent.RunInfo, holder string) (*db.MCPServer, bool, func()) {
-	args := jsonStrSlice(m.Args)
-	proxy, caCertPath := browserMCPProxy(args, jsonStrMap(m.Env))
+func prepareSharedBrowserMCP(ctx context.Context, b *sharedBrowser, m *db.MCPServer, ri agent.RunInfo, holder string, launch sharedBrowserLaunchOptions) (*db.MCPServer, bool, func()) {
 	scope := browserProfileScope(ri)
-	if err := b.Ensure(ctx, scope, proxy, caCertPath, holder); err != nil {
+	if err := b.ensureWithLaunch(ctx, scope, launch, holder); err != nil {
 		logSharedBrowserFallback(err)
 		return m, false, nil
 	}
@@ -164,9 +180,16 @@ func prepareSharedBrowserMCP(ctx context.Context, b *sharedBrowser, m *db.MCPSer
 		logSharedBrowserFallback(err)
 		return m, false, nil
 	}
-	cp := *m
-	cp.Args = encodeJSON(sharedBrowserMCPArgs(args, endpoint))
-	return &cp, true, revoke
+	b.mu.Lock()
+	executable := b.executable
+	b.mu.Unlock()
+	cp, err := sharedBrowserAdapterConfig(m, endpoint, executable)
+	if err != nil {
+		revoke()
+		logSharedBrowserFallback(err)
+		return m, false, nil
+	}
+	return cp, true, revoke
 }
 
 // logSharedBrowserFallback logs a failed shared-browser start once per distinct

@@ -28,7 +28,8 @@ func connectMCP(ctx context.Context, m *db.MCPServer, priv ExecPrivilege) (mcpCl
 			return nil, fmt.Errorf("stdio transport is missing a command")
 		}
 		// The stdio command runs as the executor identity (see execpriv.go).
-		command, args, err := execDropCommand(priv, m.Command, jsonStrSlice(m.Args))
+		mcpCommand, mcpArgs := browserMCPCommand(m)
+		command, args, err := execDropCommand(priv, mcpCommand, mcpArgs)
 		if err != nil {
 			return nil, err
 		}

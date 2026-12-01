@@ -86,6 +86,17 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 			mcpIDs, _ := pg.AgentVisible(a.ID, "mcp")
 			want := idSet(mcpIDs)
 			all, _ := pg.ListMCP()
+			var browserLaunch sharedBrowserLaunchOptions
+			var browserLaunchErr error
+			if browser != nil {
+				// The engine and recording proxy are server-owned, like the live
+				// view's Start action. Agent visibility still gates connections below;
+				// it must not reset the browser or drop capture during an agent handoff.
+				browserLaunch, browserLaunchErr = sharedBrowserRunOptions(all)
+				if browserLaunchErr != nil {
+					logSharedBrowserFallback(browserLaunchErr)
+				}
+			}
 			for _, m := range all {
 				if !m.Enabled {
 					continue
@@ -98,9 +109,9 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 				// The browser MCP drives the shared browser the operator can watch and
 				// take over, instead of a private headless one (sharedbrowser.go).
 				dial, shared := m, false
-				if browser != nil && isSharedBrowserMCP(m) {
+				if browser != nil && browserLaunchErr == nil && isSharedBrowserMCP(m) {
 					var revoke func()
-					dial, shared, revoke = prepareSharedBrowserMCP(ctx, browser, m, browserRunInfo, browserHolder)
+					dial, shared, revoke = prepareSharedBrowserMCP(ctx, browser, m, browserRunInfo, browserHolder, browserLaunch)
 					if revoke != nil {
 						browserRevokes = append(browserRevokes, revoke)
 					}
@@ -128,7 +139,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 					tool := t
 					if shared {
 						desc += sharedBrowserToolNote
-						tool = &sharedBrowserTool{CoreTool: t, b: browser, holder: browserHolder, label: browserLabel}
+						tool = newSharedBrowserTool(t, browser, dial, browserHolder, browserLabel)
 					}
 					extra = append(extra, agent.DecorateTool(tool, desc, nil))
 					allNames = append(allNames, t.Name())

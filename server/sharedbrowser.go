@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,6 +80,9 @@ type sharedBrowserConfig struct {
 	OperatorLockTimeout time.Duration
 	// Now overrides the clock in tests; nil uses time.Now.
 	Now func() time.Time
+	// TraceCDP observes proxied frames in disposable integration fixtures only.
+	// Production leaves this nil, so page/protocol data is never logged here.
+	TraceCDP func(client, direction string, frame json.RawMessage)
 }
 
 // sbPage is one open tab as the server tracks it.
@@ -143,6 +147,8 @@ type sharedBrowser struct {
 	profileScope string // isolated per-task / per-session scope
 	proxy        string
 	caSPKI       string // SHA-256 base64 SPKI pin of ARTEX's recording CA
+	executable   string // actual running engine; also used by the JSHook adapter
+	launchConfig sharedBrowserLaunchOptions
 	lastErr      string
 
 	pages    map[string]*sbPage
@@ -340,6 +346,11 @@ func sharedBrowserArgs(profileDir, proxy, caSPKI, goos string) []string {
 // Ensure starts the browser for the given isolated profile scope (task or
 // session), or restarts it when the scope, proxy, or capture CA pin changed.
 func (b *sharedBrowser) Ensure(ctx context.Context, scope, proxy, caCertPath, holder string) error {
+	return b.ensureWithLaunch(ctx, scope, sharedBrowserLaunchOptions{Proxy: proxy, CACertPath: caCertPath}, holder)
+}
+
+func (b *sharedBrowser) ensureWithLaunch(ctx context.Context, scope string, launch sharedBrowserLaunchOptions, holder string) error {
+	proxy, caCertPath := launch.Proxy, launch.CACertPath
 	scope = sanitizeProfileScope(scope)
 	var caSPKI string
 	if proxy != "" && caCertPath != "" {
@@ -357,7 +368,8 @@ func (b *sharedBrowser) Ensure(ctx context.Context, scope, proxy, caCertPath, ho
 	b.mu.Lock()
 	now := b.now()
 	running := b.conn != nil
-	same := b.profileScope == scope && b.proxy == proxy && b.caSPKI == caSPKI
+	same := b.profileScope == scope && b.proxy == proxy && b.caSPKI == caSPKI &&
+		b.launchConfig.Executable == launch.Executable && slices.Equal(b.launchConfig.Args, launch.Args)
 	busyOther := running && !same && (b.operatorActiveLocked(now) || (b.lease.holder != "" && b.lease.holder != holder && b.lease.activeLocked(now)))
 	otherLabel := b.lease.label
 	b.mu.Unlock()
@@ -374,7 +386,7 @@ func (b *sharedBrowser) Ensure(ctx context.Context, scope, proxy, caCertPath, ho
 		log.Printf("[browser] profile/proxy changed (%s -> %s); restarting shared browser", b.profileScope, scope)
 		b.stopLocked()
 	}
-	err := b.launch(ctx, scope, proxy, caSPKI)
+	err := b.launch(ctx, scope, proxy, caSPKI, launch)
 	b.mu.Lock()
 	if err != nil {
 		b.lastErr = err.Error()
@@ -405,8 +417,11 @@ func (b *sharedBrowser) IssueMCPEndpoint(holder string) (endpoint string, revoke
 	return ep, rev, nil
 }
 
-func (b *sharedBrowser) launch(ctx context.Context, scope, proxy, caSPKI string) error {
-	exe := b.cfg.Executable
+func (b *sharedBrowser) launch(ctx context.Context, scope, proxy, caSPKI string, launch sharedBrowserLaunchOptions) error {
+	exe := launch.Executable
+	if exe == "" {
+		exe = b.cfg.Executable
+	}
 	if exe == "" {
 		var err error
 		if exe, err = findChromium(); err != nil {
@@ -419,6 +434,8 @@ func (b *sharedBrowser) launch(ctx context.Context, scope, proxy, caSPKI string)
 	}
 
 	args := sharedBrowserArgs(profileDir, proxy, caSPKI, runtime.GOOS)
+	// Keep about:blank last; additional configured flags precede the page URL.
+	args = append(append(args[:len(args)-1], sharedBrowserExtraArgs(launch.Args)...), "about:blank")
 	cmd := exec.Command(exe, args...)
 	cmd.Env = agentProcessEnv(b.cfg.Priv)
 	applyExecCredential(cmd, b.cfg.Priv) // after Env: runs as the executor, HOME in its home
@@ -435,6 +452,7 @@ func (b *sharedBrowser) launch(ctx context.Context, scope, proxy, caSPKI string)
 
 	b.mu.Lock()
 	b.cmd, b.conn, b.profileScope, b.proxy, b.caSPKI = cmd, conn, scope, proxy, caSPKI
+	b.executable, b.launchConfig = exe, launch
 	b.pages = map[string]*sbPage{}
 	b.sessions = map[string]string{}
 	b.captcha = map[string]sbCaptcha{}
@@ -1147,7 +1165,7 @@ func (b *sharedBrowser) UsedRecentlyBy(holder string) bool {
 	return b.conn != nil && b.lease.holder == holder && b.lease.activeLocked(b.now())
 }
 
-// browserToolIsReadOnly lists the Playwright MCP tools that only observe. Anything
+// browserToolIsReadOnly lists browser MCP tools that only observe. Anything
 // else (click, type, navigate, evaluate, run_code, file upload, …) acts on the page.
 func browserToolIsReadOnly(tool string) bool {
 	name := tool
@@ -1156,7 +1174,13 @@ func browserToolIsReadOnly(tool string) bool {
 	}
 	switch name {
 	case "browser_snapshot", "browser_take_screenshot", "browser_console_messages",
-		"browser_network_requests", "browser_wait_for", "browser_tabs":
+		"browser_network_requests", "browser_wait_for", "browser_tabs",
+		"list_pages", "take_snapshot", "take_screenshot", "list_console_messages", "get_console_message",
+		"list_network_requests", "get_network_request", "get_request_initiator", "list_scripts",
+		"get_script_source", "search_in_sources", "get_paused_info", "list_frames",
+		"browser_status", "browser_list_tabs", "browser_list_cdp_targets", "browser_list_workers",
+		"browser_worker_scripts", "page_screenshot", "network_get_status", "network_get_requests",
+		"network_get_response_body", "search_tools", "list_extension_workflows":
 		return true
 	}
 	return false
