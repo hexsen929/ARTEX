@@ -150,6 +150,7 @@ try {
   await page.getByText("sy***", { exact: true }).waitFor();
   await page.getByRole("tab", { name: "Host topology", exact: true }).click();
   await page.getByRole("button", { name: "View host host-12.example", exact: true }).click();
+  await page.getByRole("tab", { name: "Shell sessions", exact: true }).click();
   await page.getByText("Filtered by selected host", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Show all sessions", exact: true }).click();
   await chooseTask("99");
