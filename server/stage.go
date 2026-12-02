@@ -181,6 +181,19 @@ func (s *Server) stageCreate(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "task_id 必须为正整数")
 			return
 		}
+		if s.m == nil || s.m.pg == nil {
+			writeErr(w, 503, "任务数据库未就绪")
+			return
+		}
+		var live bool
+		if err := s.m.pg.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND deleted_at IS NULL)`, id).Scan(&live); err != nil {
+			writeErr(w, 500, "读取投递任务范围失败")
+			return
+		}
+		if !live {
+			writeErr(w, 404, "当前任务不可用")
+			return
+		}
 		done, err := s.beginIntranetTaskOperation(id)
 		if err != nil {
 			writeErr(w, 409, err.Error())
@@ -217,11 +230,39 @@ func (s *Server) stageCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) stageList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if s.stage == nil {
-		writeJSON(w, 200, []stage.Entry{})
+		writeJSON(w, 200, []map[string]any{})
 		return
 	}
-	writeJSON(w, 200, s.stage.List())
+	taskID, scopeErr := s.intranetWorkspaceScope(r, false)
+	if scopeErr != nil {
+		writeIntranetScopeError(w, scopeErr)
+		return
+	}
+	writeJSON(w, 200, stageEntriesForTask(s.stage.List(), taskID))
+}
+
+func stageEntriesForTask(entries []stage.Entry, taskID int64) []map[string]any {
+	out := make([]map[string]any, 0, len(entries))
+	for _, entry := range entries {
+		if taskID > 0 && entry.TaskID != strconv.FormatInt(taskID, 10) {
+			continue
+		}
+		// The token is a bearer credential. Listing metadata must not turn it
+		// into a reusable download URL; stage_create returns the token only to
+		// the caller that requested this specific upload.
+		out = append(out, stageEntryMetadata(entry))
+	}
+	return out
+}
+
+func stageEntryMetadata(entry stage.Entry) map[string]any {
+	return map[string]any{
+		"name": entry.Name, "size": entry.Size, "expires_at": entry.ExpiresAt,
+		"one_shot": entry.OneShot, "task_id": entry.TaskID, "hits": entry.Hits,
+		"bytes_served": entry.Bytes, "created_at": entry.CreatedAt,
+	}
 }
 
 func (s *Server) stageDelete(w http.ResponseWriter, r *http.Request) {

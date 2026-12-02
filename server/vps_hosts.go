@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -100,6 +101,7 @@ func (s *Server) registerVPSRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/vps/{id}", s.deleteVPSHost)
 	mux.HandleFunc("POST /api/vps/{id}/check", s.checkVPSHost)
 	mux.HandleFunc("POST /api/vps/{id}/exec", s.execVPSHost)
+	mux.HandleFunc("POST /api/vps/{id}/use-egress", s.useVPSEgress)
 }
 func (s *Server) listVPSHosts(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.m.pg.QueryContext(r.Context(), `SELECT `+vpsColumns+` FROM vps_hosts ORDER BY id LIMIT 128`)
@@ -367,4 +369,71 @@ func (s *Server) execVPSHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, out)
+}
+
+// useVPSEgress selects a registered SOCKS endpoint without exposing its saved
+// password to the browser. The explicit version prevents a stale row from
+// selecting an edited destination. A managed pool must be disabled first.
+func (s *Server) useVPSEgress(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeErr(w, 400, "Invalid host ID")
+		return
+	}
+	var input struct {
+		Version int64 `json:"version"`
+	}
+	if !reportDecode(w, r, &input) {
+		return
+	}
+	if input.Version < 1 {
+		writeErr(w, 400, "A current host version is required")
+		return
+	}
+	if s.proxyPool != nil && s.proxyPool.Config().Enabled {
+		writeErr(w, 409, "Disable the managed proxy pool before selecting a registered SOCKS egress")
+		return
+	}
+	v, err := scanVPS(s.m.pg.QueryRowContext(r.Context(), `SELECT `+vpsColumns+` FROM vps_hosts WHERE id=$1`, id))
+	if err != nil {
+		extensionError(w, err)
+		return
+	}
+	if v.Version != input.Version {
+		extensionError(w, sql.ErrNoRows)
+		return
+	}
+	if !v.Enabled || v.Kind != "socks5" {
+		writeErr(w, 400, "An enabled SOCKS5 host is required")
+		return
+	}
+	password, err := s.m.pg.OpenControlSecret("vps_socks", v.socksPassword)
+	if err != nil {
+		writeErr(w, 500, "Cannot read the registered SOCKS credentials")
+		return
+	}
+	u := &url.URL{Scheme: "socks5", Host: net.JoinHostPort(v.Host, strconv.Itoa(v.Port))}
+	if v.SocksUser != "" || password != "" {
+		u.User = url.UserPassword(v.SocksUser, password)
+	}
+	before := s.m.GlobalProxy()
+	if err = s.m.SetGlobalProxy(u.String()); err != nil {
+		writeErr(w, 500, "Cannot apply the registered SOCKS egress")
+		return
+	}
+	if s.browser != nil {
+		s.browser.InvalidateProxy()
+	}
+	s.cfgMu.Lock()
+	cfg, on := s.llmCfg, s.llmOn
+	s.cfgMu.Unlock()
+	if on {
+		if err = s.applyLLM(cfg); err != nil {
+			_ = s.m.SetGlobalProxy(before)
+			_ = s.applyLLM(cfg)
+			writeErr(w, 500, "Cannot rebuild the task egress; previous global proxy restored")
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "id": v.ID, "global_proxy_set": true})
 }

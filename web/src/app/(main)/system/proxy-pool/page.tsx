@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -16,8 +17,8 @@ import { http } from "@/lib/api";
 type PoolNode = { id: string; name: string; type: string; server: string; port: number; country?: string; sticky_minutes: number; credentials_set: boolean; disabled: boolean };
 type PoolSettings = { enabled: boolean; auto: boolean; mihomo_path: string; health_url: string; health_interval_seconds: number; health_timeout_ms: number; rotate_seconds: number; exhaustion: string };
 type PoolResponse = {
-  config: PoolSettings & { pinned_id?: string; nodes: PoolNode[]; subscriptions: { id: string; name: string; url_set: boolean }[] };
-  status: { requested_enabled: boolean; enabled: boolean; auto: boolean; state: string; error?: string; current_id?: string; pinned_id?: string; health: { id: string; checked_at?: string; healthy: boolean; delay_ms: number; failures: number }[] };
+  config: PoolSettings & { pinned_id?: string; legacy_imported?: boolean; nodes: PoolNode[]; subscriptions: { id: string; name: string; url_set: boolean }[] };
+  status: { requested_enabled: boolean; enabled: boolean; auto: boolean; backend?: string; state: string; error?: string; current_id?: string; pinned_id?: string; health: { id: string; checked_at?: string; healthy: boolean; delay_ms: number; failures: number }[] };
 };
 
 const initialSettings: PoolSettings = { enabled: false, auto: false, mihomo_path: "", health_url: "https://www.gstatic.com/generate_204", health_interval_seconds: 60, health_timeout_ms: 5000, rotate_seconds: 0, exhaustion: "fail_closed" };
@@ -72,9 +73,11 @@ export default function ProxyPoolPage() {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-4 md:p-6" data-testid="proxy-pool-page">
       <div>
-        <h1 className="text-2xl font-semibold">{t("Managed proxy pool")}</h1>
-        <p className="text-muted-foreground mt-1 text-sm">{t("An optional local mihomo process manages task egress. The existing global proxy is restored when the pool is disabled.")}</p>
+        <h1 className="text-2xl font-semibold">{t("HTTP / SOCKS proxy pool")}</h1>
+        <p className="text-muted-foreground mt-1 text-sm">{t("Manage HTTP, HTTPS and SOCKS5 exits without another proxy engine. SS, Trojan and VLESS nodes use an installed mihomo. Disabling the pool restores your single global proxy.")}</p>
+        <Link href="/system/settings#global-proxy" className="mt-2 inline-block text-sm text-primary hover:underline">{t("Open single global proxy settings")}</Link>
       </div>
+      {pool?.config.legacy_imported && <p role="status" className="rounded-md border p-3 text-sm" data-testid="proxy-pool-legacy-imported">{t("Your previous HTTP / SOCKS proxy list has been carried over. Existing disabled states are preserved.")}</p>}
       {error && <div role="alert" className="border-destructive/50 text-destructive rounded-md border p-3 text-sm">{error}</div>}
 
       <Card>
@@ -85,6 +88,7 @@ export default function ProxyPoolPage() {
         <CardContent className="space-y-4">
           {pool?.status.error && <p role="alert" className="text-destructive text-sm">{pool.status.error}</p>}
           <p className="text-muted-foreground text-sm">{t("Healthy nodes")}: {pool?.status.health.filter((h) => h.healthy).length ?? 0} / {pool?.config.nodes.filter((n) => !n.disabled).length ?? 0} · {t("Current node")}: {pool?.config.nodes.find((n) => n.id === pool.status.current_id)?.name ?? "—"}</p>
+          {pool?.status.backend && <p className="text-muted-foreground text-xs">{pool.status.backend === "native" ? t("HTTP / SOCKS runtime: built in") : t("Proxy runtime: mihomo")}</p>}
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" disabled={busy || !running} onClick={() => control("check")} data-testid="proxy-pool-check">{t("Check proxy health")}</Button>
             <Button variant="outline" disabled={busy || !running || !!pool?.status.pinned_id} onClick={() => control("rotate")} data-testid="proxy-pool-rotate">{t("Rotate proxy")}</Button>
@@ -95,7 +99,7 @@ export default function ProxyPoolPage() {
       </Card>
 
       <Card>
-        <CardHeader><CardTitle>{t("Proxy pool settings")}</CardTitle><CardDescription>{t("Supply an installed mihomo executable. Saving settings never downloads executables or changes the system proxy.")}</CardDescription></CardHeader>
+        <CardHeader><CardTitle>{t("Proxy pool settings")}</CardTitle><CardDescription>{t("Leave mihomo empty for HTTP, HTTPS and SOCKS5 nodes. Other protocols require an installed executable. Saving never changes the macOS system proxy.")}</CardDescription></CardHeader>
         <CardContent>
           <form className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); void mutate("/config", settings, "PUT", true); }}>
             <div className="flex items-center justify-between gap-3 rounded-md border p-3"><Label htmlFor="pool-enabled">{t("Enable managed proxy pool")}</Label><Switch id="pool-enabled" data-testid="proxy-pool-enable" checked={settings.enabled} onCheckedChange={(enabled) => setSettings({ ...settings, enabled })} disabled={busy} /></div>
@@ -152,7 +156,7 @@ export default function ProxyPoolPage() {
             const pinned = pool.status.pinned_id === node.id;
             return <div key={node.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3" data-testid="proxy-pool-node">
               <div className="min-w-0 space-y-1"><p className="font-medium break-all">{node.name} {pool.status.current_id === node.id && <span className="text-primary text-xs">{t("Current node")}</span>}</p><p className="text-muted-foreground text-xs break-all">{node.type} · {node.server}:{node.port} {node.country ? `· ${node.country.toUpperCase()}` : ""} · {health?.checked_at ? health.healthy ? `${health.delay_ms} ms` : t("Unhealthy") : t("Not checked")}{pinned ? ` · ${t("Pinned")}` : ""}</p></div>
-              <div className="flex gap-2"><Button variant="outline" size="sm" disabled={busy || !running || node.disabled} onClick={() => control(pinned ? "unpin" : "pin", node.id)}>{pinned ? t("Unpin proxy node") : t("Pin proxy node")}</Button><Button variant="ghost" size="sm" disabled={busy} onClick={() => { if (window.confirm(t("Delete this proxy node?"))) void mutate(`/nodes/${encodeURIComponent(node.id)}`, undefined, "DELETE"); }}>{t("Delete node")}</Button></div>
+              <div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={busy} data-testid="proxy-pool-node-toggle" onClick={() => void mutate(`/nodes/${encodeURIComponent(node.id)}`, { disabled: !node.disabled }, "PUT")}>{node.disabled ? t("Enable proxy node") : t("Disable proxy node")}</Button><Button variant="outline" size="sm" disabled={busy || !running || (node.disabled && !pinned)} onClick={() => control(pinned ? "unpin" : "pin", node.id)}>{pinned ? t("Unpin proxy node") : t("Pin proxy node")}</Button><Button variant="ghost" size="sm" disabled={busy} onClick={() => { if (window.confirm(t("Delete this proxy node?"))) void mutate(`/nodes/${encodeURIComponent(node.id)}`, undefined, "DELETE"); }}>{t("Delete node")}</Button></div>
             </div>;
           })}
         </CardContent>

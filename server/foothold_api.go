@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,8 @@ func (s *Server) registerFootholdRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.footholdDeleteSession)
 	mux.HandleFunc("GET /api/tunnels", s.footholdListTunnels)
 	mux.HandleFunc("POST /api/tunnels/{id}/teardown", s.footholdTeardownTunnel)
+	mux.HandleFunc("GET /api/intranet/topology", s.intranetWorkspaceTopology)
+	mux.HandleFunc("GET /api/intranet/credentials", s.intranetWorkspaceCredentials)
 	mux.HandleFunc("GET /api/stage", s.stageList)
 	mux.HandleFunc("POST /api/stage", s.stageCreate)
 	mux.HandleFunc("DELETE /api/stage/{token}", s.stageDelete)
@@ -45,11 +48,22 @@ func sessionProjection(r *db.SessionRecord) map[string]any {
 		return nil
 	}
 	return map[string]any{
-		"id": r.ID, "kind": r.Kind, "host_asset_id": r.HostAssetID, "url": r.URL,
+		"id": r.ID, "kind": r.Kind, "host_asset_id": r.HostAssetID, "url": sessionPublicAddress(r.URL),
 		"lang": r.Lang, "status": r.Status, "created_by_task": r.CreatedByTask,
 		"created_by_intent": r.CreatedByIntent, "last_beat": r.LastBeat.Format(time.RFC3339),
 		"created_at": r.CreatedAt.Format(time.RFC3339),
 	}
+}
+
+// Session endpoints may carry credentials in userinfo, path or query. The
+// browser only needs the origin to identify the host; never return the reusable
+// webshell URL from the management API.
+func sessionPublicAddress(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
 }
 
 func (s *Server) footholdListSessions(w http.ResponseWriter, r *http.Request) {
@@ -59,13 +73,13 @@ func (s *Server) footholdListSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	var recs []*db.SessionRecord
 	var err error
-	if raw := strings.TrimSpace(r.URL.Query().Get("task_id")); raw != "" {
-		id, e := strconv.ParseInt(raw, 10, 64)
-		if e != nil || id <= 0 {
-			writeErr(w, 400, "task_id 必须为正整数")
-			return
-		}
-		recs, err = s.sessStore.ListForTask(r.Context(), id, r.URL.Query().Get("status"))
+	taskID, scopeErr := s.intranetWorkspaceScope(r, false)
+	if scopeErr != nil {
+		writeIntranetScopeError(w, scopeErr)
+		return
+	}
+	if taskID > 0 {
+		recs, err = s.sessStore.ListForTask(r.Context(), taskID, r.URL.Query().Get("status"))
 	} else {
 		recs, err = s.sessStore.List(r.Context(), r.URL.Query().Get("status"))
 	}
@@ -99,12 +113,19 @@ func (s *Server) footholdGetSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "会话不存在")
 		return
 	}
+	if err := s.intranetSessionScope(r, id); err != nil {
+		writeIntranetScopeError(w, err)
+		return
+	}
 	writeJSON(w, 200, sessionProjection(rec))
 }
 
 func (s *Server) footholdSession(r *http.Request) (int64, session.Session, func(), error) {
 	id, err := footholdID(r)
 	if err != nil {
+		return 0, nil, nil, err
+	}
+	if err := s.intranetSessionScope(r, id); err != nil {
 		return 0, nil, nil, err
 	}
 	done, err := s.beginIntranetSessionOperation(r.Context(), id)
@@ -126,7 +147,11 @@ func (s *Server) footholdProbeSession(w http.ResponseWriter, r *http.Request) {
 	}
 	id, sess, done, err := s.footholdSession(r)
 	if err != nil {
-		writeErr(w, 404, err.Error())
+		if _, scoped := err.(*intranetScopeError); scoped {
+			writeIntranetScopeError(w, err)
+		} else {
+			writeErr(w, 404, err.Error())
+		}
 		return
 	}
 	defer done()
@@ -149,7 +174,11 @@ func (s *Server) footholdExecSession(w http.ResponseWriter, r *http.Request) {
 	}
 	id, sess, done, err := s.footholdSession(r)
 	if err != nil {
-		writeErr(w, 404, err.Error())
+		if _, scoped := err.(*intranetScopeError); scoped {
+			writeIntranetScopeError(w, err)
+		} else {
+			writeErr(w, 404, err.Error())
+		}
 		return
 	}
 	defer done()
@@ -164,6 +193,9 @@ func (s *Server) footholdExecSession(w http.ResponseWriter, r *http.Request) {
 	timeout := time.Duration(req.Timeout) * time.Second
 	if timeout <= 0 {
 		timeout = 15 * time.Second
+	}
+	if timeout > 300*time.Second {
+		timeout = 300 * time.Second
 	}
 	stdout, stderr, err := sess.Exec(r.Context(), req.Command, timeout)
 	s.sessStore.Touch(r.Context(), id)
@@ -187,7 +219,11 @@ func (s *Server) footholdReadSession(w http.ResponseWriter, r *http.Request) {
 	}
 	id, sess, done, err := s.footholdSession(r)
 	if err != nil {
-		writeErr(w, 404, err.Error())
+		if _, scoped := err.(*intranetScopeError); scoped {
+			writeIntranetScopeError(w, err)
+		} else {
+			writeErr(w, 404, err.Error())
+		}
 		return
 	}
 	defer done()
@@ -219,7 +255,11 @@ func (s *Server) footholdWriteSession(w http.ResponseWriter, r *http.Request) {
 	}
 	id, sess, done, err := s.footholdSession(r)
 	if err != nil {
-		writeErr(w, 404, err.Error())
+		if _, scoped := err.(*intranetScopeError); scoped {
+			writeIntranetScopeError(w, err)
+		} else {
+			writeErr(w, 404, err.Error())
+		}
 		return
 	}
 	defer done()
@@ -254,6 +294,10 @@ func (s *Server) footholdDeleteSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	if err := s.intranetSessionScope(r, id); err != nil {
+		writeIntranetScopeError(w, err)
+		return
+	}
 	done, err := s.beginIntranetSessionOperation(r.Context(), id)
 	if err != nil {
 		writeErr(w, 409, err.Error())
@@ -275,13 +319,13 @@ func (s *Server) footholdListTunnels(w http.ResponseWriter, r *http.Request) {
 	}
 	var recs []*db.TunnelRecord
 	var err error
-	if raw := strings.TrimSpace(r.URL.Query().Get("task_id")); raw != "" {
-		id, e := strconv.ParseInt(raw, 10, 64)
-		if e != nil || id <= 0 {
-			writeErr(w, 400, "task_id 必须为正整数")
-			return
-		}
-		recs, err = s.tunnels.TaskRecords(r.Context(), id)
+	taskID, scopeErr := s.intranetWorkspaceScope(r, false)
+	if scopeErr != nil {
+		writeIntranetScopeError(w, scopeErr)
+		return
+	}
+	if taskID > 0 {
+		recs, err = s.tunnels.TaskRecords(r.Context(), taskID)
 	} else {
 		recs, err = s.tunnels.ActiveRecords(r.Context())
 	}
@@ -289,7 +333,11 @@ func (s *Server) footholdListTunnels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "读取隧道台账失败")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"tunnels": recs, "count": len(recs)})
+	out := make([]map[string]any, 0, len(recs))
+	for _, rec := range recs {
+		out = append(out, tunnelProjection(rec))
+	}
+	writeJSON(w, 200, map[string]any{"tunnels": out, "count": len(out)})
 }
 
 func (s *Server) footholdTeardownTunnel(w http.ResponseWriter, r *http.Request) {
@@ -302,6 +350,17 @@ func (s *Server) footholdTeardownTunnel(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 400, err.Error())
 		return
 	}
+	rec, err := s.intranetTunnelScope(r, id)
+	if err != nil {
+		writeIntranetScopeError(w, err)
+		return
+	}
+	done, err := s.beginIntranetTaskOperation(rec.TaskID)
+	if err != nil {
+		writeErr(w, 409, err.Error())
+		return
+	}
+	defer done()
 	if err := s.tunnels.Teardown(r.Context(), id); err != nil {
 		writeErr(w, 502, err.Error())
 		return

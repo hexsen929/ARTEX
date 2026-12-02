@@ -71,6 +71,7 @@ func (s *Server) registerProxyPoolRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/proxy-pool/subscriptions/{id}/refresh", s.proxyPoolSubscriptionRefresh)
 	mux.HandleFunc("DELETE /api/proxy-pool/subscriptions/{id}", s.proxyPoolSubscriptionDelete)
 	mux.HandleFunc("DELETE /api/proxy-pool/nodes/{id}", s.proxyPoolNodeDelete)
+	mux.HandleFunc("PUT /api/proxy-pool/nodes/{id}", s.proxyPoolNodeConfigure)
 	mux.HandleFunc("POST /api/proxy-pool/control", s.proxyPoolControl)
 }
 
@@ -102,7 +103,50 @@ func proxyPoolResponse(pool *proxypool.Manager) map[string]any {
 	for _, n := range c.Nodes {
 		nodes = append(nodes, proxypool.ViewNode(n))
 	}
-	return map[string]any{"status": pool.Snapshot(), "config": map[string]any{"enabled": c.Enabled, "auto": c.Auto, "mihomo_path": c.MihomoPath, "health_url": c.HealthURL, "health_interval_seconds": c.HealthIntervalSeconds, "health_timeout_ms": c.HealthTimeoutMS, "rotate_seconds": c.RotateSeconds, "exhaustion": c.Exhaustion, "pinned_id": c.PinnedID, "subscriptions": subscriptions, "nodes": nodes}}
+	return map[string]any{"status": pool.Snapshot(), "config": map[string]any{"enabled": c.Enabled, "auto": c.Auto, "mihomo_path": c.MihomoPath, "health_url": c.HealthURL, "health_interval_seconds": c.HealthIntervalSeconds, "health_timeout_ms": c.HealthTimeoutMS, "rotate_seconds": c.RotateSeconds, "exhaustion": c.Exhaustion, "pinned_id": c.PinnedID, "subscriptions": subscriptions, "nodes": nodes, "legacy_imported": c.LegacyImported, "native_supported": proxypool.UsesNative(c)}}
+}
+
+func (s *Server) proxyPoolNodeConfigure(w http.ResponseWriter, r *http.Request) {
+	if !s.requireProxyPool(w) {
+		return
+	}
+	var req struct {
+		Disabled *bool   `json:"disabled"`
+		Name     *string `json:"name"`
+	}
+	if !proxyPoolDecode(w, r, &req) {
+		return
+	}
+	if req.Disabled == nil && req.Name == nil {
+		writeErr(w, 400, "node name or disabled state is required")
+		return
+	}
+	c := s.proxyPool.Config()
+	found := false
+	for i := range c.Nodes {
+		if c.Nodes[i].ID != r.PathValue("id") {
+			continue
+		}
+		found = true
+		if req.Disabled != nil {
+			c.Nodes[i].Disabled = *req.Disabled
+			if *req.Disabled && c.PinnedID == c.Nodes[i].ID {
+				c.PinnedID = ""
+			}
+		}
+		if req.Name != nil {
+			c.Nodes[i].Name = strings.TrimSpace(*req.Name)
+		}
+	}
+	if !found {
+		writeErr(w, 404, "proxy node not found")
+		return
+	}
+	if err := s.proxyPool.Configure(r.Context(), c); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, proxyPoolResponse(s.proxyPool))
 }
 
 func (s *Server) proxyPoolStatus(w http.ResponseWriter, r *http.Request) {

@@ -145,7 +145,7 @@ export const sidebarItems: NavGroup[] = [
     label: t("System"),
     items: [
       { id: "notify", title: t("Notifications"), url: "/system/notify", icon: BellRing },
-      { id: "proxy-pool", title: t("Managed proxy pool"), url: "/system/proxy-pool", icon: Network },
+      { id: "proxy-pool", title: t("HTTP / SOCKS proxy pool"), url: "/system/proxy-pool", icon: Network },
       { id: "chat-bridge", title: t("Chat bot"), url: "/system/chat-bridge", icon: Send },
       { id: "intercept", title: t("Interception Rules"), url: "/system/intercept", icon: ShieldAlert },
       { id: "asset-intercept", title: t("Asset Interception"), url: "/system/intercept/assets", icon: Ban },

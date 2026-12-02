@@ -111,6 +111,9 @@ function ControlPage() {
   const [clearSecrets, setClearSecrets] = React.useState(false);
   const [vpsCommand, setVPSCommand] = React.useState("");
   const [vpsOutput, setVPSOutput] = React.useState("");
+  const [egressNotice, setEgressNotice] = React.useState("");
+  const savedVPS = hosts.find((row) => row.id === vps.id);
+  const vpsEdited = !savedVPS || JSON.stringify(savedVPS) !== JSON.stringify(vps) || !!password || !!privateKey || !!socksPassword || clearSecrets;
   const load = React.useCallback(async () => {
     const [l, s, v] = await Promise.all([
       http<{ items: Listener[] }>("/c2/listeners"),
@@ -176,6 +179,7 @@ function ControlPage() {
           {error}
         </p>
       )}
+      {egressNotice && <p role="status" className="rounded-md border p-3 text-sm">{egressNotice}</p>}
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="listeners">{t("C2 listeners")}</TabsTrigger>
@@ -641,6 +645,18 @@ function ControlPage() {
                   >
                     {t("Check SSH host")}
                   </Button>
+                  {vps.kind === "socks5" && <Button
+                    variant="outline"
+                    data-testid="vps-use-egress"
+                    disabled={busy || !vps.id || !vps.enabled || vpsEdited}
+                    title={vpsEdited ? t("Save changes before using this SOCKS exit") : undefined}
+                    onClick={() => {
+                      if (window.confirm(t("Use this saved SOCKS host as the global target-traffic exit?"))) void action(async () => {
+                        await send(`/vps/${vps.id}/use-egress`, { version: vps.version });
+                        setEgressNotice(t("The global proxy now uses this saved SOCKS host. LLM and search proxies are unchanged."));
+                      });
+                    }}
+                  >{t("Use as global exit")}</Button>}
                   {vps.id > 0 && (
                     <Button
                       variant="destructive"

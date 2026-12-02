@@ -105,6 +105,10 @@ await context.route("**/api/**", async (route) => {
     data = { config: proxyConfig, status: proxyStatus };
   }
   else if (path === "/proxy-pool/import") { proxyConfig = { ...proxyConfig, nodes: [...proxyConfig.nodes, { id: "fixture-imported", name: "Synthetic imported node", type: "http", server: "127.0.0.1", port: 19880, disabled: false, credentials_set: true }] }; data = { config: proxyConfig, status: proxyStatus }; }
+  else if (path === "/sessions") data = { sessions: [], count: 0 };
+  else if (path === "/tunnels") data = { tunnels: [], count: 0 };
+  else if (path === "/intranet/credentials") data = { credentials: [] };
+  else if (path === "/intranet/topology") data = { nodes: [], edges: [] };
   else if (path === "/assets/counts") data = { root_domain: 0, ip: 0, subdomain: 0, app: 0, service: 0, endpoint: 0 };
   else if (path === "/assets") data = { count: 0, total: 0, assets: [] };
   else if (path === "/exploration/graph") data = { nodes: [], edges: [] };
@@ -254,19 +258,19 @@ try {
   }
 
   await page.setViewportSize({ width: 1280, height: 960 });
-  await visit("/function/intranet/?tab=assets");
+  await visit("/function/intranet/?tab=sessions");
   const scope = page.getByTestId("intranet-task-scope");
   await scope.filter({ hasText: "#12" }).waitFor();
   await page.waitForURL((url) => url.searchParams.get("task") === "12");
-  await waitForRequest((row) => row.path === "/assets" && row.query.task_id === "12", "the initial workspace loads only its task assets");
+  await waitForRequest((row) => row.path === "/sessions" && row.query.task_id === "12", "the initial workspace loads only its task Shell sessions");
   const select = page.locator("#intranet-task");
   await select.click();
   await page.getByRole("option").filter({ hasText: "#99" }).click();
   await scope.filter({ hasText: "#99" }).waitFor();
   await page.waitForURL((url) => url.searchParams.get("task") === "99");
-  await page.getByRole("tab", { name: "Exploration graph", exact: true }).click();
-  await page.waitForURL((url) => url.searchParams.get("tab") === "graph");
-  await waitForRequest((row) => row.path === "/exploration/graph" && row.query.task === "99", "the selected task scopes the exploration graph");
+  await page.getByRole("tab", { name: "Host topology", exact: true }).click();
+  await page.waitForURL((url) => url.searchParams.get("tab") === "topology");
+  await waitForRequest((row) => row.path === "/intranet/topology" && row.query.task_id === "99", "the selected task scopes the host topology");
   await page.getByRole("button", { name: "Host resources", exact: true }).click();
   const graph = page.getByRole("img", { name: "CPU, memory and disk utilization over the last minute", exact: true });
   await graph.waitFor();
@@ -276,14 +280,14 @@ try {
   await page.getByText("50.0%", { exact: true }).waitFor();
   assert.deepEqual(await page.locator("[data-navigation-group]").evaluateAll((elements) => [...new Set(elements.map((element) => element.getAttribute("data-navigation-group")))].sort()), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
   await page.screenshot({ path: resolve(artifacts, "completion-runtime-intranet-1280.png"), fullPage: true });
-  await visit("/function/intranet/?task=missing&tab=assets");
+  await visit("/function/intranet/?task=missing&tab=sessions");
   await page.getByText("The selected task is not available in this company scope", { exact: true }).waitFor();
   assert.equal(await scope.count(), 0, "an unavailable explicit task never silently selects a different task");
   await page.getByRole("button", { name: "Use the latest task", exact: true }).click();
   await scope.filter({ hasText: "#12" }).waitFor();
-  assert.ok(requests.some((row) => row.path === "/assets" && row.query.task_id === "99"), "task switch scopes asset requests to the selected task");
-  assert.ok(requests.some((row) => row.path === "/exploration/graph" && row.query.task === "99"), "task switch scopes graph requests to the selected task");
-  assert.equal(requests.filter((row) => row.path === "/assets" && !row.query.task_id).length, 0, "workspace never requests unscoped assets");
+  assert.ok(requests.some((row) => row.path === "/sessions" && row.query.task_id === "99"), "task switch scopes Shell session requests to the selected task");
+  assert.ok(requests.some((row) => row.path === "/intranet/topology" && row.query.task_id === "99"), "task switch scopes topology requests to the selected task");
+  assert.equal(requests.filter((row) => ["/sessions", "/tunnels", "/intranet/topology", "/intranet/credentials"].includes(row.path) && !row.query.task_id).length, 0, "workspace never requests unscoped managed resources");
   records.push("Intranet defaults by creation time, pins task scope, switches scoped requests and handles missing tasks without fallback");
   records.push("Runtime sidebar renders fixture percentages, plotted one-minute history and all nine navigation groups");
   await page.setViewportSize({ width: 360, height: 960 });

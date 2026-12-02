@@ -11,9 +11,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
 )
@@ -160,6 +162,52 @@ func TestHTTPProxyTransportProxyScheme(t *testing.T) {
 		if err != nil || u == nil || u.String() != c.want {
 			t.Fatalf("%s: Proxy(req) = %v, %v; want %s", c.name, u, err, c.want)
 		}
+	}
+}
+
+type emptyTaskTunnelLister struct{}
+
+func (emptyTaskTunnelLister) ListByTask(context.Context, int64) ([]*db.TunnelRecord, error) {
+	return nil, nil
+}
+
+func TestCustomHTTPTaskUsesTaskProxyAndFailsClosed(t *testing.T) {
+	var upstreamHits atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.RequestURI, "http://") {
+			t.Errorf("task upstream received a non-proxy request URI %q", r.RequestURI)
+		}
+		upstreamHits.Add(1)
+		_, _ = io.WriteString(w, "task-routed")
+	}))
+	defer upstream.Close()
+
+	m := &Manager{}
+	m.taskProxy = newTaskProxyManager(t.TempDir(), emptyTaskTunnelLister{}, func() string { return upstream.URL }, nil)
+	defer m.closeTaskProxies()
+	s := &Server{m: m}
+	ctx := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: 42})
+	tr := s.httpToolTransport(ctx, "task-http", httpExec{URL: "http://target.invalid/"})
+	if tr == nil || tr.Proxy == nil {
+		t.Fatalf("task transport = %+v, want an explicit task proxy", tr)
+	}
+	client := &http.Client{Transport: tr}
+	resp, err := client.Get("http://target.invalid/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if readErr != nil || resp.StatusCode != http.StatusOK || string(body) != "task-routed" || upstreamHits.Load() != 1 {
+		t.Fatalf("task route result = (%d, %q, %v), upstream hits %d", resp.StatusCode, body, readErr, upstreamHits.Load())
+	}
+
+	blocked := (&Server{m: &Manager{}}).httpToolTransport(ctx, "task-http", httpExec{URL: "http://target.invalid/"})
+	if blocked == nil || blocked.Proxy == nil {
+		t.Fatalf("missing task proxy transport = %+v, want fail-closed transport", blocked)
+	}
+	if _, err := blocked.Proxy(httptest.NewRequest(http.MethodGet, "http://target.invalid/", nil)); err == nil {
+		t.Fatal("missing task proxy silently allowed direct fallback")
 	}
 }
 

@@ -64,18 +64,19 @@ type Worker struct {
 	findingRecorder FindingRecorder
 	// triage is the advisory decision-model client for closed-list judgements,
 	// handed to the per-run ToolSet (see agent/triage.go). nil = off.
-	triage      TriageClient
-	prov        llm.Provider
-	model       string
-	workDir     string
-	proxyAddr   string
-	proxyCACert string            // recording proxy's CA cert path (for WebFetch HTTPS verify)
-	gateTraffic GateTrafficLookup // optional traffic lookup for constant-gate detector
-	webSearch   WebSearchOpts     // web_search tool backend selection (off by default)
-	tx          *transcript.Store // raw LLM conversation persistence (nil = off)
-	window      int               // context window in tokens (for compaction)
-	windowFn    func() int        // optional dynamic task-chain minimum
-	maxTurns    int               // max agent turns per run (0 = unlimited)
+	triage             TriageClient
+	prov               llm.Provider
+	model              string
+	workDir            string
+	proxyAddr          string
+	proxyCACert        string // recording proxy's CA cert path (for WebFetch HTTPS verify)
+	taskProxyCheckedFn TaskProxyResolver
+	gateTraffic        GateTrafficLookup // optional traffic lookup for constant-gate detector
+	webSearch          WebSearchOpts     // web_search tool backend selection (off by default)
+	tx                 *transcript.Store // raw LLM conversation persistence (nil = off)
+	window             int               // context window in tokens (for compaction)
+	windowFn           func() int        // optional dynamic task-chain minimum
+	maxTurns           int               // max agent turns per run (0 = unlimited)
 	// runTimeout is the wall-clock budget for the main exploration of one intent
 	// (0 = unlimited). When it fires, the run is cut and a settlement round is
 	// forced so already-identified facts get written back instead of being lost.
@@ -217,6 +218,9 @@ func (w *Worker) compactionWindow() int {
 // traffic through, plus the CA cert path WebFetch trusts to verify HTTPS through
 // that MITM proxy. Empty addr disables the hint.
 func (w *Worker) SetProxy(addr, caCert string) { w.proxyAddr, w.proxyCACert = addr, caCert }
+
+// SetTaskProxyResolverChecked resolves each run without mutating the shared Worker.
+func (w *Worker) SetTaskProxyResolverChecked(fn TaskProxyResolver) { w.taskProxyCheckedFn = fn }
 
 // Deprecated: shared proxy captures cannot establish the source of a task fact.
 func (w *Worker) SetFactTraffic(FactTrafficLookup) {}
@@ -549,6 +553,10 @@ func (w *Worker) ExecuteWithMessage(ctx context.Context, name string, taskID int
 }
 
 func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, intent *db.Node, hooks harness.HookRunner, emit func(db.Activity), enr EnrichTrigger, notifyFinding func(int64, string), requestID, message string) (harness.TerminalReason, WriteCounts, error) {
+	proxyAddr, proxyCACert, routeErr := resolveTaskProxy(ctx, taskID, w.taskProxyCheckedFn, w.proxyAddr, w.proxyCACert)
+	if routeErr != nil {
+		return harness.ReasonHookStopped, WriteCounts{}, routeErr
+	}
 	tsx := NewToolSet(ts, name)
 	tsx.SetFindingRecorder(w.findingRecorder)
 	tsx.SetTriageClient(w.triage)
@@ -617,7 +625,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			overview += brief
 		}
 	}
-	staticPart, dynamicTail := workerSystemParts(w.proxyAddr, w.proxyCACert, w.workDir, runDir)
+	staticPart, dynamicTail := workerSystemParts(proxyAddr, proxyCACert, w.workDir, runDir)
 	dynamicTail += frameLessonsBlock(w.lessonsBlock)
 	if w.wantConstraints() {
 		dynamicTail += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker strictly obeys them during execution
@@ -668,7 +676,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		Provider:        w.prov,
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
-		Tools:           withWebFetch(ctx, tools, w.proxyAddr, w.proxyCACert),
+		Tools:           withWebFetch(ctx, tools, proxyAddr, proxyCACert),
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
@@ -690,7 +698,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		WebSearchProxy:        w.webSearch.Proxy,
 		// Bash subcommands' HTTP goes through the recording proxy + trusts its CA by
 		// default (tools need no -x/-k).
-		BashEnv:    proxyEnv(w.proxyAddr, w.proxyCACert),
+		BashEnv:    proxyEnv(proxyAddr, proxyCACert),
 		WorkingDir: runDir,
 		MaxTurns:   w.turnCap(ctx), // 0 = unlimited (configurable in agent management); clamped by the intent budget
 		// Wall-clock budget, judged at turn boundaries without interrupting mid-flight;

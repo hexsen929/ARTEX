@@ -25,25 +25,26 @@ import (
 // assets, judges whether the task goal is met, and emits 0..N exploration intents
 // into the frontier. It is the sole intent generator.
 type Planner struct {
-	findingRecorder   FindingRecorder
-	triage            TriageClient // advisory decision-model client (agent/triage.go); nil = off
-	prov              llm.Provider
-	model             string
-	tx                *transcript.Store                      // raw LLM conversation persistence (nil = off)
-	window            int                                    // context window in tokens (for compaction)
-	windowFn          func() int                             // optional dynamic task-chain minimum
-	maxTurns          int                                    // max agent turns per run (0 = unlimited)
-	killWork          func(intentID int64) error             // engine callback to terminate a running work (nil = off)
-	steerWork         func(intentID int64, msg string) error // engine callback to steer a running work mid-run (nil = off)
-	proxyAddr         string                                 // recording proxy for WebFetch (empty = direct)
-	proxyCACert       string                                 // recording proxy's CA cert path (HTTPS verify)
-	webSearch         WebSearchOpts                          // web_search tool backend selection (off by default)
-	workDir           string                                 // shared work dir (surfaced in prompt as artifact-output target)
-	injectConstraints func() bool                            // resolver: inject task operation constraints into system prompt? (nil = yes)
-	nonStreamingFn    func() bool                            // resolver: use non-streaming (Complete) path? (nil = streaming)
-	noaEnabledFn      func() bool                            // resolver: use experimental noa compaction? (nil = off)
-	maxTokensFn       func() int                             // resolver: per-reply output cap (nil/0 = send no cap)
-	compactor         *Compactor                             // cold-node compaction (§7); nil = disabled
+	findingRecorder    FindingRecorder
+	triage             TriageClient // advisory decision-model client (agent/triage.go); nil = off
+	prov               llm.Provider
+	model              string
+	tx                 *transcript.Store                      // raw LLM conversation persistence (nil = off)
+	window             int                                    // context window in tokens (for compaction)
+	windowFn           func() int                             // optional dynamic task-chain minimum
+	maxTurns           int                                    // max agent turns per run (0 = unlimited)
+	killWork           func(intentID int64) error             // engine callback to terminate a running work (nil = off)
+	steerWork          func(intentID int64, msg string) error // engine callback to steer a running work mid-run (nil = off)
+	proxyAddr          string                                 // recording proxy for WebFetch (empty = direct)
+	taskProxyCheckedFn TaskProxyResolver
+	proxyCACert        string        // recording proxy's CA cert path (HTTPS verify)
+	webSearch          WebSearchOpts // web_search tool backend selection (off by default)
+	workDir            string        // shared work dir (surfaced in prompt as artifact-output target)
+	injectConstraints  func() bool   // resolver: inject task operation constraints into system prompt? (nil = yes)
+	nonStreamingFn     func() bool   // resolver: use non-streaming (Complete) path? (nil = streaming)
+	noaEnabledFn       func() bool   // resolver: use experimental noa compaction? (nil = off)
+	maxTokensFn        func() int    // resolver: per-reply output cap (nil/0 = send no cap)
+	compactor          *Compactor    // cold-node compaction (§7); nil = disabled
 	// lessonsBlock is the raw RSI evidence block. Empty = off. Plan() frames it
 	// with a per-run data envelope (field=lessons) and appends it after the
 	// rendered system prompt. The server renders the text from outcome records.
@@ -100,6 +101,8 @@ func (p *Planner) compactionWindow() int {
 // SetProxy points the planner's WebFetch at the recording proxy plus the CA cert
 // it trusts to verify HTTPS through it (empty addr = direct).
 func (p *Planner) SetProxy(addr, caCert string) { p.proxyAddr, p.proxyCACert = addr, caCert }
+
+func (p *Planner) SetTaskProxyResolverChecked(fn TaskProxyResolver) { p.taskProxyCheckedFn = fn }
 
 // Deprecated: shared proxy captures cannot establish the source of a task fact.
 func (p *Planner) SetFactTraffic(FactTrafficLookup) {}
@@ -554,6 +557,10 @@ func hasNonEmptyGoalNodes(ts *db.ExplorationStore) bool {
 }
 
 func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, goal string, triggers []TriggerEvent, hooks harness.HookRunner, emit func(db.Activity)) (met bool, reason string, err error) {
+	proxyAddr, proxyCACert, routeErr := resolveTaskProxy(ctx, taskID, p.taskProxyCheckedFn, p.proxyAddr, p.proxyCACert)
+	if routeErr != nil {
+		return false, "", routeErr
+	}
 	if ts == nil {
 		msg := fmt.Sprintf("task %d: refusing to plan on empty context (exploration store is nil)", taskID)
 		log.Printf("[planner] %s", msg)
@@ -653,7 +660,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		Provider:        p.prov,
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
-		Tools:           withWebFetch(ctx, tools, p.proxyAddr, p.proxyCACert), // WebFetch: route through the recording proxy for traceability; load the proxy CA to verify MITM-re-signed HTTPS certs; every redirect hop is gated
+		Tools:           withWebFetch(ctx, tools, proxyAddr, proxyCACert), // WebFetch: route through the recording proxy for traceability; load the proxy CA to verify MITM-re-signed HTTPS certs; every redirect hop is gated
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
@@ -669,8 +676,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		DeepSeekSearchAPIKey:  p.webSearch.DeepSeekAPIKey,
 		DeepSeekSearchModel:   p.webSearch.DeepSeekModel,
 		WebSearchProxy:        p.webSearch.Proxy,
-		BashEnv:               proxyEnv(p.proxyAddr, p.proxyCACert), // Bash subcommands go through the proxy + trust its CA by default
-		WorkingDir:            taskDir,                              // the main run directory <workDir>/tasks/<taskID>/main
+		BashEnv:               proxyEnv(proxyAddr, proxyCACert), // Bash subcommands go through the proxy + trust its CA by default
+		WorkingDir:            taskDir,                          // the main run directory <workDir>/tasks/<taskID>/main
 		ToolOutputDir:         TaskToolOutputDir(p.workDir, taskID, taskDir),
 		MaxTurns:              p.maxTurns, // 0 = unlimited (configurable in agent management)
 		MaxDuration:           maxDur,     // 0=unlimited; with a deadline = time remaining until it

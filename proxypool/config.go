@@ -1,5 +1,6 @@
-// Package proxypool owns an optional, instance-local mihomo process. It never
-// changes the host network settings and it never downloads or executes a node.
+// Package proxypool manages HTTP(S)/SOCKS5 egress directly, or an optional
+// instance-local mihomo process for other protocols. It never changes the host
+// network settings and it never downloads or executes a node.
 package proxypool
 
 import (
@@ -59,6 +60,9 @@ type Subscription struct {
 }
 
 type Config struct {
+	// LegacyImported records a completed, append-only transfer from the previous
+	// settings proxy pool. Keeping it when nodes are removed prevents resurrection.
+	LegacyImported        bool           `json:"legacy_imported,omitempty"`
 	Enabled               bool           `json:"enabled"`
 	Auto                  bool           `json:"auto"`
 	MihomoPath            string         `json:"mihomo_path"`
@@ -232,21 +236,42 @@ func Normalize(c Config) (Config, error) {
 		if active == 0 {
 			return c, errors.New("enable requires at least one active node")
 		}
-		if !filepath.IsAbs(c.MihomoPath) {
+		if !UsesNative(c) && !filepath.IsAbs(c.MihomoPath) {
 			return c, errors.New("mihomo path must be absolute")
 		}
-		st, err := os.Stat(c.MihomoPath)
-		if err != nil || !st.Mode().IsRegular() || (runtime.GOOS != "windows" && st.Mode()&0111 == 0) {
-			return c, errors.New("mihomo executable is unavailable")
+		if !UsesNative(c) {
+			st, err := os.Stat(c.MihomoPath)
+			if err != nil || !st.Mode().IsRegular() || (runtime.GOOS != "windows" && st.Mode()&0111 == 0) {
+				return c, errors.New("mihomo executable is unavailable")
+			}
 		}
 	}
 	return c, nil
+}
+
+// UsesNative keeps ordinary HTTP(S)/SOCKS5 pools independent of an external
+// executable. An explicitly configured mihomo path continues to select that
+// engine, preserving existing subscription and transport behavior.
+func UsesNative(c Config) bool {
+	if strings.TrimSpace(c.MihomoPath) != "" {
+		return false
+	}
+	for _, n := range c.Nodes {
+		if n.Disabled {
+			continue
+		}
+		if (n.Type != "http" && n.Type != "socks5") || (n.Type == "socks5" && n.TLS) || n.SNI != "" || (n.Network != "" && n.Network != "tcp") || n.PublicKey != "" {
+			return false
+		}
+	}
+	return true
 }
 
 type NodeView struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
 	Type           string `json:"type"`
+	TLS            bool   `json:"tls"`
 	Server         string `json:"server"`
 	Port           int    `json:"port"`
 	Disabled       bool   `json:"disabled"`
@@ -256,7 +281,7 @@ type NodeView struct {
 }
 
 func ViewNode(n Node) NodeView {
-	return NodeView{n.ID, n.Name, n.Type, n.Server, n.Port, n.Disabled, n.Country, n.StickyMinutes, n.Username != "" || n.Password != "" || n.UUID != ""}
+	return NodeView{ID: n.ID, Name: n.Name, Type: n.Type, TLS: n.TLS, Server: n.Server, Port: n.Port, Disabled: n.Disabled, Country: n.Country, StickyMinutes: n.StickyMinutes, CredentialsSet: n.Username != "" || n.Password != "" || n.UUID != ""}
 }
 
 // MergeNodes does not delete existing entries. IDs, rather than display names,

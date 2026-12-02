@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
@@ -637,6 +638,35 @@ func assessmentRedirectCheck(check func(*http.Request, []*http.Request) error) f
 // dials the proxy, which makes the connection to the target. A direct call in
 // a gated scope connects through the pinned dialer, to addresses a pin covers.
 func (s *Server) httpToolTransport(ctx context.Context, key string, spec httpExec) *http.Transport {
+	// Explicit per-tool proxy settings remain the operator's override. Otherwise
+	// network-capable tools invoked by a task use that task's tunnel/capture route,
+	// just like worker/planner WebFetch and Bash, instead of escaping to the
+	// process-wide proxy or direct egress.
+	if strings.TrimSpace(spec.Proxy) == "" {
+		if taskID := agent.RunInfoFrom(ctx).TaskID; taskID > 0 {
+			if s.m == nil {
+				return taskProxyUnavailableTransport()
+			}
+			addr, caFile, err := s.m.TaskProxyForTaskChecked(ctx, taskID)
+			if err != nil {
+				return taskProxyUnavailableTransport()
+			}
+			proxyURL, err := url.Parse(proxyURLString(addr))
+			if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
+				return taskProxyUnavailableTransport()
+			}
+			tr := &http.Transport{Proxy: http.ProxyURL(proxyURL), DisableKeepAlives: true}
+			if caFile != "" {
+				pem, readErr := os.ReadFile(caFile)
+				roots := x509.NewCertPool()
+				if readErr != nil || !roots.AppendCertsFromPEM(pem) {
+					return taskProxyUnavailableTransport()
+				}
+				tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+			}
+			return tr
+		}
+	}
 	if tr := s.httpProxyTransport(spec); tr != nil {
 		return tr
 	}
@@ -654,6 +684,15 @@ func (s *Server) httpToolTransport(ctx context.Context, key string, spec httpExe
 	// One request per call: no idle connection outlives the call.
 	tr.DisableKeepAlives = true
 	return tr
+}
+
+// taskProxyUnavailableTransport returns an explicit transport error instead
+// of nil: nil would fall back to http.DefaultTransport and silently bypass a
+// task's required route.
+func taskProxyUnavailableTransport() *http.Transport {
+	return &http.Transport{Proxy: func(*http.Request) (*url.URL, error) {
+		return nil, errors.New("task proxy unavailable; direct fallback blocked")
+	}}
 }
 
 // httpProxyTransport builds a Transport for the http tool's proxy config, or nil

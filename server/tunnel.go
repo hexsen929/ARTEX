@@ -62,7 +62,7 @@ func (s *Server) initTunnels(dataDir string) {
 	mgr.OnListenStart = func(int) {}
 	mgr.OnListenStop = func(int) {}
 	// 期 3b:隧道状态变化(新增/死亡/重拉/teardown)→ 热切换该任务 MITM 实例上游。
-	mgr.OnStateChange = func(int64) {}
+	mgr.OnStateChange = s.m.RefreshTaskProxy
 	s.tunnels = mgr
 	mgr.MarkOrphansError(s.ctx) // 平台重启 = server 进程全灭，诚实标 error，巡检按 deploy_params 重拉
 	mgr.StartHealth(s.ctx)
@@ -112,6 +112,38 @@ func (s *Server) sessionVerifyAddr(ctx context.Context, sessionID int64) string 
 		}
 	}
 	return net.JoinHostPort(u.Hostname(), port)
+}
+
+// taskTunnelForOperation binds a worker's tunnel id to the task identity carried
+// by the runtime context. A guessed id must never let one task tear down another
+// task's remote client or platform-side listener.
+func (s *Server) taskTunnelForOperation(ctx context.Context, tunnelID int64) (*db.TunnelRecord, error) {
+	taskID := agent.RunInfoFrom(ctx).TaskID
+	if taskID <= 0 {
+		return nil, fmt.Errorf("隧道操作需要有效任务上下文")
+	}
+	if s.m == nil || s.m.pg == nil {
+		return nil, fmt.Errorf("隧道台账不可用")
+	}
+	rec, err := db.NewTunnelStore(s.m.pg).Get(ctx, tunnelID)
+	if err != nil {
+		return nil, fmt.Errorf("读取隧道台账失败")
+	}
+	if !taskTunnelBelongsTo(rec, taskID) {
+		return nil, fmt.Errorf("隧道不属于当前任务")
+	}
+	var live bool
+	if err := s.m.pg.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND deleted_at IS NULL)`, taskID).Scan(&live); err != nil {
+		return nil, fmt.Errorf("校验隧道所属任务失败")
+	}
+	if !live {
+		return nil, fmt.Errorf("隧道所属任务已删除或归档")
+	}
+	return rec, nil
+}
+
+func taskTunnelBelongsTo(rec *db.TunnelRecord, taskID int64) bool {
+	return taskID > 0 && rec != nil && rec.TaskID == taskID
 }
 
 // --- host 工具（默认绑 worker;seed 进 tools 表，按 agent 过滤） ---
@@ -328,13 +360,8 @@ func (s *Server) tunnelDeployTool() actool.CoreTool {
 					"auth token 只存台账 deploy_params。",
 			}
 			if rec.Kind == tunnel.KindSocks {
-				addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(plan.SocksPort))
-				out["socks_addr"] = addr
-				out["socks_url"] = "socks5://" + addr // 期 3b 按任务 proxyEnv 直接消费此形式
-				if rec.Adapter == tunnel.AdapterSuo5 {
-					// suo5 入口带 --auth 鉴权：消费方必须带口令（台账 deploy_params 有，平台内部消费用）。
-					out["socks_url"] = "socks5://" + plan.AuthUser + ":" + plan.AuthPass + "@" + addr
-					out["payload_url"] = plan.PayloadURL
+				for key, value := range tunnelSocksProjection(plan) {
+					out[key] = value
 				}
 			} else {
 				out["forward_addr"] = net.JoinHostPort("127.0.0.1", strconv.Itoa(plan.LocalPort))
@@ -346,6 +373,24 @@ func (s *Server) tunnelDeployTool() actool.CoreTool {
 			return jsonResult(out)
 		},
 	})
+}
+
+// tunnelSocksProjection is model-visible tool output. Suo5 authentication and
+// payload locations remain in the protected tunnel ledger; task proxy routing
+// consumes the credentials internally for subsequent agent network calls.
+func tunnelSocksProjection(plan *tunnel.Plan) map[string]any {
+	if plan == nil || plan.SocksPort < 1 || plan.SocksPort > 65535 {
+		return map[string]any{}
+	}
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(plan.SocksPort))
+	out := map[string]any{"socks_addr": addr}
+	if plan.Adapter == tunnel.AdapterSuo5 {
+		out["credentials_required"] = true
+		out["route"] = "automatically bound to this task"
+		return out
+	}
+	out["socks_url"] = "socks5://" + addr
+	return out
 }
 
 // sessionShellURL 取立足点会话的 webshell URL(suo5 payload 定位同目录用）。
@@ -438,6 +483,15 @@ func (s *Server) tunnelTeardownTool() actool.CoreTool {
 			if a.TunnelID <= 0 {
 				return actool.Errorf("tunnel_id 必填且 > 0"), nil
 			}
+			rec, err := s.taskTunnelForOperation(ctx, a.TunnelID)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			done, err := s.beginIntranetTaskOperation(rec.TaskID)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			defer done()
 			if err := s.tunnels.Teardown(ctx, a.TunnelID); err != nil {
 				return actool.Errorf("回收失败：" + err.Error()), nil
 			}

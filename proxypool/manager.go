@@ -20,6 +20,7 @@ type Health struct {
 }
 
 type Status struct {
+	Backend          string     `json:"backend"`
 	RequestedEnabled bool       `json:"requested_enabled"`
 	Enabled          bool       `json:"enabled"`
 	Auto             bool       `json:"auto"`
@@ -88,6 +89,10 @@ func (m *Manager) Snapshot() Status {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	s := Status{RequestedEnabled: m.config.Enabled, Enabled: m.process != nil && m.process.alive(), Auto: m.config.Auto, State: "disabled", Error: m.lastError, CurrentID: m.current, PinnedID: m.config.PinnedID, SelectedAt: m.selectedAt, CheckedAt: m.checkedAt, Nodes: []NodeView{}, Health: []Health{}}
+	s.Backend = "mihomo"
+	if UsesNative(m.config) {
+		s.Backend = "native"
+	}
 	if s.RequestedEnabled {
 		s.State = "unavailable"
 		if s.Enabled {
@@ -110,7 +115,7 @@ func (m *Manager) selectedEndpoint(p *coreProcess, c Config) string {
 	if !c.Enabled {
 		return ""
 	}
-	if p == nil || !p.alive() {
+	if p == nil || !p.alive() || p.endpoint == "" {
 		return m.denyEndpoint
 	}
 	return p.endpoint
@@ -329,9 +334,9 @@ func (m *Manager) checkLocked(ctx context.Context, rotate bool) error {
 		}
 		m.mu.Lock()
 		m.current = ""
-		m.lastError = "mihomo is unavailable; outbound traffic is blocked"
+		m.lastError = "proxy runtime is unavailable; outbound traffic is blocked"
 		m.mu.Unlock()
-		return errors.New("mihomo is unavailable")
+		return errors.New("proxy runtime is unavailable")
 	}
 	checks := checkNodes(ctx, p, c, previous)
 	if err := ctx.Err(); err != nil {
@@ -344,6 +349,7 @@ func (m *Manager) checkLocked(ctx context.Context, rotate bool) error {
 		next = ""
 	}
 	if next != old || rotate {
+		previousEndpoint := m.selectedEndpoint(p, c)
 		if rotate && next != "" {
 			for _, n := range c.Nodes {
 				if n.ID == next && (strings.Contains(n.Username, "{session}") || strings.Contains(n.Password, "{session}")) {
@@ -364,7 +370,12 @@ func (m *Manager) checkLocked(ctx context.Context, rotate bool) error {
 			m.mu.Unlock()
 			return err
 		}
-		if err := m.apply(p.endpoint); err != nil {
+		if err := m.apply(m.selectedEndpoint(p, c)); err != nil {
+			_ = p.selectNode(ctx, old)
+			if rollbackErr := m.apply(previousEndpoint); rollbackErr != nil {
+				_ = m.apply(m.denyEndpoint)
+				return errors.New("proxy-pool egress update and rollback failed")
+			}
 			return errors.New("cannot apply proxy-pool egress")
 		}
 	}

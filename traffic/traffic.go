@@ -243,6 +243,12 @@ type Traffic struct {
 	wmu   sync.Mutex // serializes record() vs DeleteHost (incl. blob GC)
 	seq   atomic.Int64
 	proxy *mproxy.Proxy
+	// Task listeners share this recorder, but own their proxy and CA lifetime.
+	parent     *Traffic
+	caDir      string
+	childrenMu sync.Mutex
+	children   map[*Traffic]struct{}
+	closeErr   error
 	// fts reports whether the full-text index is available. False on a driver
 	// build without FTS5: recording and metadata search still work, body search
 	// degrades to unsupported rather than erroring.
@@ -563,6 +569,9 @@ func ValidateProxyURL(raw string) (*url.URL, error) {
 // CACertPath returns the PEM CA cert clients must trust to verify HTTPS through
 // the MITM proxy (go-mitmproxy writes it here on first start).
 func (t *Traffic) CACertPath() string {
+	if t.caDir != "" {
+		return filepath.Join(t.caDir, "mitmproxy-ca-cert.pem")
+	}
 	return filepath.Join(t.dir, "_ca", "mitmproxy-ca-cert.pem")
 }
 
@@ -575,29 +584,55 @@ func (t *Traffic) Start() error { return t.proxy.Start() }
 // it holds a whole minutes-long budget, and finishing it is never worth delaying
 // shutdown for — the next deletion resumes it.
 func (t *Traffic) Close() error {
-	if t.closed != nil {
-		t.closeOnce.Do(func() { close(t.closed) })
-	}
-	t.socksMu.Lock()
-	srv := t.socks
-	t.socks = nil
-	t.socksMu.Unlock()
-	if srv != nil {
-		_ = srv.Close()
-	}
-	t.transparentMu.Lock()
-	tsrv := t.transparent
-	t.transparent = nil
-	t.transparentMu.Unlock()
-	if tsrv != nil {
-		_ = tsrv.Close()
-	}
-	t.reaping.Wait()
-	t.sweeping.Wait()
-	if t.ftsq != nil {
-		t.ftsq.close()
-	}
-	return t.db.Close()
+	t.closeOnce.Do(func() {
+		if t.closed != nil {
+			close(t.closed)
+		}
+		t.childrenMu.Lock()
+		children := make([]*Traffic, 0, len(t.children))
+		for child := range t.children {
+			children = append(children, child)
+		}
+		t.childrenMu.Unlock()
+		var errs []error
+		for _, child := range children {
+			errs = append(errs, child.Close())
+		}
+		if t.proxy != nil {
+			errs = append(errs, t.proxy.Close())
+		}
+		if t.parent != nil {
+			t.parent.childrenMu.Lock()
+			delete(t.parent.children, t)
+			t.parent.childrenMu.Unlock()
+			t.closeErr = errors.Join(errs...)
+			return
+		}
+		t.socksMu.Lock()
+		srv := t.socks
+		t.socks = nil
+		t.socksMu.Unlock()
+		if srv != nil {
+			errs = append(errs, srv.Close())
+		}
+		t.transparentMu.Lock()
+		tsrv := t.transparent
+		t.transparent = nil
+		t.transparentMu.Unlock()
+		if tsrv != nil {
+			errs = append(errs, tsrv.Close())
+		}
+		t.reaping.Wait()
+		t.sweeping.Wait()
+		if t.ftsq != nil {
+			t.ftsq.close()
+		}
+		if t.db != nil {
+			errs = append(errs, t.db.Close())
+		}
+		t.closeErr = errors.Join(errs...)
+	})
+	return t.closeErr
 }
 
 // stopping reports whether Close has been called. A nil channel (the zero value)

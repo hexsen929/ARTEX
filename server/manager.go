@@ -261,6 +261,7 @@ type Manager struct {
 	pg          *pgdb.DB
 	assets      *pgdb.AssetStore
 	traffic     *traffic.Traffic       // process-wide recording proxy (may be nil)
+	taskProxy   *taskProxyManager      // task-owned tunnel routing and optional shared capture
 	enrich      *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
 	interceptor *intercept.Interceptor // user-configured tool-call interception rules
 
@@ -568,13 +569,14 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		if err := m.traffic.SetUpstreamProxy(m.globalProxy); err != nil {
 			// Neither the stored value nor err (which quotes it) is logged: both
 			// can carry the proxy credentials.
-			log.Printf("[proxy] global proxy %q invalid, ignored; set it again in Settings (shown without credentials, empty when it cannot be parsed)", proxyWithoutCredentials(m.globalProxy))
+			log.Printf("[proxy] global proxy %q invalid, ignored; set it again in Settings (shown without credentials, empty when it cannot be parsed)", proxyDisplayAddress(m.globalProxy))
 		}
 	}
 	m.enrich = enrich.New(m.assets, m.ProxyAddr, 4)
 	// Reconcile the seeded browser MCP with the persisted capture state, so a
 	// restart with capture already on keeps Playwright routed through the proxy.
 	m.syncBrowserMCPProxy()
+	m.initTaskProxy()
 	return m, nil
 }
 
@@ -595,6 +597,9 @@ func (m *Manager) SetTrafficEnabled(on bool) error {
 	m.mu.Lock()
 	m.trafficOn = on
 	m.mu.Unlock()
+	if !on {
+		m.resetTaskProxyCapture()
+	}
 	// Inject (on) or strip (off) the recording proxy + CA on the browser MCP so
 	// Playwright routes through the MITM. Must run after the flag flip above, since
 	// ProxyAddr/ProxyCACert honor it. putSettings rebuilds agents next (applyLLM),
@@ -818,15 +823,14 @@ func (m *Manager) syncBrowserMCPProxy() {
 		return
 	}
 	if proxy != "" {
-		log.Printf("[mcp] browser MCP now has the capture proxy %s attached (CA %s)", proxy, cert)
+		log.Printf("[mcp] browser MCP now has the capture proxy %s attached (CA %s)", proxyDisplayAddress(proxy), cert)
 	} else {
 		log.Printf("[mcp] browser MCP capture proxy configuration removed")
 	}
 }
 
-// proxyWithoutCredentials returns a proxy URL without its user:password, for
-// log lines and stored rows. An address that does not parse is returned as "":
-// its credentials cannot be told apart from the rest.
+// proxyWithoutCredentials returns a proxy URL suitable for runtime config with
+// userinfo removed. Display and log output must use proxyDisplayAddress instead.
 func proxyWithoutCredentials(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" {
@@ -834,6 +838,17 @@ func proxyWithoutCredentials(raw string) string {
 	}
 	u.User = nil
 	return u.String()
+}
+
+// proxyDisplayAddress is a non-secret label for status/log output. Keep
+// proxyWithoutCredentials for runtime configuration, where query options may
+// be meaningful to a custom proxy.
+func proxyDisplayAddress(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
 }
 
 // stripProxyArgs removes any --proxy-server/--proxy-bypass flags (both "--flag val"
@@ -1038,6 +1053,7 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 }
 
 func (m *Manager) Close() error {
+	m.closeTaskProxies()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.traffic != nil {
@@ -1860,6 +1876,7 @@ func rollbackTaskDelete(cause error, trafficStage *traffic.HostDeleteStage, file
 }
 
 func (m *Manager) forgetTask(id string, numericID int64) {
+	m.CloseTaskProxy(numericID)
 	m.mu.Lock()
 	delete(m.tasks, id)
 	for _, task := range m.tasks {

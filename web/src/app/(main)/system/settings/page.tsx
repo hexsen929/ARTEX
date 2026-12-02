@@ -407,6 +407,7 @@ export default function SystemSettingsPage() {
             <Label htmlFor="global-proxy" className="text-sm font-normal text-muted-foreground">
               {t("Proxy address")}
             </Label>
+            <a className="block text-sm text-primary hover:underline" href="/system/proxy-pool/">{t("Manage saved HTTP / SOCKS proxies")}</a>
             <div className="flex items-center gap-2">
               <Input
                 id="global-proxy"

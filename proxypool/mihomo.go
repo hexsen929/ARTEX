@@ -114,6 +114,7 @@ func availablePort() (int, error) {
 }
 
 type coreProcess struct {
+	native         *nativePool
 	cmd            *exec.Cmd
 	done           chan struct{}
 	dir            string
@@ -129,6 +130,9 @@ type coreProcess struct {
 }
 
 func (p *coreProcess) alive() bool {
+	if p == nil {
+		return false
+	}
 	select {
 	case <-p.done:
 		return false
@@ -172,6 +176,13 @@ func (p *coreProcess) request(ctx context.Context, method, path string, body any
 }
 
 func (p *coreProcess) selectNode(ctx context.Context, id string) error {
+	if p.native != nil {
+		endpoint, err := p.native.selectNode(ctx, id)
+		if err == nil {
+			p.endpoint = endpoint
+		}
+		return err
+	}
 	name := "REJECT"
 	if id != "" {
 		name = nodeName(id)
@@ -180,6 +191,9 @@ func (p *coreProcess) selectNode(ctx context.Context, id string) error {
 }
 
 func (p *coreProcess) renewSession(ctx context.Context, c Config) error {
+	if p.native != nil {
+		return p.native.renewSession(ctx)
+	}
 	session, err := randomToken()
 	if err != nil {
 		return errors.New("cannot renew gateway session")
@@ -196,6 +210,9 @@ func (p *coreProcess) renewSession(ctx context.Context, c Config) error {
 }
 
 func (p *coreProcess) delay(ctx context.Context, n Node, c Config) (int, error) {
+	if p.native != nil {
+		return p.native.delay(ctx, n, c)
+	}
 	v := url.Values{"url": {c.HealthURL}, "timeout": {strconv.Itoa(c.HealthTimeoutMS)}}
 	var out struct {
 		Delay int `json:"delay"`
@@ -210,6 +227,10 @@ func (p *coreProcess) delay(ctx context.Context, n Node, c Config) (int, error) 
 }
 
 func (p *coreProcess) stop() {
+	if p.native != nil {
+		p.native.stop()
+		return
+	}
 	if p.cmd != nil && p.cmd.Process != nil && p.alive() {
 		_ = p.cmd.Process.Signal(os.Interrupt)
 		select {
@@ -226,6 +247,9 @@ func (p *coreProcess) stop() {
 }
 
 func launchCore(ctx context.Context, root string, c Config) (_ *coreProcess, err error) {
+	if UsesNative(c) {
+		return launchNative(ctx, c)
+	}
 	if err = os.MkdirAll(root, 0700); err != nil {
 		return nil, errors.New("cannot create private proxy runtime directory")
 	}
