@@ -169,7 +169,7 @@ try {
   await workbench.waitFor({ state: "detached" });
   releaseCommand();
   await page.getByTestId("intranet-shell-session").filter({ hasText: "#101" }).waitFor();
-  await page.getByRole("button", { name: "Open workbench", exact: true }).click();
+  await page.getByTestId("intranet-shell-session").filter({ hasText: "#101" }).getByRole("button", { name: "Open workbench", exact: true }).click();
   assert.equal((await workbench.innerText()).includes("STALE PREVIOUS TASK OUTPUT"), false, "a late result from another task cannot populate this workbench");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Switch company", exact: true }).click();
