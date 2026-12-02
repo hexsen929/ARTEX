@@ -40,7 +40,7 @@ const taskRows = [
   { id: "12", name: "Synthetic latest task", status: "paused", created_at: "2026-12-01T00:00:00Z" },
 ];
 const shell = (task, id) => ({ id, kind: "http_shell", host_asset_id: 1, url: `https://host-${task}.example/synthetic.php`, lang: "php", status: "alive", created_by_task: Number(task), last_beat: now, created_at: now });
-let sessionRows = [shell("12", 101), shell("99", 202), shell("77", 303)];
+let sessionRows = [shell("12", 101), shell("12", 102), shell("99", 202), shell("77", 303)];
 let tunnels = [{ id: 301, task_id: 12, kind: "socks", adapter: "suo5", listen_host: "127.0.0.1", listen_port: 19900, proxy_address: "socks5://127.0.0.1:19901", credentials_required: true, via_session_id: 101, state: "alive", last_check: now }];
 let releaseCommand;
 let delayCommand = false;
@@ -151,8 +151,11 @@ try {
   await page.getByRole("tab", { name: "Host topology", exact: true }).click();
   await page.getByRole("button", { name: "View host host-12.example", exact: true }).click();
   await page.getByRole("tab", { name: "Shell sessions", exact: true }).click();
-  await page.getByText("Filtered by selected host", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Show all sessions", exact: true }).waitFor();
+  assert.equal(await page.getByTestId("intranet-shell-session").filter({ hasText: "#101" }).count(), 1, "selected host keeps its associated session visible");
+  assert.equal(await page.getByTestId("intranet-shell-session").filter({ hasText: "#102" }).count(), 0, "selected host hides sessions from other hosts");
   await page.getByRole("button", { name: "Show all sessions", exact: true }).click();
+  await page.getByTestId("intranet-shell-session").filter({ hasText: "#102" }).waitFor();
   await chooseTask("99");
   await page.getByTestId("intranet-shell-session").filter({ hasText: "#202" }).waitFor();
   assert.equal(await page.getByTestId("intranet-shell-session").filter({ hasText: "#101" }).count(), 0);

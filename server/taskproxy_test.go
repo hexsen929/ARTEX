@@ -159,7 +159,7 @@ func TestTaskProxyUnavailableDoesNotFallBackToGlobalProxy(t *testing.T) {
 }
 
 func TestTaskProxyCaptureFailureClosesNewForwarder(t *testing.T) {
-	m := newTaskProxyManager(t.TempDir(), nil, func() string { return "" }, func() *traffic.Traffic { return nil })
+	m := newTaskProxyManager(t.TempDir(), emptyTaskTunnelLister{}, func() string { return "" }, func() *traffic.Traffic { return nil })
 	if _, _, err := m.ForTask(context.Background(), 17, true); err == nil {
 		t.Fatal("capture creation unexpectedly succeeded without a recorder")
 	}
