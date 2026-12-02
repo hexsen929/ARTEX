@@ -58,6 +58,7 @@ await context.route("**/api/**", async (route) => {
   let status = 200;
   if (path === "/health") data = { ok: true, version: "synthetic", isolation: { mode: "degraded" } };
   else if (path === "/sidebar-status") data = { tasks: {}, resources: { status: "unavailable", history: [] } };
+  else if (path === "/intercept/pending") data = { pending: [] };
   else if (path === "/companies") data = [{ id: 2, name: "Synthetic second company", asset_count: 1 }];
   else if (path === "/tasks") data = { tasks: query.company === "2" ? [{ id: "77", name: "Synthetic company task", created_at: now, status: "paused" }] : taskRows, active: "" };
   else if (path === "/sessions") data = { sessions: sessionRows.filter((row) => String(row.created_by_task) === query.task_id) };
