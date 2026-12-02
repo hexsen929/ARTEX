@@ -162,7 +162,7 @@ try {
   await page.getByTestId("proxy-pool-legacy-imported").waitFor();
   await page.getByText("Leave mihomo empty for HTTP, HTTPS and SOCKS5 nodes. Other protocols require an installed executable. Saving never changes the macOS system proxy.", { exact: true }).waitFor();
   await page.getByText("HTTP / SOCKS runtime: built in", { exact: true }).waitFor();
-  assert.equal(await page.getByRole("link", { name: "Open single global proxy settings", exact: true }).getAttribute("href"), "/system/settings#global-proxy");
+  assert.equal(await page.getByRole("link", { name: "Open single global proxy settings", exact: true }).getAttribute("href"), "/system/settings/#global-proxy");
   const enabled = page.getByTestId("proxy-pool-enable");
   const auto = page.getByTestId("proxy-pool-auto");
   const rotate = page.getByTestId("proxy-pool-rotate");
