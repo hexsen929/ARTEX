@@ -150,7 +150,6 @@ try {
   await page.getByText("sy***", { exact: true }).waitFor();
   await page.getByRole("tab", { name: "Host topology", exact: true }).click();
   await page.getByRole("button", { name: "View host host-12.example", exact: true }).click();
-  await page.getByRole("tab", { name: "Shell sessions", exact: true }).click();
   await page.getByRole("button", { name: "Show all sessions", exact: true }).waitFor();
   assert.equal(await page.getByTestId("intranet-shell-session").filter({ hasText: "#101" }).count(), 1, "selected host keeps its associated session visible");
   assert.equal(await page.getByTestId("intranet-shell-session").filter({ hasText: "#102" }).count(), 0, "selected host hides sessions from other hosts");
