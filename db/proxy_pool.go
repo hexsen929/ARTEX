@@ -22,6 +22,11 @@ func (d *DB) ProxyPoolConfig(ctx context.Context) (proxypool.Config, error) {
 		}
 		return c, err
 	}
+	return decodeProxyPoolConfig(raw)
+}
+
+func decodeProxyPoolConfig(raw string) (proxypool.Config, error) {
+	c := proxypool.DefaultConfig()
 	opened, err := openSecret(colProxyPoolConfig, raw)
 	if err != nil {
 		return c, err
@@ -33,14 +38,18 @@ func (d *DB) ProxyPoolConfig(ctx context.Context) (proxypool.Config, error) {
 }
 
 func (d *DB) SaveProxyPoolConfig(ctx context.Context, c proxypool.Config) error {
-	raw, err := json.Marshal(c)
-	if err != nil {
-		return err
-	}
-	sealed, err := sealSecret(colProxyPoolConfig, string(raw))
+	sealed, err := sealProxyPoolConfig(c)
 	if err != nil {
 		return err
 	}
 	_, err = d.ExecContext(ctx, `INSERT INTO proxy_pool_config(id,config) VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET config=EXCLUDED.config, updated_at=now()`, sealed)
 	return err
+}
+
+func sealProxyPoolConfig(c proxypool.Config) (string, error) {
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return "", err
+	}
+	return sealSecret(colProxyPoolConfig, string(raw))
 }

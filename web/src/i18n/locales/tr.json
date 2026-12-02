@@ -1,4 +1,6 @@
 {
+  "HTTP / SOCKS proxy pool": "HTTP / SOCKS vekil sunucu havuzu",
+  "Legacy proxy entries have been restored.": "Eski vekil sunucu kayıtları geri yüklendi.",
   "- removed": "- kaldırıldı",
   "-1 = a broken stream goes straight to the outer intent rerun": "-1 = kopan akış doğrudan dıştaki niyet yeniden çalıştırmasına gider",
   "-1 = hand the empty response through as-is": "-1 = boş yanıtı olduğu gibi ilet",

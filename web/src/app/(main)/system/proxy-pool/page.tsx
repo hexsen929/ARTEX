@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -16,7 +17,7 @@ import { http } from "@/lib/api";
 type PoolNode = { id: string; name: string; type: string; server: string; port: number; country?: string; sticky_minutes: number; credentials_set: boolean; disabled: boolean };
 type PoolSettings = { enabled: boolean; auto: boolean; mihomo_path: string; health_url: string; health_interval_seconds: number; health_timeout_ms: number; rotate_seconds: number; exhaustion: string };
 type PoolResponse = {
-  config: PoolSettings & { pinned_id?: string; nodes: PoolNode[]; subscriptions: { id: string; name: string; url_set: boolean }[] };
+  config: PoolSettings & { pinned_id?: string; legacy_imported?: boolean; nodes: PoolNode[]; subscriptions: { id: string; name: string; url_set: boolean }[] };
   status: { requested_enabled: boolean; enabled: boolean; auto: boolean; state: string; error?: string; current_id?: string; pinned_id?: string; health: { id: string; checked_at?: string; healthy: boolean; delay_ms: number; failures: number }[] };
 };
 
@@ -72,9 +73,17 @@ export default function ProxyPoolPage() {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-4 md:p-6" data-testid="proxy-pool-page">
       <div>
-        <h1 className="text-2xl font-semibold">{t("Managed proxy pool")}</h1>
+        <h1 className="text-2xl font-semibold">{t("HTTP / SOCKS proxy pool")}</h1>
         <p className="text-muted-foreground mt-1 text-sm">{t("An optional local mihomo process manages task egress. The existing global proxy is restored when the pool is disabled.")}</p>
+        <Link href="/system/settings/#global-proxy" className="mt-2 inline-block text-sm text-primary hover:underline">
+          {t("Global proxy")}
+        </Link>
       </div>
+      {pool?.config.legacy_imported && (
+        <p data-testid="proxy-pool-legacy-imported" className="text-muted-foreground text-sm">
+          {t("Legacy proxy entries have been restored.")}
+        </p>
+      )}
       {error && <div role="alert" className="border-destructive/50 text-destructive rounded-md border p-3 text-sm">{error}</div>}
 
       <Card>
@@ -151,7 +160,7 @@ export default function ProxyPoolPage() {
             const health = pool.status.health.find((h) => h.id === node.id);
             const pinned = pool.status.pinned_id === node.id;
             return <div key={node.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3" data-testid="proxy-pool-node">
-              <div className="min-w-0 space-y-1"><p className="font-medium break-all">{node.name} {pool.status.current_id === node.id && <span className="text-primary text-xs">{t("Current node")}</span>}</p><p className="text-muted-foreground text-xs break-all">{node.type} · {node.server}:{node.port} {node.country ? `· ${node.country.toUpperCase()}` : ""} · {health?.checked_at ? health.healthy ? `${health.delay_ms} ms` : t("Unhealthy") : t("Not checked")}{pinned ? ` · ${t("Pinned")}` : ""}</p></div>
+              <div className="min-w-0 space-y-1"><p className="font-medium break-all">{node.name} {pool.status.current_id === node.id && <span className="text-primary text-xs">{t("Current node")}</span>}</p><p className="text-muted-foreground text-xs break-all">{node.type} · {node.server}:{node.port} {node.country ? `· ${node.country.toUpperCase()}` : ""} · {health?.checked_at ? health.healthy ? `${health.delay_ms} ms` : t("Unhealthy") : t("Not checked")}{pinned ? ` · ${t("Pinned")}` : ""}{node.disabled ? ` · ${t("Disabled")}` : ""}</p></div>
               <div className="flex gap-2"><Button variant="outline" size="sm" disabled={busy || !running || node.disabled} onClick={() => control(pinned ? "unpin" : "pin", node.id)}>{pinned ? t("Unpin proxy node") : t("Pin proxy node")}</Button><Button variant="ghost" size="sm" disabled={busy} onClick={() => { if (window.confirm(t("Delete this proxy node?"))) void mutate(`/nodes/${encodeURIComponent(node.id)}`, undefined, "DELETE"); }}>{t("Delete node")}</Button></div>
             </div>;
           })}

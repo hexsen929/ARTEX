@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 
 import { CpuIcon, FlaskConicalIcon, KeyboardIcon, RadioTowerIcon, SearchIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -404,6 +405,9 @@ export default function SystemSettingsPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
+            <Link href="/system/proxy-pool/" className="w-fit text-sm text-primary hover:underline">
+              {t("HTTP / SOCKS proxy pool")}
+            </Link>
             <Label htmlFor="global-proxy" className="text-sm font-normal text-muted-foreground">
               {t("Proxy address")}
             </Label>

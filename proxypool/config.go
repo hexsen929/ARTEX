@@ -59,6 +59,7 @@ type Subscription struct {
 }
 
 type Config struct {
+	LegacyImported        bool           `json:"legacy_imported,omitempty"`
 	Enabled               bool           `json:"enabled"`
 	Auto                  bool           `json:"auto"`
 	MihomoPath            string         `json:"mihomo_path"`

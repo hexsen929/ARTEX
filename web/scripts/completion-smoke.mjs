@@ -54,7 +54,7 @@ let shares = [];
 const shareToken = "kb_" + "s".repeat(43);
 const corpusDocument = { id: 1, title: "Synthetic corpus reference", path: "tgsec/synthetic-reference.md", snippet: "Synthetic reference text", content: "Synthetic reference body. Stored references are never executed.", sha256: "a".repeat(64), untrusted_reference: true };
 const importReport = { imported: 1, existing_count: 2, invalid: 0, missing_content: 0, dry_run: true, errors: [] };
-let proxyConfig = { enabled: false, auto: false, mihomo_path: "", health_url: "https://health.example/synthetic", health_interval_seconds: 30, health_timeout_ms: 3000, rotate_seconds: 0, exhaustion: "fail_closed", pinned_id: "", subscriptions: [], nodes: [{ id: "fixture-a", name: "Synthetic node A", type: "http", server: "127.0.0.1", port: 18080, disabled: false, credentials_set: true }, { id: "fixture-b", name: "Synthetic node B", type: "socks5", server: "127.0.0.1", port: 11080, disabled: false, credentials_set: false }] };
+let proxyConfig = { legacy_imported: true, enabled: false, auto: false, mihomo_path: "", health_url: "https://health.example/synthetic", health_interval_seconds: 30, health_timeout_ms: 3000, rotate_seconds: 0, exhaustion: "fail_closed", pinned_id: "", subscriptions: [], nodes: [{ id: "fixture-a", name: "Synthetic node A", type: "http", server: "127.0.0.1", port: 18080, disabled: false, credentials_set: true }, { id: "fixture-b", name: "Synthetic node B", type: "socks5", server: "127.0.0.1", port: 11080, disabled: true, credentials_set: false }] };
 let proxyStatus = { requested_enabled: false, enabled: false, auto: false, state: "disabled", error: "", current_id: "", pinned_id: "", selected_at: "", checked_at: "", nodes: proxyConfig.nodes, health: [] };
 
 await context.route("**/api/**", async (route) => {
@@ -293,6 +293,11 @@ try {
   await page.setViewportSize({ width: 1280, height: 960 });
 
   await visit("/system/proxy-pool/");
+  await page.getByRole("heading", { name: "HTTP / SOCKS proxy pool", exact: true }).waitFor();
+  await page.getByTestId("proxy-pool-legacy-imported").waitFor();
+  await page.getByTestId("proxy-pool-node").filter({ hasText: "Synthetic node B" }).getByText(/Disabled/).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Intranet workspace", exact: true }).count(), 0, "duplicate task view is absent from the sidebar");
+  assert.equal(await page.getByRole("link", { name: "Global proxy", exact: true }).getAttribute("href"), "/system/settings/#global-proxy");
   await page.getByTestId("proxy-pool-node").filter({ hasText: "Synthetic node A" }).waitFor();
   const enabled = page.getByTestId("proxy-pool-enable");
   const auto = page.getByTestId("proxy-pool-auto");
@@ -330,7 +335,7 @@ try {
     await withinViewport(page.getByTestId("proxy-pool-import-content"), "proxy import field");
     await page.screenshot({ path: resolve(artifacts, `completion-proxy-pool-${width}.png`), fullPage: true });
   }
-  records.push("Proxy pool stays disabled until saved, clears imported credentials, and offers explicit health, pin, unpin and rotate actions");
+  records.push("Restored proxy entries show their disabled state. Pool viewing leaves settings unchanged and manual controls remain available.");
 
   assert.deepEqual(pageErrors, [], "no uncaught browser errors on completion pages");
   assert.equal(mutations.filter((row) => /\/test$|\/tasks\//.test(row.path)).length, 0, "UI checks never send a real notification or start a task");

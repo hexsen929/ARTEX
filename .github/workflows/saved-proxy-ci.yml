@@ -1,0 +1,67 @@
+name: Validate saved proxy migration
+
+on:
+  push:
+    branches: [codex/restore-saved-proxies-20261202]
+
+permissions:
+  contents: read
+
+jobs:
+  migration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: artex
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: artextest
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U artex"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ARTEX_PG_DSN: postgres://artex:testpass@localhost:5432/artextest?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Check legacy data and encrypted storage
+        run: |
+          go test -count=1 -p 1 -run 'Test(LegacyProxyPoolImport|MergeLegacyProxyPool|ProxyPoolConfigSeals)' ./db
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Validate frontend and build static assets
+        run: |
+          npm ci --no-audit --no-fund
+          npx --no-install tsc --noEmit
+          npm run test:i18n
+          npm run build:static
+      - name: Verify the UI with synthetic responses
+        env:
+          ARTEX_UI_PLAYWRIGHT: ${{ runner.temp }}/artex-ui-tools/package.json
+        run: |
+          npm install --prefix "$RUNNER_TEMP/artex-ui-tools" --no-package-lock --no-audit --no-fund playwright@1.58.2
+          "$RUNNER_TEMP/artex-ui-tools/node_modules/.bin/playwright" install --with-deps chromium
+          node scripts/completion-smoke.mjs

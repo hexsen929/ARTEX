@@ -47,6 +47,9 @@ func (s *Server) initProxyPool() {
 		return
 	}
 	s.proxyPool = pool
+	if err := s.m.pg.ImportLegacyProxyPool(s.ctx); err != nil {
+		log.Printf("[proxy-pool] legacy records were not imported: %v", err)
+	}
 	cfg, err := s.m.pg.ProxyPoolConfig(s.ctx)
 	if err != nil {
 		// An unreadable saved config may have been enabled: protect its route
@@ -102,7 +105,7 @@ func proxyPoolResponse(pool *proxypool.Manager) map[string]any {
 	for _, n := range c.Nodes {
 		nodes = append(nodes, proxypool.ViewNode(n))
 	}
-	return map[string]any{"status": pool.Snapshot(), "config": map[string]any{"enabled": c.Enabled, "auto": c.Auto, "mihomo_path": c.MihomoPath, "health_url": c.HealthURL, "health_interval_seconds": c.HealthIntervalSeconds, "health_timeout_ms": c.HealthTimeoutMS, "rotate_seconds": c.RotateSeconds, "exhaustion": c.Exhaustion, "pinned_id": c.PinnedID, "subscriptions": subscriptions, "nodes": nodes}}
+	return map[string]any{"status": pool.Snapshot(), "config": map[string]any{"enabled": c.Enabled, "auto": c.Auto, "mihomo_path": c.MihomoPath, "health_url": c.HealthURL, "health_interval_seconds": c.HealthIntervalSeconds, "health_timeout_ms": c.HealthTimeoutMS, "rotate_seconds": c.RotateSeconds, "exhaustion": c.Exhaustion, "pinned_id": c.PinnedID, "legacy_imported": c.LegacyImported, "subscriptions": subscriptions, "nodes": nodes}}
 }
 
 func (s *Server) proxyPoolStatus(w http.ResponseWriter, r *http.Request) {

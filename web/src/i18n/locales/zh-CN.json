@@ -1,4 +1,6 @@
 {
+  "HTTP / SOCKS proxy pool": "HTTP / SOCKS 代理池",
+  "Legacy proxy entries have been restored.": "已恢复旧版代理节点。",
   "- removed": "- 删除",
   "-1 = a broken stream goes straight to the outer intent rerun": "-1 = 断流直接交给外层的意图重跑",
   "-1 = hand the empty response through as-is": "-1 = 空响应直接原样交出",
