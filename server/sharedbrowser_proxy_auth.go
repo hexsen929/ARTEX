@@ -481,3 +481,24 @@ func browserMCPFallbackBlocked(browser *sharedBrowser, server *db.MCPServer, all
 	}
 	return false
 }
+
+// Proxy mode belongs to the runtime. A configured cloak engine may contribute
+// fingerprint flags, but cannot replace the pool with direct/PAC autodetection.
+func browserProxyExtraArgs(args []string) []string {
+	clean := sharedBrowserExtraArgs(args)
+	out := make([]string, 0, len(clean))
+	for i := 0; i < len(clean); i++ {
+		name, _, hasValue := strings.Cut(clean[i], "=")
+		switch name {
+		case "--no-proxy-server", "--proxy-auto-detect":
+			continue
+		case "--proxy-pac-url":
+			if !hasValue {
+				i++
+			}
+			continue
+		}
+		out = append(out, clean[i])
+	}
+	return out
+}

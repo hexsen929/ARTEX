@@ -21,12 +21,14 @@ class OfflineResourceTests(unittest.TestCase):
    root=Path(d);archive=root/'fixture.zip'
    with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
     for name,body in members().items():z.writestr(name,body)
-   target=root/'resources';digest=hashlib.file_digest(archive.open('rb'),'sha256').hexdigest()
+   target=root/'resources'
+   with archive.open('rb') as source:digest=hashlib.file_digest(source,'sha256').hexdigest()
    m.stage(archive,target,digest);manifest=json.loads((target/'manifest.json').read_text())
    self.assertEqual(manifest['corpus_count'],1);self.assertEqual(manifest['duplicate_contents_skipped'],1)
    self.assertEqual(manifest['databases']['redteam/knowledge.db']['count'],1)
    c=sqlite3.connect(f'file:{target}/catalog.db?mode=ro',uri=True)
-   self.assertEqual(c.execute("SELECT count(*) FROM documents_fts WHERE documents_fts MATCH 'marker-8492'").fetchone()[0],1);c.close()
+   try:self.assertEqual(c.execute('SELECT count(*) FROM documents_fts WHERE documents_fts MATCH ?',('"marker-8492"',)).fetchone()[0],1)
+   finally:c.close()
  def test_stages_tar_and_refuses_existing_destination(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);archive=root/'fixture.tar.gz'

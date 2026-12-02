@@ -243,10 +243,14 @@ func TestSharedBrowserProxyClosesHijackedTunnelsOnCancellation(t *testing.T) {
 	one := make([]byte, 1)
 	if _, err = client.Read(one); err == nil {
 		t.Fatal("hijacked browser connection survived cancellation")
+	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+		t.Fatal("browser socket timed out instead of closing on cancellation")
 	}
 	_ = target.SetReadDeadline(time.Now().Add(4 * time.Second))
 	if _, err = target.Read(one); err == nil {
 		t.Fatal("upstream target tunnel survived cancellation")
+	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+		t.Fatal("upstream socket timed out instead of closing on cancellation")
 	}
 }
 
@@ -274,5 +278,16 @@ func TestSharedBrowserProxyFailureBlocksKnownPrivateFallbacks(t *testing.T) {
 	}
 	if browserMCPFallbackBlocked(proxied, adapterFixture("custom", "custom-mcp"), []*db.MCPServer{seeded}) {
 		t.Fatal("unrelated custom MCP was blocked")
+	}
+}
+
+func TestSharedBrowserConfiguredFlagsCannotOverrideRuntimeProxy(t *testing.T) {
+	args := browserProxyExtraArgs([]string{
+		"--fingerprint=1234", "--no-proxy-server", "--proxy-auto-detect",
+		"--proxy-pac-url", "file:///synthetic/direct.pac", "--proxy-pac-url=https://synthetic.invalid/direct.pac",
+		"--proxy-server", "direct://", "--proxy-bypass-list=*",
+	})
+	if len(args) != 1 || args[0] != "--fingerprint=1234" {
+		t.Fatalf("configured flags overrode server-owned proxy routing: %v", args)
 	}
 }

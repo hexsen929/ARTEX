@@ -15,7 +15,7 @@ func TestProxyPoolConfigSealsAllCredentialsAndPreservesDefaultOff(t *testing.T) 
 	if err != nil {
 		SkipPGUnavailable(t, err)
 	}
-	defer d.Close()
+	t.Cleanup(func() { _ = d.Close() })
 	var previous string
 	readErr := d.QueryRow(`SELECT config::text FROM proxy_pool_config WHERE id=1`).Scan(&previous)
 	if readErr != nil && readErr != sql.ErrNoRows {

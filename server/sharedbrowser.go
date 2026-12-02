@@ -451,7 +451,7 @@ func (b *sharedBrowser) launch(ctx context.Context, scope, proxy, caSPKI string,
 	}()
 	args := sharedBrowserArgs(profileDir, browserProxy, caSPKI, runtime.GOOS)
 	// Keep about:blank last; additional configured flags precede the page URL.
-	args = append(append(args[:len(args)-1], sharedBrowserExtraArgs(launch.Args)...), "about:blank")
+	args = append(append(args[:len(args)-1], browserProxyExtraArgs(launch.Args)...), "about:blank")
 	cmd := exec.Command(exe, args...)
 	cmd.Env = agentProcessEnv(b.cfg.Priv)
 	applyExecCredential(cmd, b.cfg.Priv) // after Env: runs as the executor, HOME in its home

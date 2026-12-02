@@ -154,7 +154,9 @@ async function waitForRequest(predicate, label) {
 try {
   await page.setViewportSize({ width: 1280, height: 960 });
   await visit("/system/kb/");
-  await page.getByText("Synthetic preserved reference", { exact: true }).waitFor();
+  // The title and code are sibling text in this button, so match its accessible
+  // name rather than requiring the entire combined text to equal the title.
+  await page.getByRole("button", { name: /Synthetic preserved reference/ }).waitFor();
   await page.getByRole("button", { name: "Search offline CVE", exact: true }).waitFor({ state: "visible" });
   assert.deepEqual(mutations, [], "opening knowledge and offline-resource views performs no mutation");
   await page.getByRole("textbox", { name: "Offline query", exact: true }).fill("CVE-2026-0001");
