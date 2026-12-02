@@ -114,7 +114,7 @@ func TestTaskTunnelUpstreamFailsClosedForSelectedUnreadyOrInvalidBinding(t *test
 	}
 }
 
-func TestProxyWithoutCredentials(t *testing.T) {
+func TestTaskProxyDisplayRedactsCredentials(t *testing.T) {
 	got := proxyWithoutCredentials("socks5://fixture-user:fixture-pass@127.0.0.1:1080?token=fixture-query#fragment")
 	if got != "socks5://127.0.0.1:1080?token=fixture-query#fragment" || strings.Contains(got, "fixture-user") || strings.Contains(got, "fixture-pass") {
 		t.Fatalf("runtime route lost settings or exposed userinfo = %q", got)
