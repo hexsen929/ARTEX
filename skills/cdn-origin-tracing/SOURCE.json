@@ -1,0 +1,30 @@
+{
+  "source": "operator-supplied ARTEX-private.zip",
+  "source_archive_sha256": "ac5e82974f94ced971b7779e0bd4ba99df74e171653248dc4f46fc67921a9abd",
+  "source_directory": "kbc-cdn-origin-tracing",
+  "adaptation": "Selected generic reference assets; line endings normalized. Historical engagement records, external corpus routers, and unreviewed tool scripts are omitted. SKILL.md is an ARTEX-native adapter. The network tracer is omitted: static review found broken domain normalization and redirect-following probes that can misattribute an origin. Markdown trailing spaces normalized; selected storage/path notes adapted to current native controls.",
+  "files": [
+    {
+      "path": "scripts/cdn_ranges.py",
+      "source_sha256": "b0194528d2d513916cb876431f249988f636c468d57077105ab5790659623721"
+    },
+    {
+      "path": "references/decision-tree.md",
+      "source_sha256": "fd335cb8117605e24455b56c36d6980d7736cbccdf2cf07bd1a40405a18ab69f"
+    },
+    {
+      "path": "references/method-matrix.md",
+      "source_sha256": "f2fdeacbf68c7ea6c7fb2ff0551b4b0b22dc5aca88d98741b4a0e081a04d4622"
+    },
+    {
+      "path": "references/p0-p4-priority-playbook.md",
+      "source_sha256": "a54660a2327d8f5336d987444676a8379f8414c46e68ce2c78185e3c7e0f3ea4"
+    }
+  ],
+  "adapted_files": {
+    "scripts/cdn_ranges.py": "be5f118e92dd7aea47cda311b57835ae3cc83f19624f526623c3bf7c111dda4d",
+    "references/decision-tree.md": "612826463754a05ea35ea8f59129971dbb84c9b12f483fdecde5ced826938086",
+    "references/method-matrix.md": "d31d6021e9435661997d811f3f449bbc128b6b38ef3c7436ef6b51e9d2b04492",
+    "references/p0-p4-priority-playbook.md": "19efedeabc47f7f07162ff33fc63a459dad75a2727c634215e819050a4abeb6e"
+  }
+}

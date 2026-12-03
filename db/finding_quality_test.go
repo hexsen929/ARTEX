@@ -1,10 +1,14 @@
 package db
 
-import "testing"
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+)
 
 // The report path reads proof strength, the two attestations, both evidence
 // versions and the reporter-written body in one query; the task findings list keeps
-// its own lean meta query. Both are exercised here because the 13-column Scan in
+// its own lean meta query. Both are exercised here because the 14-column Scan in
 // FindingQualityByNodeID has no other coverage: a column added, dropped or reordered
 // silently shifts fields into each other, and nothing else would notice.
 func TestFindingQualityByNodeID(t *testing.T) {
@@ -38,7 +42,12 @@ func TestFindingQualityByNodeID(t *testing.T) {
 	}
 	// Binding or re-binding evidence is what bumps evidence_version; moving it after
 	// the report was written is exactly what makes that report stale.
-	if _, err := d.Exec(`UPDATE findings SET evidence_version=evidence_version+1 WHERE id=$1`, rec.FindingID); err != nil {
+	reproduction := &Reproduction{EntryPoint: "fixture.invalid/current", Prerequisites: []string{"synthetic prerequisite"}, Steps: []ReproductionStep{{Title: "current saved step", Request: "GET /current", Response: "synthetic response", Proves: "fixture observation"}}, Provenance: "synthetic fixture"}
+	raw, err := json.Marshal(reproduction)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE findings SET evidence_version=evidence_version+1, reproduction=$2::jsonb WHERE id=$1`, rec.FindingID, string(raw)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -68,6 +77,9 @@ func TestFindingQualityByNodeID(t *testing.T) {
 	}
 	if q.ConfidenceRationale != "two accounts returned each other's order" {
 		t.Errorf("confidence rationale = %q", q.ConfidenceRationale)
+	}
+	if !reflect.DeepEqual(q.Reproduction, reproduction) {
+		t.Errorf("reproduction = %#v, want current saved steps %#v", q.Reproduction, reproduction)
 	}
 	if q.Report != body {
 		t.Errorf("report body = %q, want %q", q.Report, body)

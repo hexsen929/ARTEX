@@ -111,6 +111,7 @@ func Markdown(in Input) string {
 			// report written against older evidence is stale on both surfaces or on neither.
 			b.WriteString(staleReportNotice(f.Q.ReportStale()))
 			b.WriteString(detailedReport(f.Q.Report, "**Detailed report:**"))
+			b.WriteString(reproductionMarkdownAtLevel(f.Q.Reproduction, 4))
 		}
 	}
 

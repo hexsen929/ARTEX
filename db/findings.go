@@ -1033,6 +1033,7 @@ type FindingQuality struct {
 	Counterevidence       string
 	ConfidenceRationale   string
 	Report                string
+	Reproduction          *Reproduction // current saved steps, not the older exploration payload
 	EvidenceVersion       int64
 	ReportEvidenceVersion int64
 }
@@ -1100,7 +1101,7 @@ func (d *DB) FindingQualityByNodeID(taskID int64) (map[int64]FindingQuality, err
 	}
 	rows, err := d.Query(`SELECT node_id, id, COALESCE(status,'pending'), asset_ids, `+findingTrafficCountCol+`,
 			COALESCE(poe_level,0), COALESCE(verification_status,'unverified'), COALESCE(verification_note,''), COALESCE(counterevidence,''), COALESCE(confidence_rationale,''),
-			evidence_version, report_evidence_version, COALESCE(report,'')
+			evidence_version, report_evidence_version, COALESCE(report,''), reproduction
 		FROM findings
 		WHERE task_id=$1 AND node_id IS NOT NULL`, taskID)
 	if err != nil {
@@ -1111,10 +1112,16 @@ func (d *DB) FindingQualityByNodeID(taskID int64) (map[int64]FindingQuality, err
 		var nid int64
 		var q FindingQuality
 		var aidsJSON string
+		var reproduction []byte
 		if err := rows.Scan(&nid, &q.ID, &q.Status, &aidsJSON, &q.TrafficCount,
 			&q.PoeLevel, &q.VerificationStatus, &q.VerificationNote, &q.Counterevidence, &q.ConfidenceRationale,
-			&q.EvidenceVersion, &q.ReportEvidenceVersion, &q.Report); err != nil {
+			&q.EvidenceVersion, &q.ReportEvidenceVersion, &q.Report, &reproduction); err != nil {
 			return out, err
+		}
+		if len(reproduction) > 0 && string(reproduction) != "null" {
+			if err := json.Unmarshal(reproduction, &q.Reproduction); err != nil {
+				return out, err
+			}
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &q.AssetIDs)
 		out[nid] = q

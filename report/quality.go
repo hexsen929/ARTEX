@@ -25,10 +25,11 @@ type Quality struct {
 	ConfidenceRationale   string
 	Counterevidence       string
 	TrafficCount          int
-	RecordID              int64  // standalone findings-table id; 0 = no row
-	Report                string // reporter-written detailed report body (Markdown)
-	EvidenceVersion       int64  // version of the evidence bound to the row
-	ReportEvidenceVersion int64  // evidence version the stored report was written against
+	RecordID              int64            // standalone findings-table id; 0 = no row
+	Report                string           // reporter-written detailed report body (Markdown)
+	Reproduction          *db.Reproduction // authoritative saved steps from the standalone row
+	EvidenceVersion       int64            // version of the evidence bound to the row
+	ReportEvidenceVersion int64            // evidence version the stored report was written against
 
 	// Missing marks a finding node with no standalone findings row at all: no
 	// PoE level, no verification state and no traffic binding was ever recorded.
@@ -75,6 +76,7 @@ func qualityFromRows(nodeID int64, rows map[int64]db.FindingQuality) Quality {
 		TrafficCount:          q.TrafficCount,
 		RecordID:              q.ID,
 		Report:                q.Report,
+		Reproduction:          q.Reproduction,
 		EvidenceVersion:       q.EvidenceVersion,
 		ReportEvidenceVersion: q.ReportEvidenceVersion,
 	}
@@ -91,6 +93,7 @@ func qualityFromDBFinding(f *db.DBFinding) Quality {
 		TrafficCount:          f.TrafficCount,
 		RecordID:              f.ID,
 		Report:                f.Report,
+		Reproduction:          f.Reproduction,
 		EvidenceVersion:       f.EvidenceVersion,
 		ReportEvidenceVersion: f.ReportEvidenceVersion,
 	}
