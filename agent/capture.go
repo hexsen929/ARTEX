@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/agentcore"
@@ -41,13 +42,25 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 	pollDet := newPollLoopDetector()
 	gateHooks, _ := gateConstantHooksFromContext(ctx)
 	gateDet := newGateConstantDetector(gateHooks)
-	ctx, auditTrace := intercept.WithTrace(ctx, input, approvalHistory(s.Messages()))
+	history := approvalHistory(s.Messages())
+	for i := range history {
+		if history[i].Kind == "tool_use" {
+			history[i].Text = string(guard.SafeToolInput(ctx, []byte(history[i].Text)))
+		} else {
+			history[i].Text = guard.SafeText(ctx, history[i].Text)
+		}
+	}
+	ctx, auditTrace := intercept.WithTrace(ctx, guard.SafeText(ctx, input), history)
 	defer auditTrace.Finish()
 	// Observe each model call's stop reason, so a provider refusal is reported as
 	// one (terminalText) and is not answered with an idle-turn rerun (steerHooks).
 	ctx = WithStopTracker(ctx)
 	var reason harness.TerminalReason
 	rec := func(r db.Activity) {
+		// This stream can arrive before PreToolUse. Protect every persisted view,
+		// including errors/results that echo arguments, without changing execution.
+		r.Summary = guard.SafeText(ctx, r.Summary)
+		r.Detail = guard.SafeText(ctx, r.Detail)
 		if r.Kind == "text" || r.Kind == "tool_result" {
 			auditTrace.Append(db.InterceptContextEntry{Kind: r.Kind, Tool: r.Tool, ToolUseID: r.ToolUseID, Text: r.Detail, IsError: r.IsError})
 		}
@@ -95,7 +108,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 				return finalText, reason, ctx.Err()
 			}
 			rec(activityWithUsage(db.Activity{Kind: "result", IsError: true, Summary: "execution error: " + err.Error(), Detail: err.Error()}, lastUsage))
-			return finalText, reason, err
+			return finalText, reason, guard.SafeError(ctx, err)
 		}
 		switch ev.Kind {
 		case harness.KindToolUse:
@@ -105,9 +118,10 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 			intercept.TouchStatefulHeartbeat(ctx)
 			flush()
 			toolNames[ev.ToolUse.ID] = ev.ToolUse.Name
-			in := string(ev.ToolUse.Input)
+			safeInput := guard.SafeToolInput(ctx, ev.ToolUse.Input)
+			in := string(safeInput)
 			lastTool.start(ev.ToolUse.ID, ev.ToolUse.Name, in)
-			auditTrace.Start(ev.ToolUse.ID, ev.ToolUse.Name, ev.ToolUse.Input)
+			auditTrace.Start(ev.ToolUse.ID, ev.ToolUse.Name, safeInput)
 			pollDet.onToolUse(ev.ToolUse.ID, ev.ToolUse.Name, in)
 			gateDet.onToolUse(ev.ToolUse.ID, ev.ToolUse.Name, in)
 			rec(db.Activity{Kind: "tool_use", Tool: ev.ToolUse.Name, ToolUseID: ev.ToolUse.ID,
@@ -118,9 +132,9 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 			}
 			intercept.TouchStatefulHeartbeat(ctx)
 			flush()
-			out := blocksText(ev.ToolResult.Content)
+			out := guard.SafeText(ctx, blocksText(ev.ToolResult.Content))
 			lastTool.done(ev.ToolResult.ToolUseID)
-			auditTrace.Complete(ev.ToolResult.ToolUseID, out, ev.ToolResult.IsError)
+			auditTrace.Complete(ev.ToolResult.ToolUseID, guard.SafeText(ctx, out), ev.ToolResult.IsError)
 			rec(db.Activity{Kind: "tool_result", Tool: toolNames[ev.ToolResult.ToolUseID], ToolUseID: ev.ToolResult.ToolUseID,
 				IsError: ev.ToolResult.IsError, Summary: firstLine(out, 200), Detail: out})
 			if gRecs, sweepDetected := gateDet.onToolResultMulti(ev.ToolResult.ToolUseID, out, ev.ToolResult.IsError); len(gRecs) > 0 || sweepDetected {
@@ -191,7 +205,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 		}
 	}
 	flush() // safety: any unflushed text if the stream ended without KindResult
-	return finalText, reason, rerr
+	return finalText, reason, guard.SafeError(ctx, rerr)
 }
 
 func activityWithUsage(activity db.Activity, usage *llm.Usage) db.Activity {

@@ -40,6 +40,8 @@ type Guard struct {
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
 	targetOnly  bool                   // planner / main agent: built-in deny rules and target gate only, no user rules, no judge, no audit ring
 	gate        targetGate             // the target gate; nil without an interceptor
+	egress      *EgressGuard
+	tarpit      *TarpitTracker
 }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
@@ -83,8 +85,17 @@ func (g *Guard) Hooks() *hook.Registry { return g.reg }
 
 func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	intercept.TouchStatefulHeartbeat(ctx)
+	// Check before deriving an audit command, invoking the fallback judge, or
+	// recording original tool input. A block never copies the secret to history.
+	if g.checkEgress(ctx, ev.Input) {
+		return g.block(ev.ToolName, systemBlockMessage("platform secret fingerprint or inspection limit detected; protected input was omitted"), "")
+	}
 	cmd := toolAuditCommand(ev)
 	res := g.applyIntercept(ctx, ev, cmd)
+	advisory := ""
+	if res.Decision != "block" {
+		advisory = g.checkTarpit(ctx, ev)
+	}
 	if g.targetOnly {
 		// Not recorded on a pass: the audit ring is for the gated worker and chat
 		// calls. A block still writes through block().
@@ -94,7 +105,7 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	// stayed in the ring when the call was later blocked, so Audit() showed a
 	// call as allowed that never ran.
 	if res.Decision != "block" {
-		g.record(ev.ToolName, "allow", "", cmd)
+		g.record(ev.ToolName, "allow", advisory, cmd)
 	}
 	return res
 }

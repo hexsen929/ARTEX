@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/memcontext"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
@@ -218,7 +219,7 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 			}
 			// Heavy trace row — only when body recording is on.
 			if recordBodies {
-				r.record(req, session, taskID, worker, reqBody, capt, start, textBuf.String(), thinkingBuf.String(), usage, stopReason, err)
+				r.record(ctx, req, session, taskID, worker, reqBody, capt, start, textBuf.String(), thinkingBuf.String(), usage, stopReason, err)
 			}
 		}
 		defer func() { finish(ctx.Err()) }()
@@ -320,7 +321,7 @@ func (r *Recorder) Complete(ctx context.Context, req llm.CompletionRequest) (llm
 		r.recordContext(taskID, worker, ctxMetrics, usage, status)
 	}
 	if recordBodies {
-		r.record(req, session, taskID, worker, reqBody, capt, start, msg.Text(), thinkingText(msg), usage, stopReason, err)
+		r.record(ctx, req, session, taskID, worker, reqBody, capt, start, msg.Text(), thinkingText(msg), usage, stopReason, err)
 	}
 	return msg, stopReason, usage, err
 }
@@ -371,7 +372,7 @@ func (r *Recorder) recordUsage(ctx context.Context, taskID string, expID int64, 
 // record persists one LLM call to PostgreSQL before the provider stream returns.
 // Keeping the write inside the owning task operation means task deletion can
 // drain calls and then remove records without a late async insert recreating one.
-func (r *Recorder) record(req llm.CompletionRequest, session, taskID, worker, reqBody string, capt *Capture, start time.Time, text, thinking string, usage llm.Usage, stopReason string, streamErr error) {
+func (r *Recorder) record(ctx context.Context, req llm.CompletionRequest, session, taskID, worker, reqBody string, capt *Capture, start time.Time, text, thinking string, usage llm.Usage, stopReason string, streamErr error) {
 	latency := int(time.Since(start).Milliseconds())
 	status := "ok"
 	errMsg := ""
@@ -424,9 +425,52 @@ func (r *Recorder) record(req llm.CompletionRequest, session, taskID, worker, re
 		RawResponse: capt.RawResponse(),
 	}
 
+	protectRecord(ctx, rec)
 	if err := r.pg.InsertLLMRecord(rec); err != nil {
 		slog.Error("[llmrec] insert failed", "err", err)
 	}
+}
+
+// protectRecord only changes the newly-built persistence copy. Provider requests,
+// streaming events, token accounting and recovery transcripts retain their native
+// behavior. Raw bodies and echoed errors obey the same bounded privacy check.
+func protectRecord(ctx context.Context, record *db.LLMRecord) {
+	if record == nil {
+		return
+	}
+	record.Error = guard.SafeText(ctx, record.Error)
+	record.RequestBody = string(guard.SafeToolInput(ctx, []byte(record.RequestBody)))
+	record.ResponseBody = string(guard.SafeToolInput(ctx, []byte(record.ResponseBody)))
+	record.RawRequest = safeRawRecord(ctx, record.RawRequest)
+	record.RawResponse = safeRawRecord(ctx, record.RawResponse)
+}
+func safeRawRecord(ctx context.Context, raw string) string {
+	safe := guard.SafeText(ctx, raw)
+	if safe != raw {
+		return safe
+	}
+	if json.Valid([]byte(raw)) {
+		return string(guard.SafeToolInput(ctx, []byte(raw)))
+	}
+	// SSE fragments can JSON-escape a secret that does not occur literally in the
+	// wire body. Inspect each JSON data payload, without attempting to parse HTML
+	// error pages as JSON or changing ordinary unprotected captures.
+	if guard.EgressProtectionFromContext(ctx) != nil && len(raw) <= guard.MaxProtectedInput {
+		for _, line := range strings.Split(raw, "\n") {
+			payload, ok := strings.CutPrefix(strings.TrimSpace(line), "data:")
+			if !ok {
+				continue
+			}
+			payload = strings.TrimSpace(payload)
+			if payload == "" || payload == "[DONE]" {
+				continue
+			}
+			if safe := guard.SafeToolInput(ctx, []byte(payload)); string(safe) != payload {
+				return "[ARTEX protected raw body omitted]"
+			}
+		}
+	}
+	return raw
 }
 
 // serializeRequest builds a JSON representation of the completion request.
