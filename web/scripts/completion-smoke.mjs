@@ -108,6 +108,9 @@ await context.route("**/api/**", async (route) => {
   else if (path === "/sessions") data = { sessions: [], count: 0 };
   else if (path === "/tunnels") data = { tunnels: [], count: 0 };
   else if (path === "/intranet/credentials") data = { credentials: [] };
+  else if (path === "/credential-inventory" && method === "GET") data = { items: [], total: 0, limit: 25, offset: 0 };
+  else if (/^\/tasks\/\d+\/pending-scope$/.test(path)) data = { items: [] };
+  else if (/^\/tasks\/\d+\/honeypot-signals$/.test(path)) data = { items: [], unassessed_services: 0, caveat: "Synthetic observations only" };
   else if (path === "/intranet/topology") data = { nodes: [], edges: [] };
   else if (path === "/assets/counts") data = { root_domain: 0, ip: 0, subdomain: 0, app: 0, service: 0, endpoint: 0 };
   else if (path === "/assets") data = { count: 0, total: 0, assets: [] };

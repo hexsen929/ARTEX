@@ -232,7 +232,17 @@ func shouldFailover(ctx context.Context, err error) bool {
 	if err == nil {
 		return false
 	}
-	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if ctx.Err() != nil {
+		return false
+	}
+	// A provider-call wall clock may expire while the task context is alive.
+	// Only that explicit marker permits failover; parent cancellation and
+	// ordinary task/operation deadlines keep the original stop semantics.
+	var callTimeout interface{ CallTimeout() bool }
+	if errors.As(err, &callTimeout) && callTimeout.CallTimeout() {
+		return true
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
 	switch code := statusOf(err); {

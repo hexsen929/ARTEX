@@ -323,33 +323,40 @@ func (s *Server) seedFindingVerifier() error {
 // prepareFindingCheckTurn is called by the common conversation runner before
 // it executes a verifier turn. The returned closure must receive its real final
 // status; it seals pending rows even when the run is cancelled immediately.
-func (s *Server) prepareFindingCheckTurn(ctx context.Context, c *db.Conversation) (func(string, string), error) {
+func (s *Server) prepareFindingCheckTurn(ctx context.Context, c *db.Conversation) (context.Context, func(string, string), error) {
 	if c.AgentKey != db.FindingVerifierAgentKey {
-		return nil, nil
+		return ctx, nil, nil
 	}
 	check, err := s.m.pg.FindingCheckForConversation(context.Background(), c.ID)
 	if err != nil {
 		_ = s.m.pg.FailPendingCheckForConversation(c.ID, "failed to read verification state; retry this check")
-		return nil, err
+		return ctx, nil, err
 	}
 	if check == nil || check.Status != "pending" {
-		return nil, nil
+		return ctx, nil, nil
+	}
+	child, release, err := s.prepareFindingReplayTask(ctx, check.Snapshot)
+	if err != nil {
+		_ = s.m.pg.FailPendingCheckForConversation(c.ID, err.Error())
+		return ctx, nil, err
 	}
 	finish := func(status, reason string) {
-		if ctx.Err() != nil {
-			status, reason = "stopped", "verification stopped or service shut down"
+		defer release()
+		if child.Err() != nil {
+			status, reason = "stopped", "verification stopped, source archived, or service shut down"
 		}
 		s.finishCheck(check.ID, status, reason)
 	}
-	started, err := s.m.pg.StartFindingCheck(ctx, check.ID)
+	started, err := s.m.pg.StartFindingCheck(child, check.ID)
 	if err != nil {
 		finish("failed", err.Error())
-		return nil, err
+		return ctx, nil, err
 	}
 	if !started {
-		return nil, errors.New("verification was already started or sealed")
+		release()
+		return ctx, nil, errors.New("verification was already started or sealed")
 	}
-	return finish, nil
+	return child, finish, nil
 }
 
 func (s *Server) finishCheck(id int64, status, reason string) {

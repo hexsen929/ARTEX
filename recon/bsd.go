@@ -230,7 +230,7 @@ func ParseBSDConnTable(text string) (listening []Listener, peers []Peer) {
 		if _, err := strconv.ParseUint(fields[2], 10, 64); err != nil {
 			continue
 		}
-		_, localPort, localOK := bsdHostPort(fields[3])
+		localHost, localPort, localOK := bsdHostPort(fields[3])
 		foreign, foreignPort, foreignOK := bsdHostPort(fields[4])
 		state := ""
 		if len(fields) > 5 {
@@ -239,10 +239,10 @@ func ParseBSDConnTable(text string) (listening []Listener, peers []Peer) {
 		wildcardPeer := bsdWildcardEndpoint(fields[4])
 		isListener := state == "listen" || state == "listening" || state == "unconn" || base == "udp" && state == "" && wildcardPeer
 		if isListener && localOK {
-			key := base + "|" + strconv.Itoa(localPort)
+			key := base + "|" + localHost + "|" + strconv.Itoa(localPort)
 			if !seenListeners[key] {
 				seenListeners[key] = true
-				listening = append(listening, Listener{Port: localPort, Proto: base})
+				listening = append(listening, Listener{Port: localPort, Proto: base, BindAddress: localHost})
 			}
 			continue
 		}
@@ -267,7 +267,10 @@ func ParseBSDConnTable(text string) (listening []Listener, peers []Peer) {
 		if listening[i].Port != listening[j].Port {
 			return listening[i].Port < listening[j].Port
 		}
-		return listening[i].Proto < listening[j].Proto
+		if listening[i].Proto != listening[j].Proto {
+			return listening[i].Proto < listening[j].Proto
+		}
+		return listening[i].BindAddress < listening[j].BindAddress
 	})
 	sort.Slice(peers, func(i, j int) bool {
 		if peers[i].IP != peers[j].IP {

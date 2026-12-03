@@ -96,6 +96,25 @@ func (s *Server) reconTaskID(w http.ResponseWriter, r *http.Request) (int64, boo
 		writeErr(w, 503, "task database unavailable")
 		return 0, false
 	}
+	// Existing task detail URLs can omit task_id. The path then supplies the
+	// scope, while any explicit task/company query still has to agree with it.
+	scopedRequest := r.Clone(r.Context())
+	scopedURL := *r.URL
+	scopedRequest.URL = &scopedURL
+	query := scopedURL.Query()
+	if _, present := query["task_id"]; !present {
+		query.Set("task_id", strconv.FormatInt(taskID, 10))
+	}
+	scopedURL.RawQuery = query.Encode()
+	scopedTaskID, scopeErr := s.intranetWorkspaceScope(scopedRequest, true)
+	if scopeErr != nil {
+		writeIntranetScopeError(w, scopeErr)
+		return 0, false
+	}
+	if scopedTaskID != taskID {
+		writeErr(w, 400, "task scope does not match task path")
+		return 0, false
+	}
 	var live bool
 	if err := s.m.pg.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND deleted_at IS NULL AND archived_at IS NULL)`, taskID).Scan(&live); err != nil {
 		writeErr(w, 500, "cannot read task")

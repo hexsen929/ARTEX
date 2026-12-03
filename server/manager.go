@@ -257,6 +257,7 @@ type DeleteTaskResult struct {
 // Manager owns the PostgreSQL data source (asset graph + every task's exploration
 // graph + config) and the in-memory set of task handles.
 type Manager struct {
+	egress      *guard.EgressGuard
 	dir         string
 	pg          *pgdb.DB
 	assets      *pgdb.AssetStore
@@ -463,6 +464,10 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		pg.Close()
 		return nil, fmt.Errorf("recover finding retests: %w", err)
 	}
+	if err := pg.RecoverFindingChecks(); err != nil {
+		pg.Close()
+		return nil, fmt.Errorf("recover finding checks: %w", err)
+	}
 	egress.SetProfile(startupNoiseProfile(pg))
 	if err := pg.EnsureLLMRecordsTable(); err != nil {
 		log.Printf("[llmrec] create table: %v", err)
@@ -471,7 +476,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		log.Printf("[llmusage] create table: %v", err)
 	}
 	m := &Manager{
-		dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg),
+		dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg), egress: guard.NewEgressGuard(),
 		taskUserAgents: cfg.TaskUserAgents,
 	}
 	// Behind any proxy in the path (the recording proxy, the global egress proxy,
@@ -1110,6 +1115,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 func (m *Manager) taskFromPG(pt *pgdb.Task) *Task {
 	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
 	t.assessmentIdentity = m.taskUserAgents[t.ID]
+	m.configureTaskProtection(t)
 	return t
 }
 
@@ -1202,7 +1208,7 @@ func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.Task
 	if err != nil {
 		return nil, err
 	}
-	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+	t := m.taskFromPG(pt)
 	m.mu.Lock()
 	m.tasks[t.ID] = t
 	m.active = t.ID

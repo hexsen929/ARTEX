@@ -27,6 +27,9 @@ func passiveReconCommands(os string) []passiveReconCommand {
 	if strings.EqualFold(os, "windows") {
 		return []passiveReconCommand{{"nics", "ipconfig /all"}, {"routes", "route print -4"}, {"neighbors", "arp -a"}, {"hosts", `type %SystemRoot%\System32\drivers\etc\hosts`}, {"conns", "netstat -ano"}}
 	}
+	if os == "darwin" {
+		return []passiveReconCommand{{"nics", "ifconfig -a"}, {"routes", "netstat -rn"}, {"neighbors", "arp -an"}, {"hosts", "cat /etc/hosts"}, {"conns", "netstat -an"}}
+	}
 	return []passiveReconCommand{
 		{"nics", "ip -o -4 addr show 2>/dev/null || ifconfig -a 2>/dev/null"},
 		{"routes", "ip route 2>/dev/null || route -n 2>/dev/null"},
@@ -86,7 +89,7 @@ func (s *Server) sessionReconTool() actool.CoreTool {
 			}
 			out, err := s.runSessionRecon(ctx, req.SessionID, req.OS)
 			if err != nil {
-				return actool.Errorf("%v", err), nil
+				return actool.Errorf(err.Error()), nil
 			}
 			return jsonResult(out)
 		},
@@ -146,6 +149,14 @@ func (s *Server) runSessionRecon(ctx context.Context, sessionID int64, os string
 	}
 	report := &recon.ReconReport{NICs: recon.ParseNICsAuto(outputs["nics"]), Routes: recon.ParseRoutesAuto(outputs["routes"]), Neighbors: recon.ParseNeighbors(outputs["neighbors"]), HostsEntries: recon.ParseHosts(outputs["hosts"])}
 	report.Listening, report.Peers = recon.ParseConnTable(outputs["conns"])
+	if os == "darwin" {
+		report.NICs = recon.ParseBSDIfconfig(outputs["nics"])
+		report.Routes = recon.ParseBSDRoutes(outputs["routes"])
+		report.Listening, report.Peers = recon.ParseBSDConnTable(outputs["conns"])
+	}
+	if len(report.NICs)+len(report.Routes)+len(report.Neighbors)+len(report.HostsEntries)+len(report.Listening)+len(report.Peers) == 0 {
+		return nil, fmt.Errorf("passive recon failed: command output contained no recognized observations")
+	}
 	inferences := recon.Infer(report)
 	assetIDs, summary, assetErrors := s.reconInsertAssets(ctx, ri.TaskID, sessionID, report)
 	factID := s.reconRecordFact(ri, sessionID, report, inferences, assetIDs)
@@ -248,12 +259,8 @@ func (s *Server) reconInsertAssets(ctx context.Context, taskID, sessionID int64,
 		addAnchor(id)
 		ipCount++
 	}
-	hostIP := ""
 	for _, nic := range r.NICs {
 		if usableReconIP(nic.IP) {
-			if hostIP == "" {
-				hostIP = nic.IP
-			}
 			addIP(nic.IP)
 		}
 	}
@@ -267,40 +274,42 @@ func (s *Server) reconInsertAssets(ctx context.Context, taskID, sessionID int64,
 		addIP(host.IP)
 	}
 	seenService := map[string]bool{}
-	if hostIP != "" {
-		for _, listener := range r.Listening {
-			if ctx.Err() != nil {
-				break
-			}
-			if listener.Port <= 0 || listener.Port > 65535 {
-				continue
-			}
-			key := fmt.Sprintf("%s:%d", listener.Proto, listener.Port)
-			if seenService[key] {
-				continue
-			}
-			if len(seenService) >= 256 {
-				addError("service observations truncated after 256 listeners")
-				break
-			}
-			seenService[key] = true
-			// The base asset schema does not encode UDP separately. Retain the
-			// protocol in the report instead of claiming a discovered TCP service.
-			if listener.Proto != "tcp" {
-				continue
-			}
-			name := recon.ServiceOf(listener.Port)
-			if name == "" {
-				name = fmt.Sprintf("unknown-%d", listener.Port)
-			}
-			id, err := assets.UpsertOtherService(db.UpsertOtherServiceReq{IP: hostIP, Port: listener.Port, ServiceName: name, TaskID: taskID})
-			if err != nil {
-				addError(fmt.Sprintf("service %s:%d: %v", hostIP, listener.Port, err))
-				continue
-			}
-			addAnchor(id)
-			serviceCount++
+	for _, listener := range r.Listening {
+		if ctx.Err() != nil {
+			break
 		}
+		if listener.Port <= 0 || listener.Port > 65535 {
+			continue
+		}
+		hostIP := reconListenerAssetIP(listener, r.NICs)
+		if hostIP == "" {
+			continue
+		}
+		key := fmt.Sprintf("%s:%s:%d", hostIP, listener.Proto, listener.Port)
+		if seenService[key] {
+			continue
+		}
+		if len(seenService) >= 256 {
+			addError("service observations truncated after 256 listeners")
+			break
+		}
+		seenService[key] = true
+		// The base asset schema does not encode UDP separately. Retain the
+		// protocol in the report instead of claiming a discovered TCP service.
+		if listener.Proto != "tcp" {
+			continue
+		}
+		name := recon.ServiceOf(listener.Port)
+		if name == "" {
+			name = fmt.Sprintf("unknown-%d", listener.Port)
+		}
+		id, err := assets.UpsertOtherService(db.UpsertOtherServiceReq{IP: hostIP, Port: listener.Port, ServiceName: name, TaskID: taskID})
+		if err != nil {
+			addError(fmt.Sprintf("service %s:%d: %v", hostIP, listener.Port, err))
+			continue
+		}
+		addAnchor(id)
+		serviceCount++
 	}
 	if err := ctx.Err(); err != nil {
 		addError("asset persistence stopped: " + err.Error())
@@ -308,6 +317,37 @@ func (s *Server) reconInsertAssets(ctx context.Context, taskID, sessionID int64,
 		addError("scope suggestions: " + err.Error())
 	}
 	return ids, fmt.Sprintf("Recorded %d IP assets and %d TCP service assets; UDP listeners remain observations in the report", ipCount, serviceCount), errs
+}
+
+// Loopback bindings remain report observations. Only an explicitly observed
+// local address (or a wildcard mapped to an observed address) becomes an asset.
+func reconListenerAssetIP(listener recon.Listener, nics []recon.NIC) string {
+	bind := listener.BindAddress
+	if bind == "" {
+		return ""
+	}
+	address, err := netip.ParseAddr(bind)
+	wildcard := bind == "*" || err == nil && address.IsUnspecified()
+	if !wildcard && !usableReconIP(bind) {
+		return ""
+	}
+	for _, nic := range nics {
+		if !usableReconIP(nic.IP) {
+			continue
+		}
+		local, err := netip.ParseAddr(nic.IP)
+		if err != nil {
+			continue
+		}
+		if wildcard {
+			if bind == "*" || local.Unmap().Is4() == address.Unmap().Is4() {
+				return nic.IP
+			}
+		} else if local.Unmap() == address.Unmap() {
+			return nic.IP
+		}
+	}
+	return ""
 }
 
 // reconRecordFact 把侦察报告与推断写进探索图(record_fact 同路径:fact 节点 +

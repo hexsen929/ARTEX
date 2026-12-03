@@ -84,3 +84,13 @@ func TestStuckNormalizationPreservesObservableDifferences(t *testing.T) {
 		}
 	}
 }
+
+func TestStuckSignatureDoesNotIgnoreProgressPastCommonPrefix(t *testing.T) {
+	detector := NewStuckDetector(testStuckConfig())
+	prefix := strings.Repeat("common header ", 50)
+	for _, suffix := range []string{"new value 12", "new value 13", "new value 14"} {
+		if event := detector.Observe("Bash", prefix+suffix, false); event != nil {
+			t.Fatal("new output after common prefix was labelled identical", event)
+		}
+	}
+}

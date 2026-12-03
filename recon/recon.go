@@ -54,8 +54,9 @@ type HostEntry struct {
 
 // Listener 是一个监听端口。
 type Listener struct {
-	Port  int    `json:"port"`
-	Proto string `json:"proto"` // tcp | udp
+	Port        int    `json:"port"`
+	Proto       string `json:"proto"` // tcp | udp
+	BindAddress string `json:"bind_address,omitempty"`
 }
 
 // Peer 是一个已建立连接的对端。
@@ -460,16 +461,16 @@ func ParseConnTable(text string) (listening []Listener, peers []Peer) {
 			continue
 		}
 		local, foreign := addrs[0], addrs[1]
-		_, localPort, localOK := splitHostPort(local)
+		localHost, localPort, localOK := splitHostPort(local)
 		foreignHost, foreignPort, foreignOK := splitHostPort(foreign)
 
 		isListen := state == "listen" || state == "listening" || state == "unconn" ||
 			(state == "" && base == "udp") // udp netstat 常无 state 列
 		if isListen && localOK {
-			key := base + "|" + strconv.Itoa(localPort)
+			key := base + "|" + localHost + "|" + strconv.Itoa(localPort)
 			if !seenL[key] {
 				seenL[key] = true
-				listening = append(listening, Listener{Port: localPort, Proto: base})
+				listening = append(listening, Listener{Port: localPort, Proto: base, BindAddress: localHost})
 			}
 			continue
 		}
@@ -486,7 +487,10 @@ func ParseConnTable(text string) (listening []Listener, peers []Peer) {
 		if listening[i].Port != listening[j].Port {
 			return listening[i].Port < listening[j].Port
 		}
-		return listening[i].Proto < listening[j].Proto
+		if listening[i].Proto != listening[j].Proto {
+			return listening[i].Proto < listening[j].Proto
+		}
+		return listening[i].BindAddress < listening[j].BindAddress
 	})
 	sort.Slice(peers, func(i, j int) bool {
 		if peers[i].IP != peers[j].IP {

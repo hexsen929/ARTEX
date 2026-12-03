@@ -70,7 +70,7 @@ func (s *Server) pocLibraryUpdateTool() actool.CoreTool {
 			return actool.Errorf("knowledge entry or current source evidence not found"), nil
 		}
 		if _, err = kb.ApplyPatch(existing, req.Patch); err != nil {
-			return actool.Errorf("invalid editorial patch: %s", err), nil
+			return actool.Errorf("invalid editorial patch: " + err.Error()), nil
 		}
 		if existing.SourceFindingID > 0 {
 			finding, err := s.m.pg.GetFinding(existing.SourceFindingID)
@@ -81,7 +81,7 @@ func (s *Server) pocLibraryUpdateTool() actool.CoreTool {
 		}
 		saved, err := s.m.pg.KBUpdate(ctx, req.Code, req.ExpectedUpdatedAt, req.Patch)
 		if errors.Is(err, db.ErrKBEditConflict) || errors.Is(err, db.ErrKBSourceStale) {
-			return actool.Errorf("%s", err), nil
+			return actool.Errorf(err.Error()), nil
 		}
 		if err != nil {
 			return actool.Errorf("knowledge update failed; use an exact code, current expected_updated_at and valid editorial patch"), nil

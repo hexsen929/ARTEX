@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	TaskArchiveFormatVersion       = 5
+	TaskArchiveFormatVersion       = 7
 	TaskArchiveLegacyFormatVersion = 1
 	TaskArchiveLLMRecordsPath      = "database/llm_records.ndjson"
 )
@@ -573,7 +573,9 @@ UNION SELECT anchor.asset_id FROM exploration_anchors anchor
 UNION SELECT value::bigint FROM findings finding
       CROSS JOIN LATERAL jsonb_array_elements_text(
         CASE WHEN jsonb_typeof(finding.asset_ids)='array' THEN finding.asset_ids ELSE '[]'::jsonb END
-      ) value WHERE finding.task_id=$1 AND value ~ '^[0-9]+$'`
+      ) value WHERE finding.task_id=$1 AND value ~ '^[0-9]+$'
+UNION SELECT source_host_asset_id FROM credential_inventory
+      WHERE task_id=$1 AND source_host_asset_id IS NOT NULL`
 }
 
 // SnapshotTaskArchive reads one repeatable PostgreSQL snapshot. Task-owned Agent
@@ -610,11 +612,7 @@ func (d *DB) snapshotTaskArchive(taskID int64, llmRecords io.Writer) (*TaskArchi
 		return nil, err
 	}
 	tables := make(map[string]json.RawMessage)
-	queries := []struct {
-		name  string
-		query string
-		args  []any
-	}{
+	queries := []taskArchiveTableQuery{
 		{"tasks", `SELECT * FROM tasks WHERE id=$1`, []any{taskID}},
 		{"reference_docs", `SELECT * FROM reference_docs WHERE task_id=$1 ORDER BY id`, []any{taskID}},
 		{"explorations", `SELECT * FROM explorations WHERE id=$1`, []any{expID}},
@@ -645,6 +643,7 @@ func (d *DB) snapshotTaskArchive(taskID int64, llmRecords io.Writer) (*TaskArchi
 		{"side_question_requests", `SELECT r.* FROM side_question_requests r JOIN side_question_sessions s ON s.session_key=r.session_key WHERE s.task_id=$1 ORDER BY r.ordinal`, []any{taskID}},
 		{"assets", `SELECT asset.* FROM assets asset WHERE asset.id IN (` + archiveAssetIDsQuery() + `) ORDER BY asset.id`, []any{taskID, expID}},
 	}
+	queries = append(queries, taskArchiveExtensionQueries(taskID, expID)...)
 	counts := make(map[string]int64, len(queries))
 	streamedTables := map[string]string{}
 	for _, query := range queries {
@@ -740,7 +739,11 @@ AND NOT EXISTS (
  SELECT 1 FROM exploration_anchors anchor JOIN exploration_nodes node ON node.id=anchor.node_id
  JOIN tasks task ON task.exploration_id=node.exploration_id
  WHERE anchor.asset_id=asset.id AND task.id<>$1 AND task.deleted_at IS NULL
-) ORDER BY asset.id`, taskID, expID)
+)
+AND NOT EXISTS (SELECT 1 FROM credential_inventory credential
+ JOIN tasks owner ON owner.id=credential.task_id AND owner.deleted_at IS NULL
+ WHERE credential.source_host_asset_id=asset.id AND owner.id<>$1)
+ORDER BY asset.id`, taskID, expID)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}

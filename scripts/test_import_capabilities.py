@@ -334,7 +334,9 @@ class BundleImportTests(unittest.TestCase):
                         self.assertIn(prefix + relative, names)
                     entries = [name for name in names if name.startswith(prefix + "skills/")
                                and name.endswith("/SKILL.md")]
-                    self.assertEqual(len(entries), 65)
+                    self.assertEqual(len(entries), 68)
+                    for skill in ("pentest-execution", "pentest-redteam", "cdn-origin-tracing"):
+                        self.assertIn(prefix + "skills/" + skill + "/SKILL.md", entries)
 
 
 if __name__ == "__main__":

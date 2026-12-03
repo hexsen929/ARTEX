@@ -61,7 +61,7 @@ WHERE relation.source_task_id=$1 LIMIT 1`, taskID).Scan(&dependent)
 		return err
 	}
 	// Prevent task/asset ownership from changing while exclusivity is rechecked.
-	if _, err := tx.Exec(`LOCK TABLE assets, exploration_anchors IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+	if _, err := tx.Exec(`LOCK TABLE assets, exploration_anchors, credential_inventory IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM intercept_pending WHERE COALESCE(task_id,'')=$1`, strconv.FormatInt(taskID, 10)); err != nil {
@@ -88,6 +88,9 @@ WHERE relation.source_task_id=$1 LIMIT 1`, taskID).Scan(&dependent)
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM finding_case_suggestions WHERE task_id=$1`, taskID); err != nil {
+		return err
+	}
+	if err := compactTaskArchiveExtensions(tx, taskID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM findings WHERE task_id=$1`, taskID); err != nil {
@@ -120,7 +123,10 @@ AND NOT EXISTS (
  SELECT 1 FROM exploration_anchors anchor JOIN exploration_nodes node ON node.id=anchor.node_id
  JOIN tasks task ON task.exploration_id=node.exploration_id
  WHERE anchor.asset_id=asset.id AND task.id<>$1 AND task.deleted_at IS NULL
-)`, taskID, snapshot.ExclusiveAssetIDs); err != nil {
+)
+AND NOT EXISTS (SELECT 1 FROM credential_inventory credential
+ JOIN tasks owner ON owner.id=credential.task_id AND owner.deleted_at IS NULL
+ WHERE credential.source_host_asset_id=asset.id AND owner.id<>$1)`, taskID, snapshot.ExclusiveAssetIDs); err != nil {
 			return err
 		}
 	}
@@ -295,6 +301,11 @@ WHERE archive.id=$1 FOR UPDATE OF archive,task`, archiveID).Scan(&taskID, &expID
 	if err := restoreFindingCasesTx(tx, snapshot); err != nil {
 		return nil, fmt.Errorf("restore finding cases: %w", err)
 	}
+	if extensionWarnings, err := restoreTaskArchiveExtensions(tx, snapshot, assetMap); err != nil {
+		return nil, err
+	} else {
+		warnings = append(warnings, extensionWarnings...)
+	}
 	if streamedLLMRecords != "" {
 		count, err := insertArchiveJSONSequenceRows(tx, "llm_records", llmRecords)
 		if err != nil {
@@ -427,8 +438,9 @@ func insertArchiveRows(tx *sql.Tx, table string, raw json.RawMessage) error {
 		"task_constraints": true, "activity": true, "task_asset_links": true, "findings": true,
 		"llm_records": true, "llm_usage": true, "skill_usage": true, "tool_usage": true,
 		"side_question_sessions": true, "side_question_requests": true,
-		"reference_docs": true,
-		"finding_cases":  true, "finding_case_members": true, "finding_case_events": true,
+		"reference_docs":          true,
+		"recon_scope_suggestions": true, "credential_inventory": true, "finding_checks": true, "finding_retests": true,
+		"finding_cases": true, "finding_case_members": true, "finding_case_events": true,
 		"finding_case_suggestions": true, "finding_case_suggestion_members": true, "finding_case_blocks": true,
 	}
 	if !allowed[table] {

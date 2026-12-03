@@ -12,6 +12,7 @@ import { ArrowLeftIcon, ArrowUpRightIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
+import { FindingCheckHistory } from "@/components/finding-check-history";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingReproductionEditor } from "@/components/finding-reproduction-editor";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
@@ -203,6 +204,7 @@ function FindingDetailInner() {
                   <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.summary || t("(no digest)")}</p>
                 </CardContent>
               </Card>
+              <FindingCheckHistory key={`checks-${id}`} findingId={id} findingName={title} readOnly={finding.inherited} onCompleted={load} />
               <FindingRetestPanel key={id} findingId={id} readOnly={finding.inherited} onCompleted={load} />
               <Card>
                 <CardHeader>

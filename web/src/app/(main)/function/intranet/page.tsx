@@ -71,7 +71,7 @@ export default function IntranetPage() {
         <span className="min-w-0 truncate">{t("Current task")}: <strong>#{task.id}</strong> · {task.name || task.description}</span>
         <Link prefetch={false} className="shrink-0 text-primary hover:underline" href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}>{t("Task details and AI conversation")}</Link>
       </div>
-      <ManagedWorkspace key={`${companyID ?? "all"}:${task.id}`} scope={scope} tab={tab} setTab={setTab} />
+      <ManagedWorkspace key={`${companyID ?? "all"}:${task.id}`} scope={scope} tab={tab} setTab={setTab} tasks={tasks} />
     </>}
   </div>;
 }

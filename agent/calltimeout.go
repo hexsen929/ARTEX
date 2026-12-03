@@ -48,6 +48,10 @@ func (e *CallTimeoutError) Error() string {
 
 func (e *CallTimeoutError) Unwrap() error { return context.DeadlineExceeded }
 
+// CallTimeout marks a provider-call timeout for the pool without making that
+// lower-level package depend on the agent package.
+func (e *CallTimeoutError) CallTimeout() bool { return true }
+
 type callTimeoutProvider struct {
 	inner    llm.Provider
 	timeout  time.Duration

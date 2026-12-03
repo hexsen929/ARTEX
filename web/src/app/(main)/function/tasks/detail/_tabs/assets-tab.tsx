@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { HoneypotWarning } from "@/components/honeypot-warning";
 import { AssetDslSearch } from "@/components/asset-dsl-search";
 import { ScopeTextEditor } from "@/components/scope-text-editor";
 import {
@@ -354,6 +355,7 @@ export function AssetsTab({ taskId }: { taskId: string }) {
   const [loading, setLoading] = React.useState(false);
   const [dslError, setDslError] = React.useState("");
   const [refreshKey, setRefreshKey] = React.useState(0);
+  const [assessmentRevision, refreshAssessments] = React.useReducer((value: number) => value + 1, 0);
   const [addOpen, setAddOpen] = React.useState(false);
   const [removeTarget, setRemoveTarget] = React.useState<Asset | null>(null);
   const [removing, setRemoving] = React.useState(false);
@@ -399,6 +401,7 @@ export function AssetsTab({ taskId }: { taskId: string }) {
         setTotal(current.total);
         setCounts(nextCounts ?? {});
         setDslError("");
+        refreshAssessments();
       } catch (reason) {
         if (!active || assetsRequestRef.current !== request) return;
         const message = String((reason as Error)?.message ?? reason);
@@ -491,6 +494,7 @@ export function AssetsTab({ taskId }: { taskId: string }) {
         </Button>
       </div>
 
+      <HoneypotWarning taskId={taskId} refreshKey={assessmentRevision} />
       <Tabs
         value={tab}
         onValueChange={(value) => setTab(value as NewAssetType)}

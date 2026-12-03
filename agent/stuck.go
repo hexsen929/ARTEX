@@ -141,10 +141,13 @@ func (d *StuckDetector) Observe(tool, output string, isErr bool) *StuckEvent {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	norm := normalizeStuckOutput(output)
+	signature := stuckSignature(tool, norm)
 	if d.cfg.SigPrefix > 0 && utf8.RuneCountInString(norm) > d.cfg.SigPrefix {
 		norm = string([]rune(norm)[:d.cfg.SigPrefix])
 	}
-	e := stuckEntry{tool: tool, sig: stuckSignature(tool, norm), norm: norm, isErr: isErr}
+	// Keep a full normalized signature. The prefix cap bounds only the text
+	// retained for similarity comparisons, not the definition of "identical".
+	e := stuckEntry{tool: tool, sig: signature, norm: norm, isErr: isErr}
 
 	if n := len(d.recent); n > 0 && d.recent[n-1].sig == e.sig {
 		d.consecSig++

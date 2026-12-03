@@ -61,6 +61,11 @@ func (s *Server) initSessions() {
 	}
 	s.sessStore = db.NewSessionStore(s.m.pg, master)
 	s.sessReg = session.NewRegistry()
+	if retired, err := s.sessStore.RetireLegacyReverseSessions(s.ctx); err != nil {
+		log.Printf("[session] 无法清理不可恢复的反向会话台账: %v", err)
+	} else if retired > 0 {
+		log.Printf("[session] %d 条不可恢复的反向会话已标记为断开（保留历史）", retired)
+	}
 	recs, err := s.sessStore.List(s.ctx, db.SessionAlive)
 	if err != nil {
 		log.Printf("[session] 启动恢复读取失败: %v", err)
@@ -78,8 +83,8 @@ func (s *Server) initSessions() {
 		case "http_php", "http_phpcmd", "http_jsp", "http_aspx", "http_phpenc", "http_jspenc":
 			sh, err = session.RestoreHTTPShell(rec.ID, sec)
 		case "reverse":
-			// 期 5:reverse 会话活在 penelope 进程内存,MCP 接入参数随平台进程
-			// 丢失,不可恢复——initReverse 已统一诚实标 dead,这里静默跳过。
+			// Reverse drivers cannot survive the process. Retirement above keeps
+			// the history but never recreates listeners or live session handles.
 			continue
 		default:
 			log.Printf("[session] 会话 %d 类型 %s 本期不支持恢复，跳过", rec.ID, rec.Kind)
@@ -560,7 +565,15 @@ func (s *Server) lookupTaskSession(ctx context.Context, id int64) (session.Sessi
 		return nil, err
 	}
 	return &targetCheckedSession{Session: sess, prepare: func(ctx context.Context) (context.Context, error) {
-		return s.taskSessionContext(ctx, id)
+		ctx, err := s.taskSessionContext(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		current, live := s.sessReg.Get(id)
+		if !live || current != sess {
+			return nil, fmt.Errorf("会话 %d 已断开或被替换", id)
+		}
+		return ctx, nil
 	}}, nil
 }
 

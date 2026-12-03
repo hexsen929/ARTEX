@@ -6,6 +6,7 @@ import { t } from "@/i18n";
 import { http, api } from "@/lib/api";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,11 +15,60 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { Agent } from "@/lib/types";
 
 type Preset = { id: number; version: number; name: string; body: string };
-type Expert = { key: string; name: string; description: string; prompt: string; tools: string[]; skills: string[] };
+type ExpertDependencies = {
+  ready: boolean;
+  missing_tools: string[];
+  disabled_tools: string[];
+  unavailable_runtime_tools: string[];
+  unbound_tools: string[];
+  missing_skills: string[];
+  optional_unavailable_tools: string[];
+};
+type Expert = {
+  key: string;
+  name: string;
+  description: string;
+  prompt: string;
+  tools: string[];
+  skills: string[];
+  dependencies?: ExpertDependencies;
+};
+type ExpertInstallResult = {
+  existing?: boolean;
+  enabled?: boolean;
+  missing_tools?: string[];
+  dependencies?: ExpertDependencies;
+};
 type SkillHit = { skill: string; path: string; category: string; kind: string; snippet: string; score: number };
 const empty = (): Preset => ({ id: 0, version: 0, name: "", body: "" });
 const send = <T,>(path: string, method: string, value: unknown) =>
   http<T>(path, { method, body: JSON.stringify(value) });
+
+function ExpertDependencyStatus({ dependencies }: { dependencies?: ExpertDependencies }) {
+  if (!dependencies) return null;
+  const groups = [
+    { key: "missing", label: t("Missing tools"), values: dependencies.missing_tools },
+    { key: "disabled", label: t("Disabled tools"), values: dependencies.disabled_tools },
+    { key: "runtime", label: t("No callable implementation"), values: dependencies.unavailable_runtime_tools },
+    { key: "bindings", label: t("Tools not bound to role"), values: dependencies.unbound_tools },
+    { key: "skills", label: t("Missing skills"), values: dependencies.missing_skills },
+    { key: "optional", label: t("Optional tools unavailable"), values: dependencies.optional_unavailable_tools },
+  ];
+  return (
+    <div className="space-y-1 text-xs">
+      <Badge variant={dependencies.ready ? "secondary" : "destructive"}>
+        {dependencies.ready ? t("Dependencies ready") : t("Required dependencies unavailable")}
+      </Badge>
+      {groups.filter((group) => group.values?.length).map((group) => (
+        <p key={group.key} className="break-words text-muted-foreground">
+          <span className="font-medium">{group.label}: </span>
+          <code>{group.values.join(", ")}</code>
+        </p>
+      ))}
+    </div>
+  );
+}
+
 export default function Page() {
   const [experts, setExperts] = React.useState<Expert[]>([]);
   const [presets, setPresets] = React.useState<Preset[]>([]);
@@ -37,6 +87,7 @@ export default function Page() {
     total_bytes: number;
   } | null>(null);
   const [selectedCleanup, setSelectedCleanup] = React.useState<string[]>([]);
+  const [dependencyResults, setDependencyResults] = React.useState<Record<string, ExpertDependencies>>({});
   const load = React.useCallback(async () => {
     const [e, p, a] = await Promise.all([
       http<{ items: Expert[] }>("/expert-templates"),
@@ -91,14 +142,22 @@ export default function Page() {
                   variant="outline"
                   onClick={() =>
                     void action(async () => {
-                      const result = await send<{ existing?: boolean; missing_tools?: string[] }>(
+                      const result = await send<ExpertInstallResult>(
                         `/expert-templates/${row.key}/install`,
                         "POST",
                         {},
                       );
                       await load();
-                      toast.success(result.existing ? t("Existing role preserved") : t("Expert role installed"));
-                      if (result.missing_tools?.length)
+                      if (result.dependencies) {
+                        const dependencies = result.dependencies;
+                        setDependencyResults((current) => ({ ...current, [row.key]: dependencies }));
+                      }
+                      if (result.enabled === false) {
+                        toast.warning(t("Role installed disabled; resolve its required dependencies before enabling it."));
+                      } else {
+                        toast.success(result.existing ? t("Existing role preserved") : t("Expert role installed"));
+                      }
+                      if (!result.dependencies && result.missing_tools?.length)
                         setError(t("Some role tools are not available yet") + ": " + result.missing_tools.join(", "));
                     })
                   }
@@ -106,6 +165,10 @@ export default function Page() {
                   {roles.some((a) => a.key === row.key) ? t("Keep existing role") : t("Install role")}
                 </Button>
               </div>
+              <ExpertDependencyStatus dependencies={dependencyResults[row.key] ?? row.dependencies} />
+              {roles.find((item) => item.key === row.key)?.enabled === false ? (
+                <p className="text-muted-foreground text-xs">{t("This role is disabled. Resolve dependencies and review its settings before enabling it.")}</p>
+              ) : null}
               <details>
                 <summary className="cursor-pointer text-sm">{t("Template prompt and dependencies")}</summary>
                 <p className="my-2 text-xs">

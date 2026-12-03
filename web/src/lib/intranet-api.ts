@@ -42,6 +42,7 @@ export type IntranetTopology = {
   nodes: { id: string; label: string; kind: string; ip: string; session_ids: number[]; status: string }[];
   edges: { source: string; target: string; kind: string; tunnel_id?: number; status: string }[];
 };
+export type SessionHandoffs = { session_id: number; owner_task_id: number; task_ids: number[] };
 export type ReconScopeSuggestion = { id: number; task_id: number; network: string; sample_ips: string[]; hits: number; status: string };
 export type SessionFile = { id: number; path: string; content: string; content_base64: string; truncated: boolean };
 
@@ -58,8 +59,11 @@ export const intranetAPI = {
   tunnels: (scope: IntranetScope, signal?: AbortSignal) => http<{ tunnels: IntranetTunnel[] }>(scoped("/tunnels", scope), { signal }).then((r) => r.tunnels ?? []),
   credentials: (scope: IntranetScope, signal?: AbortSignal) => http<{ credentials: IntranetCredential[] }>(scoped("/intranet/credentials", scope), { signal }).then((r) => r.credentials ?? []),
   topology: (scope: IntranetScope, signal?: AbortSignal) => http<IntranetTopology>(scoped("/intranet/topology", scope), { signal }),
-  pendingScope: (scope: IntranetScope, signal?: AbortSignal) => http<{ items: ReconScopeSuggestion[] }>(`/tasks/${encodeURIComponent(scope.taskId)}/pending-scope`, { signal }).then((r) => r.items ?? []),
-  decideScope: (scope: IntranetScope, id: number, action: "approve" | "dismiss", signal?: AbortSignal) => http(`/tasks/${encodeURIComponent(scope.taskId)}/pending-scope/${id}/decide`, { method: "POST", signal, body: JSON.stringify({ action }) }),
+  handoffs: (scope: IntranetScope, id: number, signal?: AbortSignal) => http<SessionHandoffs>(scoped(`/sessions/${id}/handoff`, scope), { signal }),
+  grantHandoff: (scope: IntranetScope, id: number, targetID: number, signal?: AbortSignal) => mutate(`/sessions/${id}/handoff`, scope, { task_id: targetID }, "POST", signal),
+  revokeHandoff: (scope: IntranetScope, id: number, targetID: number, signal?: AbortSignal) => mutate(`/sessions/${id}/handoff/${targetID}`, scope, undefined, "DELETE", signal),
+  pendingScope: (scope: IntranetScope, signal?: AbortSignal) => http<{ items: ReconScopeSuggestion[] }>(scoped(`/tasks/${encodeURIComponent(scope.taskId)}/pending-scope`, scope), { signal }).then((r) => r.items ?? []),
+  decideScope: (scope: IntranetScope, id: number, action: "approve" | "dismiss", signal?: AbortSignal) => mutate(`/tasks/${encodeURIComponent(scope.taskId)}/pending-scope/${id}/decide`, scope, { action }, "POST", signal),
   recon: (scope: IntranetScope, id: number, os: string, signal?: AbortSignal) => mutate(`/sessions/${id}/recon`, scope, { os }, "POST", signal),
   probe: (scope: IntranetScope, id: number, signal?: AbortSignal) => mutate<{ status: string }>(`/sessions/${id}/probe`, scope, undefined, "POST", signal),
   exec: (scope: IntranetScope, id: number, command: string, timeout: number, signal?: AbortSignal) => mutate<{ stdout: string; stderr: string }>(`/sessions/${id}/exec`, scope, { command, timeout }, "POST", signal),

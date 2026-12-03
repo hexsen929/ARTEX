@@ -13,7 +13,9 @@ import { intranetAPI, type IntranetScope, type IntranetTunnel, type IntranetTopo
 import { setVisibleInterval } from "@/lib/polling";
 
 import { SessionWorkbench } from "./session-workbench";
+import { CredentialInventory } from "./credential-inventory";
 import { ScopeSuggestions } from "./scope-suggestions";
+import { SessionHandoff, type HandoffTaskChoice } from "./session-handoff";
 
 type Resource<T> = { loading: boolean; value: T; error: string };
 function useResource<T>(read: (signal: AbortSignal) => Promise<T>, initial: T) {
@@ -88,7 +90,7 @@ function Topology({ data, onHost }: { data: IntranetTopology; onHost: (ids: numb
   </div>;
 }
 
-export function ManagedWorkspace({ scope, tab, setTab }: { scope: IntranetScope; tab: string; setTab: (value: string) => void }) {
+export function ManagedWorkspace({ scope, tab, setTab, tasks }: { scope: IntranetScope; tab: string; setTab: (value: string) => void; tasks: HandoffTaskChoice[] }) {
   const readSessions = React.useCallback((signal: AbortSignal) => intranetAPI.sessions(scope, signal), [scope]);
   const readTunnels = React.useCallback((signal: AbortSignal) => intranetAPI.tunnels(scope, signal), [scope]);
   const readCredentials = React.useCallback((signal: AbortSignal) => intranetAPI.credentials(scope, signal), [scope]);
@@ -98,6 +100,7 @@ export function ManagedWorkspace({ scope, tab, setTab }: { scope: IntranetScope;
   const [credentials, refreshCredentials] = useResource(readCredentials, []);
   const [topology, refreshTopology] = useResource(readTopology, { nodes: [], edges: [] });
   const [selectedID, setSelectedID] = React.useState<number | null>(null);
+  const [handoffID, setHandoffID] = React.useState<number | null>(null);
   const [hostSessions, setHostSessions] = React.useState<number[] | null>(null);
   const [busy, setBusy] = React.useState("");
   const [reconOS, setReconOS] = React.useState("");
@@ -142,7 +145,7 @@ export function ManagedWorkspace({ scope, tab, setTab }: { scope: IntranetScope;
           {hostSessions && <div className="mb-3 flex items-center gap-2 text-sm">{t("Filtered by selected host")}<Button variant="ghost" size="sm" onClick={() => setHostSessions(null)}>{t("Show all sessions")}</Button></div>}
           {!sessions.loading && !sessions.error && !visibleSessions.length ? <Empty>{t("No Shell sessions. Register a foothold through the task agent before opening its workbench.")}</Empty> : <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>ID</TableHead><TableHead>{t("Target")}</TableHead><TableHead>{t("Channel")}</TableHead><TableHead>{t("Status")}</TableHead><TableHead>{t("Last heartbeat")}</TableHead><TableHead>{t("Actions")}</TableHead></TableRow></TableHeader><TableBody>{visibleSessions.map((session) => <TableRow key={session.id} data-testid="intranet-shell-session">
             <TableCell className="font-mono">#{session.id}</TableCell><TableCell className="max-w-64 break-all text-xs">{session.url}</TableCell><TableCell>{session.kind} · {session.lang}</TableCell><TableCell><Status value={session.status} /></TableCell><TableCell className="whitespace-nowrap text-xs">{timestamp(session.last_beat)}</TableCell>
-            <TableCell><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={session.status !== "alive" || !!busy} onClick={() => setSelectedID(session.id)}><TerminalIcon />{t("Open workbench")}</Button><Button size="sm" variant="outline" disabled={!!busy} onClick={() => void action(`probe:${session.id}`, (signal) => intranetAPI.probe(scope, session.id, signal))}>{t("Probe session")}</Button><Button size="sm" variant="outline" disabled={!!busy || session.status !== "alive"} onClick={() => void action(`recon:${session.id}`, (signal) => intranetAPI.recon(scope, session.id, reconOS, signal), t("Read local network tables through this session? This sends no discovery probes and may propose coverage networks for review."))}>{t("Passive recon")}</Button><Button size="sm" variant="ghost" disabled={!!busy || session.status === "dead"} onClick={() => void action(`delete:${session.id}`, (signal) => intranetAPI.removeSession(scope, session.id, signal), t("Disconnect Shell session #{id}?", { id: session.id }))}>{t("Disconnect")}</Button></div></TableCell>
+            <TableCell><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={session.status !== "alive" || !!busy} onClick={() => setSelectedID(session.id)}><TerminalIcon />{t("Open workbench")}</Button><Button size="sm" variant="outline" disabled={!!busy} onClick={() => void action(`probe:${session.id}`, (signal) => intranetAPI.probe(scope, session.id, signal))}>{t("Probe session")}</Button><Button size="sm" variant="outline" disabled={!!busy || session.status !== "alive"} onClick={() => void action(`recon:${session.id}`, (signal) => intranetAPI.recon(scope, session.id, reconOS, signal), t("Read local network tables through this session? This sends no discovery probes and may propose coverage networks for review."))}>{t("Passive recon")}</Button><Button size="sm" variant="outline" disabled={!!busy} onClick={() => setHandoffID(session.id)}>{t("Session handoff")}</Button><Button size="sm" variant="ghost" disabled={!!busy || session.status === "dead"} onClick={() => void action(`delete:${session.id}`, (signal) => intranetAPI.removeSession(scope, session.id, signal), t("Disconnect Shell session #{id}?", { id: session.id }))}>{t("Disconnect")}</Button></div></TableCell>
           </TableRow>)}</TableBody></Table></div>}
         </CardContent></Card>
       </TabsContent>
@@ -160,10 +163,12 @@ export function ManagedWorkspace({ scope, tab, setTab }: { scope: IntranetScope;
         <Card><CardHeader><CardTitle>{t("Task credentials")}</CardTitle><CardDescription>{t("Recorded task accounts are masked here. Manage accounts in task details.")}</CardDescription></CardHeader><CardContent><ResourceError error={credentials.error} loading={credentials.loading} />
           {!credentials.loading && !credentials.error && !credentials.value.length ? <Empty>{t("No credentials recorded for this task.")}</Empty> : <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>{t("Domain")}</TableHead><TableHead>{t("Username")}</TableHead><TableHead>{t("Password")}</TableHead><TableHead>{t("Source")}</TableHead><TableHead>{t("Note")}</TableHead></TableRow></TableHeader><TableBody>{credentials.value.map((credential) => <TableRow key={credential.id}><TableCell>{credential.domain}</TableCell><TableCell className="font-mono">{credential.username}</TableCell><TableCell className="font-mono">{credential.password || "—"}</TableCell><TableCell>{credential.source}</TableCell><TableCell className="max-w-64 whitespace-normal break-all">{credential.note || "—"}</TableCell></TableRow>)}</TableBody></Table></div>}
         </CardContent></Card>
+        <CredentialInventory key={`${scope.taskId}:${scope.companyId ?? ""}`} scope={scope} />
       </TabsContent>
       <TabsContent value="topology"><Card><CardHeader><CardTitle>{t("Host topology")}</CardTitle></CardHeader><CardContent><ResourceError error={topology.error} loading={topology.loading} /><Topology data={topology.value} onHost={host} /></CardContent></Card></TabsContent>
       <TabsContent value="scope"><ScopeSuggestions key={scope.taskId} scope={scope} /></TabsContent>
     </Tabs>
+    {handoffID !== null && <SessionHandoff key={`${scope.taskId}:${handoffID}`} scope={scope} sessionID={handoffID} tasks={tasks} onClose={() => setHandoffID(null)} />}
     {selected && <SessionWorkbench key={`${scope.taskId}:${selected.id}`} scope={scope} session={selected} onClose={() => setSelectedID(null)} />}
   </div>;
 }

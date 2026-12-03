@@ -106,7 +106,7 @@ tcp4       X      0  *.8888                 *.*                     LISTEN
 unix       0      0  /tmp/example.sock
 `
 	listeners, peers := ParseBSDConnTable(fixture)
-	wantListeners := []Listener{{Port: 5353, Proto: "udp"}, {Port: 5432, Proto: "tcp"}, {Port: 8080, Proto: "tcp"}}
+	wantListeners := []Listener{{Port: 5353, Proto: "udp", BindAddress: "*"}, {Port: 5353, Proto: "udp", BindAddress: "fe80::10"}, {Port: 5432, Proto: "tcp", BindAddress: "*"}, {Port: 5432, Proto: "tcp", BindAddress: "127.0.0.1"}, {Port: 8080, Proto: "tcp", BindAddress: "*"}}
 	wantPeers := []Peer{{IP: "198.51.100.2", Port: 443}, {IP: "2001:db8:43::2", Port: 8443}, {IP: "203.0.113.2", Port: 443}}
 	if !reflect.DeepEqual(listeners, wantListeners) || !reflect.DeepEqual(peers, wantPeers) {
 		t.Fatalf("listeners=%#v peers=%#v", listeners, peers)

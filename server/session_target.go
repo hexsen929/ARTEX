@@ -25,6 +25,12 @@ func (s *Server) sessionTargetContext(ctx context.Context, taskID int64, wait ti
 	}
 	id := strconv.FormatInt(taskID, 10)
 	if scope, ok := intercept.TargetScopeFromContext(ctx); ok {
+		if scope.TaskID == "" && scope.ConversationID > 0 {
+			if err := s.validateTaskExpertTargetScope(ctx, taskID, scope.ConversationID); err != nil {
+				return nil, err
+			}
+			return ctx, nil
+		}
 		if scope.TaskID != id || scope.ConversationID != 0 {
 			return nil, fmt.Errorf("会话目标审批上下文与任务 %s 不一致", id)
 		}

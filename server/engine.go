@@ -1272,6 +1272,9 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 			workCtx = agent.WithSeedBudgetCap(workCtx, capDur)
 		}
 	}
+	// One finite stagnation detector per claimed intent, shared across model
+	// transport retries so retrying cannot reset the intervention quota.
+	workCtx = agent.WithIntentStuckDetector(workCtx, agent.NewStuckDetector(agent.DefaultStuckConfig()))
 	// nudges deliberately sits outside the model_error rerun loop: the idle-turn rerun
 	// cap is a per-intent total, and one rerun round must not reset it back to zero.
 	hooks := steerHooks{

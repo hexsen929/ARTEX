@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
@@ -71,4 +72,101 @@ func TestIndependentCheckAutomaticModeIsExplicit(t *testing.T) {
 	if !findingVerifyAutoEnabled("auto") {
 		t.Fatal("configured auto mode disabled")
 	}
+}
+
+func TestIndependentCheckHoldsTaskBarrierUntilCancelledConversationSeals(t *testing.T) {
+	s, fid := newRetestServer(t)
+	if err := s.seedFindingVerifier(); err != nil {
+		t.Fatal(err)
+	}
+	s.engine = NewEngine(s.m)
+	task, err := s.m.CreateTask("synthetic verifier barrier", "fixture goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
+	t.Cleanup(func() { _ = s.m.pg.DeleteTask(taskID) })
+	if _, err := s.m.pg.Exec(`UPDATE findings SET task_id=$2 WHERE id=$1`, fid, taskID); err != nil {
+		t.Fatal(err)
+	}
+	check, conv, _, err := s.m.pg.CreateFindingCheck(t.Context(), fid, db.FindingCheckKindVerify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.m.pg.DeleteConversation(conv.ID) })
+	ctx, finish, err := s.prepareFindingCheckTurn(t.Context(), conv)
+	if err != nil || finish == nil || s.engine.inflightCount(task.ID) != 1 {
+		t.Fatal("check did not acquire task operation", err)
+	}
+	if !s.engine.BeginDelete(task.ID) {
+		t.Fatal("could not install archive/delete barrier")
+	}
+	t.Cleanup(func() { s.engine.AbortDelete(task.ID, false) })
+	select {
+	case <-ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("archive barrier did not cancel independent verifier")
+	}
+	if s.engine.inflightCount(task.ID) != 1 {
+		t.Fatal("operation released before the conversation sealed its result")
+	}
+	finish("completed", "")
+	if s.engine.inflightCount(task.ID) != 0 {
+		t.Fatal("sealed verifier retained task operation")
+	}
+	checks, err := s.m.pg.ListFindingChecks(fid)
+	if err != nil || len(checks) != 1 || checks[0].ID != check.ID || checks[0].Status != "stopped" {
+		t.Fatal("cancelled check was not preserved as stopped history", checks, err)
+	}
+}
+
+func TestRetestHoldsTaskBarrierThroughAsynchronousCancellation(t *testing.T) {
+	s, fid := newRetestServer(t)
+	s.engine = NewEngine(s.m)
+	task, err := s.m.CreateTask("synthetic retest barrier", "fixture goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
+	t.Cleanup(func() { _ = s.m.pg.DeleteTask(taskID) })
+	if _, err := s.m.pg.Exec(`UPDATE findings SET task_id=$2 WHERE id=$1`, fid, taskID); err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	setRetestProvider(s, retestProvider{complete: func(ctx context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		close(entered)
+		<-ctx.Done()
+		return llm.Message{}, "", llm.Usage{}, ctx.Err()
+	}})
+	w := retestRequest(s.startFindingRetest, "POST", fid, `{}`)
+	if w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("retest did not enter its model call")
+	}
+	if s.engine.inflightCount(task.ID) != 1 {
+		t.Fatal("asynchronous retest did not hold task operation")
+	}
+	if !s.engine.BeginDelete(task.ID) {
+		t.Fatal("could not install archive/delete barrier")
+	}
+	t.Cleanup(func() { s.engine.AbortDelete(task.ID, false) })
+	waitRetestIdle(t, s)
+	if s.engine.inflightCount(task.ID) != 0 {
+		t.Fatal("cancelled retest retained source task operation")
+	}
+	rows, err := s.m.pg.ListFindingRetests(fid)
+	if err != nil || len(rows) != 1 || rows[0].Status != "stopped" {
+		t.Fatal("interrupted retest was not sealed before archive", rows, err)
+	}
+	t.Cleanup(func() {
+		for _, row := range rows {
+			if row.ConversationID != nil {
+				_ = s.m.pg.DeleteConversation(*row.ConversationID)
+			}
+		}
+	})
 }

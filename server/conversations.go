@@ -556,11 +556,12 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	// Only the first turn executes a historical retest. Follow-up conversation
 	// turns may explain the sealed result; the result tool refuses to overwrite it.
 	finishStatus, finishReason := "failed", "conversation failed to start"
-	checkFinish, checkErr := s.prepareFindingCheckTurn(ctx, c)
+	checkCtx, checkFinish, checkErr := s.prepareFindingCheckTurn(ctx, c)
 	if checkErr != nil {
 		log.Printf("[conv %d] prepare independent check: %v", c.ID, checkErr)
 		return
 	}
+	ctx = checkCtx
 	if checkFinish != nil {
 		defer func() { checkFinish(finishStatus, finishReason) }()
 	}
@@ -595,6 +596,16 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 			return
 		}
 		if r != nil && r.Status == "pending" {
+			replayCtx, replayRelease, replayErr := s.prepareFindingReplayTask(ctx, r.Snapshot)
+			if replayErr != nil {
+				finishReason = replayErr.Error()
+				_ = s.m.pg.FailPendingRetestForConversation(c.ID, finishReason)
+				return
+			}
+			ctx = replayCtx
+			// Register release first: the sealing defer below must run while the
+			// task operation is still held, before archive snapshots can proceed.
+			defer replayRelease()
 			defer func() {
 				if ctx.Err() != nil {
 					finishStatus, finishReason = "stopped", "retest stopped or service shut down"

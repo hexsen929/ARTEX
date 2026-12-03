@@ -273,3 +273,34 @@ func TestOperatorSessionProbeDoesNotMarkUnapprovedEndpointDead(t *testing.T) {
 		t.Fatalf("authorization changed liveness: record=%+v err=%v calls=%d", rec, err, remote.calls.Load())
 	}
 }
+
+func TestRetainedSessionHandleStopsAfterDriverReplacement(t *testing.T) {
+	g := newGateServer(t)
+	owner := g.newTask(t, db.TaskCreateOptions{})
+	remote := seedSessionScopeFixture(t, g, owner)
+	ctx := sessionToolContext(t, owner)
+	handle, err := g.s.lookupTaskSession(ctx, remote.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := &sessionScopeRecorder{id: remote.id}
+	g.s.sessReg.Add(replacement)
+	if _, err := handle.ReadFile(ctx, "/fixture"); err == nil || remote.calls.Load() != 0 || replacement.calls.Load() != 0 {
+		t.Fatalf("replaced driver was still usable: err=%v old=%d new=%d", err, remote.calls.Load(), replacement.calls.Load())
+	}
+}
+
+func TestReconRejectsUnrecognizedOutputWithoutRecordingFact(t *testing.T) {
+	g := newGateServer(t)
+	owner := g.newTask(t, db.TaskCreateOptions{})
+	remote := seedSessionScopeFixture(t, g, owner)
+	ri := agent.RunInfo{TaskID: taskRef(t, owner).TaskID, ExplorationID: owner.ExpID}
+	ctx := agent.WithRunInfo(sessionToolContext(t, owner), ri)
+	if _, err := g.s.runSessionRecon(ctx, remote.id, "linux"); err == nil || !strings.Contains(err.Error(), "no recognized observations") {
+		t.Fatalf("unrecognized command output accepted: %v", err)
+	}
+	var facts int
+	if err := g.m.pg.QueryRow(`SELECT count(*) FROM exploration_nodes WHERE exploration_id=$1 AND kind='fact'`, owner.ExpID).Scan(&facts); err != nil || facts != 0 {
+		t.Fatalf("failed observation recorded a fact: facts=%d err=%v", facts, err)
+	}
+}

@@ -29,6 +29,7 @@ import (
 	"github.com/Autumn-27/artex/archivestore"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
+	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
@@ -227,6 +228,7 @@ type triggeredRun struct {
 }
 
 func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDir string, opts ...Option) *Server {
+	ctx = guard.WithEgressProtection(ctx, m.egress)
 	key, err := loadOrCreateJWTKey(keyDir, dataDir)
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
@@ -244,6 +246,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	}
 	s.initSetupToken()
 	s.loadPasswordVersion()
+	m.registerStartupSecretFingerprints(s.jwtKey)
 	s.initSideQuestions()
 	// Initialize managed foothold resources before wiring the runtime tool
 	// provider. Missing optional binaries degrade the tunnel subsystem without
@@ -342,6 +345,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.seedPassiveReconTool()
 		s.seedTunnelTools()
 		s.seedReproductionSchema()
+		s.seedIntentChainSchema()
+		if err := s.seedFindingVerifier(); err != nil {
+			log.Printf("[finding-verifier] seed: %v", err)
+		}
 		s.seedFindingCaseReviewTools()
 		s.startFindingCaseReviewWorker()
 		s.initControlChannels()
@@ -690,6 +697,7 @@ func (s *Server) applyLLM(cfg agent.Config) error {
 	if t := s.m.ActiveTask(); t != nil {
 		t.Notify()
 	}
+	s.refreshLLMSecretFingerprints(cfg)
 	return nil
 }
 
@@ -715,6 +723,7 @@ func (s *Server) loadProfileConfig(id int64) (agent.Config, bool) {
 	if cfg.APIKey == "" && cfg.NeedsAPIKey() {
 		return cfg, false
 	}
+	s.refreshLLMSecretFingerprints(cfg)
 	return cfg, true
 }
 
@@ -873,6 +882,10 @@ func (s *Server) Handler() http.Handler {
 	s.registerVPSRoutes(mux)
 	s.registerFootholdRoutes(mux)
 	s.registerReconRoutes(mux)
+	s.registerCredentialInventoryRoutes(mux)
+	s.registerHoneypotSignalRoutes(mux)
+	mux.HandleFunc("GET /api/exploration/findings/{id}/checks", s.listFindingChecks)
+	mux.HandleFunc("POST /api/exploration/findings/{id}/checks", s.startFindingCheck)
 	s.registerProxyPoolRoutes(mux)
 	mux.HandleFunc("POST /api/mcp/{id}/fofa-bindings", s.ensureFOFABinding)
 	mux.HandleFunc("GET /api/sidebar-status", s.sidebarStatus)

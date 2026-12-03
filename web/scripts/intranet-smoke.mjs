@@ -42,6 +42,10 @@ const taskRows = [
 const shell = (task, id) => ({ id, kind: "http_shell", host_asset_id: 1, url: `https://host-${task}.example/synthetic.php`, lang: "php", status: "alive", created_by_task: Number(task), last_beat: now, created_at: now });
 let sessionRows = [shell("12", 101), shell("12", 102), shell("99", 202), shell("77", 303)];
 let tunnels = [{ id: 301, task_id: 12, kind: "socks", adapter: "suo5", listen_host: "127.0.0.1", listen_port: 19900, proxy_address: "socks5://127.0.0.1:19901", credentials_required: true, via_session_id: 101, state: "alive", last_check: now }];
+let inventoryRows = [];
+const inventorySecret = "synthetic-inventory-value-never-returned";
+const handoffs = new Map();
+let scopeRows = [{ id: 81, task_id: 12, network: "10.20.0.0/24", sample_ips: ["10.20.0.5"], hits: 1, status: "pending" }];
 let releaseCommand;
 let delayCommand = false;
 let failNextRead = false;
@@ -63,6 +67,32 @@ await context.route("**/api/**", async (route) => {
   else if (path === "/tasks") data = { tasks: query.company === "2" ? [{ id: "77", name: "Synthetic company task", created_at: now, status: "paused" }] : taskRows, active: "" };
   else if (path === "/sessions") data = { sessions: sessionRows.filter((row) => String(row.created_by_task) === query.task_id) };
   else if (path === "/tunnels") data = { tunnels: tunnels.filter((row) => String(row.task_id) === query.task_id) };
+  else if (path === "/credential-inventory" && method === "GET") {
+    const items = inventoryRows.filter((row) => String(row.task_id) === query.task_id);
+    data = { items, total: items.length, limit: 25, offset: Number(query.offset ?? 0) };
+  }
+  else if (path === "/credential-inventory" && method === "POST") {
+    const item = { id: 901, task_id: Number(query.task_id), kind: input.kind, domain: input.domain, username_masked: "sy***", has_secret: true, has_note: !!input.note, source: "manual", source_task_id: Number(query.task_id), verified: false, created_at: now, updated_at: now };
+    inventoryRows.push(item); data = item; status = 201;
+  }
+  else if (path === "/credential-inventory/901/verification" && method === "POST") {
+    inventoryRows = inventoryRows.map((item) => item.id === 901 ? { ...item, verified: input.verified } : item);
+    data = inventoryRows.find((item) => item.id === 901);
+  }
+  else if (path === "/credential-inventory/reuse-plan" && method === "POST") {
+    const items = inventoryRows.filter((item) => String(item.task_id) === query.task_id && item.domain === input.domain).map((item) => ({ credential_id: item.id, task_id: item.task_id, score: 80, verified: item.verified, reasons: ["exact_explicit_domain", ...(item.verified ? ["operator_marked_verified"] : [])] }));
+    data = { items, total_candidates: items.length, truncated: false, actions_taken: 0 };
+  }
+  else if (/^\/sessions\/\d+\/handoff(?:\/\d+)?$/.test(path)) {
+    const [, , sessionID, , targetID] = path.split("/");
+    const taskIDs = handoffs.get(sessionID) ?? [];
+    if (method === "POST") { handoffs.set(sessionID, [...new Set([...taskIDs, input.task_id])]); data = { authorized: true, target_approval_inherited: false }; }
+    else if (method === "DELETE") { handoffs.set(sessionID, taskIDs.filter((id) => id !== Number(targetID))); data = { removed: true }; }
+    else data = { session_id: Number(sessionID), owner_task_id: sessionRows.find((row) => row.id === Number(sessionID))?.created_by_task ?? 0, task_ids: taskIDs };
+  }
+  else if (/^\/tasks\/\d+\/pending-scope$/.test(path)) data = { items: scopeRows.filter((row) => String(row.task_id) === path.split("/")[2]) };
+  else if (/^\/tasks\/\d+\/pending-scope\/\d+\/decide$/.test(path)) { scopeRows = scopeRows.filter((row) => String(row.id) !== path.split("/")[4]); data = { ok: true }; }
+  else if (/^\/tasks\/\d+\/honeypot-signals$/.test(path)) data = { items: [], unassessed_services: 0, caveat: "Synthetic observations only" };
   else if (path === "/intranet/credentials") data = { credentials: [{ id: 8, task_id: Number(query.task_id), domain: "synthetic.example", username: "synthetic-account", password: "sy***", source: "user", note: "Synthetic masked account" }] };
   else if (path === "/intranet/topology") data = { nodes: [{ id: "platform", label: "ARTEX", kind: "platform", ip: "", session_ids: [], status: "alive" }, { id: "host", label: `host-${query.task_id}.example`, kind: "host", ip: "10.20.0.5", session_ids: query.task_id === "12" ? [101] : [202], status: "alive" }], edges: [{ source: "platform", target: "host", kind: "tunnel", tunnel_id: 301, status: "alive" }] };
   else if (/^\/sessions\/\d+\/exec$/.test(path)) {
@@ -79,7 +109,7 @@ await context.route("**/api/**", async (route) => {
   else if (path === "/tunnels/301/teardown") { tunnels = tunnels.map((row) => ({ ...row, state: "stopped" })); data = { state: "stopped" }; }
   else if (["/agents", "/settings"].includes(path)) data = {};
   else { unexpected.push({ path, method }); status = 404; data = { error: "Unexpected synthetic API request" }; }
-  if (["/sessions", "/tunnels", "/intranet/credentials", "/intranet/topology"].includes(path) || /^\/(sessions|tunnels)\/\d+/.test(path)) {
+  if (["/sessions", "/tunnels", "/intranet/credentials", "/intranet/topology"].includes(path) || /^\/(sessions|tunnels)\/\d+/.test(path) || path.startsWith("/credential-inventory")) {
     assert.ok(query.task_id, `every managed-resource request is task scoped: ${path}`);
   }
   await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) }).catch(() => {});
@@ -149,6 +179,58 @@ try {
   await clickReply(teardown, "/tunnels/301/teardown");
   await page.getByRole("tab", { name: "Credentials", exact: true }).click();
   await page.getByText("sy***", { exact: true }).waitFor();
+  const inventory = page.getByTestId("credential-inventory");
+  const inventoryEditor = page.getByTestId("credential-inventory-editor");
+  const inventoryRow = page.getByTestId("credential-inventory-row");
+  await inventory.getByRole("button", { name: "Add inventory entry", exact: true }).click();
+  await inventoryEditor.getByLabel("Domain", { exact: true }).fill("synthetic.example");
+  await inventoryEditor.getByLabel("Username", { exact: true }).fill("synthetic-evidence-user");
+  await inventoryEditor.getByLabel("Secret value", { exact: true }).fill(inventorySecret);
+  await clickReply(inventoryEditor.getByRole("button", { name: "Save", exact: true }), "/credential-inventory");
+  await inventoryEditor.waitFor({ state: "detached" });
+  await inventoryRow.filter({ hasText: "#901" }).waitFor();
+  assert.equal((await inventory.innerText()).includes(inventorySecret), false, "saved secrets are absent from metadata views");
+  assert.equal((await inventory.innerText()).includes("synthetic-evidence-user"), false, "inventory lists expose masked usernames only");
+  await clickReply(inventoryRow.getByRole("button", { name: "Mark verified", exact: true }), "/credential-inventory/901/verification");
+  await inventoryRow.getByRole("button", { name: "Mark unverified", exact: true }).waitFor();
+  await inventory.getByLabel("Explicit target domain", { exact: true }).fill("synthetic.example");
+  const beforePlan = mutations.length;
+  await clickReply(inventory.getByRole("button", { name: "Build review suggestions", exact: true }), "/credential-inventory/reuse-plan");
+  await inventory.getByText(/Exact recorded domain match/).waitFor();
+  assert.deepEqual(mutations.slice(beforePlan).map((item) => item.path), ["/credential-inventory/reuse-plan"], "review suggestions never connect to a host or submit a credential");
+  await inventory.getByRole("button", { name: "Add inventory entry", exact: true }).click();
+  await inventoryEditor.getByLabel("Secret value", { exact: true }).fill("UNSAVED PREVIOUS TASK SECRET");
+  await chooseTask("99");
+  assert.equal(await inventoryEditor.count(), 0, "switching task discards an unsaved sensitive form");
+  assert.equal(await inventoryRow.count(), 0, "another task never sees the previous inventory");
+  await chooseTask("12");
+  await inventory.getByRole("button", { name: "Add inventory entry", exact: true }).click();
+  assert.equal(await inventoryEditor.getByLabel("Secret value", { exact: true }).inputValue(), "", "returning to a task never restores sensitive drafts");
+  await inventoryEditor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("tab", { name: "Scope review", exact: true }).click();
+  const scopeReview = page.getByTestId("recon-scope-suggestions");
+  await scopeReview.getByText("10.20.0.0/24", { exact: true }).waitFor();
+  const beforeScope = mutations.length;
+  page.once("dialog", (dialog) => dialog.accept());
+  await clickReply(scopeReview.getByRole("button", { name: "Add to coverage", exact: true }), "/tasks/12/pending-scope/81/decide");
+  await scopeReview.getByText(/No pending coverage networks/).waitFor();
+  assert.deepEqual(mutations.slice(beforeScope).map((item) => ({ path: item.path, input: item.input })), [{ path: "/tasks/12/pending-scope/81/decide", input: { action: "approve" } }], "coverage approval does not grant target pins or initiate target requests");
+  await page.getByRole("tab", { name: "Shell sessions", exact: true }).click();
+  await row.getByRole("button", { name: "Session handoff", exact: true }).click();
+  const handoff = page.getByRole("dialog", { name: /Session handoff/ });
+  await handoff.getByRole("combobox").click();
+  await page.getByRole("option").filter({ hasText: "#99" }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await clickReply(handoff.getByRole("button", { name: "Grant access", exact: true }), "/sessions/101/handoff");
+  await handoff.getByRole("button", { name: "Revoke access", exact: true }).waitFor();
+  assert.deepEqual(mutations.at(-1).input, { task_id: 99 });
+  page.once("dialog", (dialog) => dialog.accept());
+  await clickReply(handoff.getByRole("button", { name: "Revoke access", exact: true }), "/sessions/101/handoff/99", "DELETE");
+  await handoff.getByRole("button", { name: "Revoke access", exact: true }).waitFor({ state: "detached" });
+  await page.evaluate(() => { history.pushState(null, "", "/function/intranet/?task=99&tab=sessions"); window.dispatchEvent(new PopStateEvent("popstate")); });
+  await page.getByTestId("intranet-task-scope").filter({ hasText: "#99" }).waitFor();
+  await handoff.waitFor({ state: "detached" });
+  await chooseTask("12");
   await page.getByRole("tab", { name: "Host topology", exact: true }).click();
   await page.getByRole("button", { name: "View host host-12.example", exact: true }).click();
   await page.getByRole("button", { name: "Show all sessions", exact: true }).waitFor();
@@ -198,4 +280,4 @@ try {
   await browser.close();
   await new Promise((done) => server.close(done));
 }
-console.log("Task-scoped Shell workbench, UTF-8 files, tunnel teardown, masked accounts, topology and stale-response isolation passed");
+console.log("Task-scoped Shell workbench, UTF-8 files, tunnel teardown, masked accounts, credential inventory, handoff, coverage review, topology and stale-response isolation passed");
