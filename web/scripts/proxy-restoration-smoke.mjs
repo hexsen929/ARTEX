@@ -172,11 +172,15 @@ async function firstScreen(locator, label) {
   assert.ok(box && box.x >= -1 && box.x + box.width <= viewport.width + 1 && box.y >= 0 && box.y + box.height <= viewport.height + 1, `${label} is reachable without scrolling at ${viewport.width}px: ${JSON.stringify(box)}`);
 }
 async function switchStyle(locator) {
-  return locator.evaluate((element) => ({
-    background: getComputedStyle(element).backgroundColor,
-    thumb: getComputedStyle(element.querySelector('[data-slot="switch-thumb"]')).transform,
-    state: element.getAttribute("data-state"),
-  }));
+  return locator.evaluate((element) => {
+    const thumb = element.querySelector('[data-slot="switch-thumb"]');
+    return {
+      background: getComputedStyle(element).backgroundColor,
+      thumbOffset: thumb.getBoundingClientRect().left - element.getBoundingClientRect().left,
+      thumbTranslate: getComputedStyle(thumb).translate,
+      state: element.getAttribute("data-state"),
+    };
+  });
 }
 async function togglePool(value, status = 200) {
   const enabled = page.getByTestId("proxy-pool-enable");
@@ -250,7 +254,14 @@ try {
   await page.waitForFunction((off) => {
     const toggle = document.querySelector('[data-testid="proxy-pool-enable"]');
     const thumb = toggle.querySelector('[data-slot="switch-thumb"]');
-    return getComputedStyle(toggle).backgroundColor !== off.background && getComputedStyle(thumb).transform !== off.thumb;
+    const trackBox = toggle.getBoundingClientRect();
+    const thumbBox = thumb.getBoundingClientRect();
+    // Tailwind v4 uses the independent translate property, so transform can
+    // stay "none" even when the thumb has visibly moved. Measure its geometry
+    // relative to the track and wait until it reaches the checked end.
+    return getComputedStyle(toggle).backgroundColor !== off.background
+      && thumbBox.left - trackBox.left > off.thumbOffset + 8
+      && Math.abs(trackBox.right - thumbBox.right) <= 3;
   }, offStyle);
   assert.equal((await switchStyle(enabled)).state, "checked", "the main switch uses Radix data-state for its visual state");
   assert.equal(proxyStatus.enabled, true, "the main switch takes effect without a second save action");
