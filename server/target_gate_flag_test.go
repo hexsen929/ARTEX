@@ -413,15 +413,14 @@ func TestTriggeredConversationInheritsGate(t *testing.T) {
 			t.Fatalf("%d fires left in the queue, want one run", left)
 		}
 		item.title = key
-		// Queueing deliberately used a cancelled context to suppress the pump.
-		// The manually executed run needs a live server context for its new
-		// persisted task association, just as the real pump does.
-		func() {
-			oldCtx := g.s.ctx
-			g.s.ctx = t.Context()
-			defer func() { g.s.ctx = oldCtx }()
-			g.s.runTriggeredRun(item)
-		}()
+		// Queueing uses a cancelled server to suppress the pump. Give the
+		// manually executed run its own live context without changing shared
+		// server state that its shutdown goroutines may still be reading.
+		runner := &Server{
+			m: g.m, engine: g.s.engine, ctx: t.Context(), chatAgent: g.s.chatAgentRef(),
+			chatBusy: map[string]bool{}, chatCancel: map[string]context.CancelCauseFunc{},
+		}
+		runner.runTriggeredRun(item)
 		convs, err := g.m.pg.ListConversations()
 		if err != nil {
 			t.Fatal(err)
