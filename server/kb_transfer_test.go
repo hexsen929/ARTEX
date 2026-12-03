@@ -68,10 +68,48 @@ func TestKBTransferIsTolerantBoundedAndKeepsOriginalIssueIndices(t *testing.T) {
 }
 
 func TestKBTransferRejectsMalformedEnvelope(t *testing.T) {
-	for _, payload := range []string{`[]`, `{}`, `{"entries":{}}`, `{"entries":[],"entries":[]}`, `{"entries":[]} {}`, `{"entries":[{"title":"incomplete"}`} {
+	for _, payload := range []string{`null`, `17`, `{}`, `{"entries":{}}`, `{"entries":[],"entries":[]}`, `{"entries":[]} {}`, `{"entries":[{"title":"incomplete"}`} {
 		if _, err := decodeKBTransferWithImporter(strings.NewReader(payload), false, func([]kb.Entry) (db.KBImportReport, error) { return db.KBImportReport{}, nil }); err == nil {
 			t.Errorf("accepted malformed transfer %q", payload)
 		}
+	}
+}
+
+func TestKBTransferArrayAndObjectHaveIdenticalBatchedResults(t *testing.T) {
+	entries := []any{}
+	for i := range 205 {
+		entries = append(entries, kb.Entry{Code: fmt.Sprintf("array-%d", i), Title: "fixture", Category: "protocol", Content: strings.Repeat("x", 90<<10)})
+	}
+	entries = append(entries, kb.Entry{Code: "array-0", Title: "duplicate", Category: "protocol"}, map[string]any{"title": 12})
+	array, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(array) <= 16<<20 {
+		t.Fatal("fixture must exercise the large-file frontend route")
+	}
+	object, err := json.Marshal(map[string]any{"schema": "artex-kb-export", "version": 1, "entries": entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range [][]byte{array, object} {
+		calls := 0
+		report, err := decodeKBTransferWithImporter(strings.NewReader(string(raw)), true, func(batch []kb.Entry) (db.KBImportReport, error) {
+			calls++
+			if len(batch) > 200 {
+				t.Fatal("unbounded batch", len(batch))
+			}
+			return db.KBImportReport{Imported: len(batch)}, nil
+		})
+		if err != nil || calls != 2 || report.Imported != 205 || report.Existing != 1 || report.Invalid != 1 || len(report.Errors) != 1 || report.Errors[0].Index != 206 {
+			t.Fatal(calls, report, err)
+		}
+	}
+	if report, err := decodeKBTransferWithImporter(strings.NewReader(`[]`), false, func([]kb.Entry) (db.KBImportReport, error) {
+		t.Fatal("empty array imported a batch")
+		return db.KBImportReport{}, nil
+	}); err != nil || report.Imported != 0 {
+		t.Fatal(report, err)
 	}
 }
 func TestKBPublicIPRejectsPrivateAndReservedAddresses(t *testing.T) {

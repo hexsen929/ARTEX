@@ -31,6 +31,7 @@ type Database struct {
 type Config struct {
 	Database        Database       `json:"database"`
 	SkillDir        string         `json:"skill_dir"`
+	KnowledgeDir    string         `json:"knowledge_dir,omitempty"` // explicit legacy import source; PostgreSQL remains primary
 	TaskUserAgents  TaskUserAgents `json:"task_user_agents,omitempty"`
 	CallbackAddr    string         `json:"callback_addr,omitempty"`
 	TunnelPortRange string         `json:"tunnel_port_range,omitempty"`

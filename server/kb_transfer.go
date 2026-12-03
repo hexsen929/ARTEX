@@ -64,7 +64,7 @@ func (s *Server) kbExport(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if err = s.m.pg.KBExportTo(r.Context(), f, r.URL.Query().Get("content") != "0"); err != nil {
+	if err = s.m.pg.KBExportShareTo(r.Context(), f, r.URL.Query().Get("content") != "0"); err != nil {
 		pocError(w, err)
 		return
 	}
@@ -309,32 +309,12 @@ func decodeKBTransferWithImporter(r io.Reader, dry bool, importBatch func([]kb.E
 	out := db.KBImportReport{DryRun: dry, Errors: []db.KBImportIssue{}}
 	d := json.NewDecoder(bufio.NewReader(r))
 	token, err := d.Token()
-	if err != nil || token != json.Delim('{') {
-		return out, fmt.Errorf("knowledge export object required")
+	if err != nil {
+		return out, err
 	}
-	found := false
 	total := 0
 	seen := map[string]bool{}
-	for d.More() {
-		key, err := d.Token()
-		if err != nil {
-			return out, err
-		}
-		if key != "entries" {
-			var ignored any
-			if err = d.Decode(&ignored); err != nil {
-				return out, err
-			}
-			continue
-		}
-		if found {
-			return out, fmt.Errorf("duplicate entries field")
-		}
-		found = true
-		token, err = d.Token()
-		if err != nil || token != json.Delim('[') {
-			return out, fmt.Errorf("entries array required")
-		}
+	readEntries := func() error {
 		batch := []kb.Entry{}
 		indices := []int{}
 		flush := func() error {
@@ -360,23 +340,23 @@ func decodeKBTransferWithImporter(r io.Reader, dry bool, importBatch func([]kb.E
 		}
 		for d.More() {
 			var raw json.RawMessage
-			if err = d.Decode(&raw); err != nil {
-				return out, err
+			if err := d.Decode(&raw); err != nil {
+				return err
 			}
 			total++
 			if total > 100000 {
-				return out, fmt.Errorf("transfer exceeds 100000 entries")
+				return fmt.Errorf("transfer exceeds 100000 entries")
 			}
 			var e kb.Entry
-			if err = json.Unmarshal(raw, &e); err != nil || len(raw) == 0 || raw[0] != '{' {
+			if err := json.Unmarshal(raw, &e); err != nil || len(raw) == 0 || raw[0] != '{' {
 				out.Invalid++
 				if len(out.Errors) < 100 {
 					out.Errors = append(out.Errors, db.KBImportIssue{Index: total - 1, Error: "entry must be a valid knowledge object"})
 				}
 				continue
 			}
-			// A preview must count duplicate codes consistently across the whole
-			// transfer, not just within each 200-row database batch.
+			// Preview and import count duplicate codes consistently even across
+			// database batches and for both accepted envelope shapes.
 			if e.Validate() == nil {
 				if seen[e.Code] {
 					out.Existing++
@@ -390,29 +370,65 @@ func decodeKBTransferWithImporter(r io.Reader, dry bool, importBatch func([]kb.E
 			batch = append(batch, e)
 			indices = append(indices, total-1)
 			if len(batch) == 200 {
-				if err = flush(); err != nil {
-					return out, err
+				if err := flush(); err != nil {
+					return err
 				}
 			}
 		}
-		if err = flush(); err != nil {
-			return out, err
+		if err := flush(); err != nil {
+			return err
 		}
-		if _, err = d.Token(); err != nil {
-			return out, err
+		if end, err := d.Token(); err != nil || end != json.Delim(']') {
+			return fmt.Errorf("incomplete knowledge entries array")
 		}
+		return nil
 	}
-	if _, err = d.Token(); err != nil {
+	switch token {
+	case json.Delim('['):
+		err = readEntries()
+	case json.Delim('{'):
+		found := false
+		for d.More() {
+			key, tokenErr := d.Token()
+			if tokenErr != nil {
+				return out, tokenErr
+			}
+			if key != "entries" {
+				var ignored json.RawMessage
+				if err = d.Decode(&ignored); err != nil {
+					return out, err
+				}
+				continue
+			}
+			if found {
+				return out, fmt.Errorf("duplicate entries field")
+			}
+			found = true
+			if start, tokenErr := d.Token(); tokenErr != nil || start != json.Delim('[') {
+				return out, fmt.Errorf("entries array required")
+			}
+			if err = readEntries(); err != nil {
+				return out, err
+			}
+		}
+		if end, tokenErr := d.Token(); tokenErr != nil || end != json.Delim('}') {
+			return out, fmt.Errorf("incomplete knowledge export object")
+		}
+		if !found {
+			return out, fmt.Errorf("missing entries")
+		}
+	default:
+		return out, fmt.Errorf("knowledge entries array or export object required")
+	}
+	if err != nil {
 		return out, err
-	}
-	if !found {
-		return out, fmt.Errorf("missing entries")
 	}
 	if d.Decode(new(any)) != io.EOF {
 		return out, fmt.Errorf("trailing or oversized transfer data")
 	}
 	return out, nil
 }
+
 func kbPublicIP(ip net.IP) bool {
 	if ip == nil {
 		return false

@@ -93,9 +93,20 @@ func (d *DB) KBImportBatch(ctx context.Context, entries []kb.Entry, dry bool) (K
 	return out, nil
 }
 
-// KBExportTo is a bounded streaming snapshot, not the search API's 200-row page.
-// Links to local finding identities are not transferable between instances.
+// KBExportTo is a bounded, portable backup, including local attribution and
+// usage history. Public exchange must use KBExportShareTo instead. Live finding
+// identities cannot be restored into another instance and become origin hints.
 func (d *DB) KBExportTo(ctx context.Context, w io.Writer, content bool) error {
+	return d.kbExportTo(ctx, w, content, false)
+}
+
+// KBExportShareTo uses a dedicated allowlist and cannot expose local project,
+// asset, finding or usage metadata even when a share-token caller adds options.
+func (d *DB) KBExportShareTo(ctx context.Context, w io.Writer, content bool) error {
+	return d.kbExportTo(ctx, w, content, true)
+}
+
+func (d *DB) kbExportTo(ctx context.Context, w io.Writer, content, share bool) error {
 	rows, err := d.QueryContext(ctx, `SELECT code,body,polarity,hit_count,used_on FROM kb_entries WHERE `+kbCurrentSourceSQL+` ORDER BY id`)
 	if err != nil {
 		return err
@@ -121,6 +132,10 @@ func (d *DB) KBExportTo(ctx context.Context, w io.Writer, content bool) error {
 		e.Polarity = p
 		e.HitCount = hit
 		e.UsedOn = u
+		var encoded any
+		if share {
+			encoded = kb.ShareProjection(e, content)
+		}
 		e.ID = 0
 		if e.SourceFindingID != 0 {
 			e.OriginFindingID = e.SourceFindingID
@@ -138,7 +153,10 @@ func (d *DB) KBExportTo(ctx context.Context, w io.Writer, content bool) error {
 			}
 		}
 		first = false
-		if err = enc.Encode(e); err != nil {
+		if !share {
+			encoded = e
+		}
+		if err = enc.Encode(encoded); err != nil {
 			return err
 		}
 	}

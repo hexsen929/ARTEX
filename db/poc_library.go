@@ -85,8 +85,8 @@ func (d *DB) KBGet(ctx context.Context, code string, count bool, usedOn string) 
 	e.Polarity = p
 	e.HitCount = h
 	e.UsedOn = u
-	e.CreatedAt = c.Format(time.RFC3339)
-	e.UpdatedAt = m.Format(time.RFC3339)
+	e.CreatedAt = c.Format(time.RFC3339Nano)
+	e.UpdatedAt = m.Format(time.RFC3339Nano)
 	e.HasContent = e.Content != ""
 	return e, nil
 }

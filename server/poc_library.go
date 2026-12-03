@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/kb"
 	actool "github.com/Autumn-27/norma/tool"
@@ -30,6 +31,7 @@ func (s *Server) registerPOCLibraryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/kb/search", s.pocLibrarySearch)
 	mux.HandleFunc("GET /api/kb/entry", s.pocLibraryGet)
 	mux.HandleFunc("POST /api/kb/entry", s.pocLibraryPut)
+	mux.HandleFunc("PATCH /api/kb/entry", s.pocLibraryUpdate)
 	mux.HandleFunc("DELETE /api/kb/entry", s.pocLibraryDelete)
 	mux.HandleFunc("POST /api/kb/import", s.pocLibraryImport)
 	mux.HandleFunc("GET /api/kb/config", s.pocLibraryConfig)
@@ -51,7 +53,7 @@ func pocError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		writeErr(w, 404, "POC reference or current source evidence not found")
-	case errors.Is(err, db.ErrKBSourceStale):
+	case errors.Is(err, db.ErrKBSourceStale), errors.Is(err, db.ErrKBEditConflict):
 		writeErr(w, 409, err.Error())
 	default:
 		log.Printf("[poc-library] %v", err)
@@ -67,7 +69,12 @@ func (s *Server) pocLibraryStatus(w http.ResponseWriter, r *http.Request) {
 		pocError(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"enabled": true, "total": total, "verified": verified, "negative": negative, "reused": reused, "categories": kb.Categories, "kinds": []string{"poc", "script", "template", "exp", "payload", "methodology", "playbook", "note", "markdown", "bash", "http"}, "legacy_import_configured": strings.TrimSpace(os.Getenv("ARTEX_KB_DIR")) != "" || fileExists(filepath.Join(s.offlineRoot(), "redteam", "knowledge.db")), "notice": "Verification labels are reference claims; applicability and current task evidence remain authoritative."})
+	legacyDir, err := config.LegacyKnowledgeDir()
+	if err != nil {
+		pocError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"enabled": true, "total": total, "verified": verified, "negative": negative, "reused": reused, "categories": kb.Categories, "kinds": []string{"poc", "script", "template", "exp", "payload", "methodology", "playbook", "note", "markdown", "bash", "http"}, "legacy_import_configured": legacyDir != "" || fileExists(filepath.Join(s.offlineRoot(), "redteam", "knowledge.db")), "notice": "Verification labels are reference claims; applicability and current task evidence remain authoritative."})
 }
 func (s *Server) searchPOCLibrary(ctx context.Context, q kb.Query) (kb.Result, error) {
 	entries, err := s.m.pg.KBSearchEntries(ctx, q)
@@ -162,52 +169,43 @@ func (s *Server) pocLibraryImport(w http.ResponseWriter, r *http.Request) {
 	if s.pg(w) == nil {
 		return
 	}
-	var req struct {
-		Entries *[]json.RawMessage `json:"entries"`
-	}
 	if r.ContentLength != 0 {
 		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20))
-		d.DisallowUnknownFields()
-		if d.Decode(&req) != nil || d.Decode(new(any)) != io.EOF {
+		var raw json.RawMessage
+		if d.Decode(&raw) != nil || d.Decode(new(any)) != io.EOF {
 			writeErr(w, 400, "invalid or oversized knowledge import (16 MiB per batch)")
 			return
 		}
+		var envelope map[string]json.RawMessage
+		legacyRequest := len(raw) > 0 && raw[0] == '{' && json.Unmarshal(raw, &envelope) == nil && len(envelope) == 0
+		if !legacyRequest {
+			// Small and streaming file uploads use exactly the same envelope,
+			// duplicate-field, invalid-record and cross-batch duplicate rules.
+			report, err := decodeKBTransfer(r.Context(), s.m.pg, strings.NewReader(string(raw)), r.URL.Query().Get("dry_run") == "1")
+			if err != nil {
+				writeJSON(w, 422, map[string]any{"error": "Incomplete knowledge import; committed batches are listed in report", "report": report})
+				return
+			}
+			writeJSON(w, 200, report)
+			return
+		}
 	}
-	var entries []kb.Entry
-	var err error
-	if req.Entries != nil {
-		if len(*req.Entries) > 10000 {
-			writeErr(w, 400, "at most 10000 entries per batch")
-			return
-		}
-		// Keep malformed but syntactically valid records isolated: one bad
-		// field type must not prevent the following valid records importing.
-		raw, marshalErr := json.Marshal(req)
-		if marshalErr != nil {
-			writeErr(w, 400, "invalid knowledge entries")
-			return
-		}
-		report, importErr := decodeKBTransfer(r.Context(), s.m.pg, strings.NewReader(string(raw)), r.URL.Query().Get("dry_run") == "1")
-		if importErr != nil {
-			writeJSON(w, 422, map[string]any{"error": "Incomplete knowledge import; committed batches are listed in report", "report": report})
-			return
-		}
-		writeJSON(w, 200, report)
+	dir, err := config.LegacyKnowledgeDir()
+	if err != nil {
+		pocError(w, err)
 		return
-	} else {
-		dir := strings.TrimSpace(os.Getenv("ARTEX_KB_DIR"))
-		if r.URL.Query().Get("offline") == "1" || dir == "" && fileExists(filepath.Join(s.offlineRoot(), "redteam", "knowledge.db")) {
-			dir = filepath.Join(s.offlineRoot(), "redteam")
-		}
-		if dir == "" {
-			writeErr(w, 400, "configure ARTEX_KB_DIR or supply entries")
-			return
-		}
-		entries, err = db.ReadLegacyKB(r.Context(), dir)
-		if err != nil {
-			pocError(w, err)
-			return
-		}
+	}
+	if r.URL.Query().Get("offline") == "1" || dir == "" && fileExists(filepath.Join(s.offlineRoot(), "redteam", "knowledge.db")) {
+		dir = filepath.Join(s.offlineRoot(), "redteam")
+	}
+	if dir == "" {
+		writeErr(w, 400, "configure ARTEX_KB_DIR or knowledge_dir, or supply entries")
+		return
+	}
+	entries, err := db.ReadLegacyKB(r.Context(), dir)
+	if err != nil {
+		pocError(w, err)
+		return
 	}
 	report, err := s.m.pg.KBImportBatch(r.Context(), entries, r.URL.Query().Get("dry_run") == "1")
 	if err != nil {
@@ -216,6 +214,7 @@ func (s *Server) pocLibraryImport(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, report)
 }
+
 func (s *Server) pocLibraryConfig(w http.ResponseWriter, r *http.Request) {
 	if s.pg(w) == nil {
 		return
@@ -373,6 +372,7 @@ func (s *Server) pocLibraryTools() []actool.CoreTool {
 			}
 			return jsonResult(map[string]any{"ok": true, "code": saved.Code, "id": saved.ID, "created": created, "existing_preserved": !created})
 		}),
+		s.pocLibraryUpdateTool(),
 	}
 }
 
@@ -419,6 +419,15 @@ func (s *Server) pocReferences(ctx context.Context, key string) string {
 	if !ok {
 		return ""
 	}
+	if ri.IntentID > 0 {
+		intentQuery, err := s.m.pg.KBIntentContext(ctx, ri.TaskID, ri.IntentID)
+		if err != nil {
+			return ""
+		}
+		// The current intent and newly identified product/asset hints take
+		// precedence over the task's initial description when space is bounded.
+		query = intentQuery + " " + query
+	}
 	query = string([]rune(query)[:min(len([]rune(query)), 2000)])
 	result, err := s.searchPOCLibrary(ctx, kb.Query{Q: query, Limit: 7, SearchContent: true})
 	if err != nil {
@@ -438,7 +447,7 @@ func (s *Server) initPOCLibrary() {
 		}
 		schema, _ := json.Marshal(tool.InputSchema())
 		roles := []string{"worker", "planner", "pentest", "mainagent"}
-		if tool.Name() == "kb_add" {
+		if tool.Name() == "kb_add" || tool.Name() == "kb_update" {
 			roles = []string{"worker", "pentest"}
 		}
 		bindings, _ := json.Marshal(roles)

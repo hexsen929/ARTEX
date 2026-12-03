@@ -68,7 +68,13 @@ func (d *DB) kbWrite(ctx context.Context, e kb.Entry, replace bool) (kb.Entry, b
 	var created bool
 	err = tx.QueryRowContext(ctx, `INSERT INTO kb_entries(code,body,polarity,source_finding_id) VALUES($1,$2::jsonb,$3,$4) ON CONFLICT(code) `+conflict+` RETURNING id,(xmax=0)`, e.Code, body, e.Polarity, kbFindingID(e.SourceFindingID)).Scan(&e.ID, &created)
 	if err == sql.ErrNoRows {
-		return e, false, nil
+		// A preserved entry must be reported with its actual identity/content,
+		// not with the incoming unsaved object and an id of zero.
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			return e, false, rollbackErr
+		}
+		existing, lookupErr := d.KBGet(ctx, e.Code, false, "")
+		return existing, false, lookupErr
 	}
 	if err != nil {
 		return e, false, err
