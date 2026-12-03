@@ -189,6 +189,10 @@ type Server struct {
 
 	// Cold task archives run through one persistent FIFO worker. The buffered wake
 	// channel coalesces enqueue bursts; the database remains the source of truth.
+	skillIndexDirty atomic.Bool
+	skillIndexMu    sync.Mutex
+	cveManagement   *cveManagement
+
 	archiveWake     chan struct{}
 	archiveWG       sync.WaitGroup
 	reviewWG        sync.WaitGroup
@@ -329,11 +333,13 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		wireTools(m.pg, domainReg)   // built-in tools table: filter per agent + override description/schema + inject defaults
 		seedPrompts(m.pg)            // seed built-in agent default prompt bodies into agent_prompts (only when empty)
 		warnBrokenSkills(s.skillDir) // surface skills whose frontmatter silently failed to parse
-		s.seedOrchestrationTools()   // seed P2 cross-task orchestration tools into the tools table (bindable per agent)
+		s.refreshOperatorSkillIndex(ctx)
+		s.seedOrchestrationTools() // seed P2 cross-task orchestration tools into the tools table (bindable per agent)
 		s.seedOfflineTools()
 		s.seedProxyPoolTools()
 		s.seedStageShareTool()
 		s.seedSessionTools()
+		s.seedPassiveReconTool()
 		s.seedTunnelTools()
 		s.seedReproductionSchema()
 		s.seedFindingCaseReviewTools()
@@ -376,6 +382,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		log.Printf("[engine] no LLM provider configured — engine idle until set via /api/llm or env")
 	}
 	s.initTaskArchiveStore()
+	s.initCVEManagement()
+	go CheckToolsManifest(ctx, dataDir)
 	// Startup env readers have now run (NewManager for the DSN, the LLM provider
 	// and archive store for their credentials). Drop the secrets before anything
 	// below can spawn a child process:
@@ -864,6 +872,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerC2Routes(mux)
 	s.registerVPSRoutes(mux)
 	s.registerFootholdRoutes(mux)
+	s.registerReconRoutes(mux)
 	s.registerProxyPoolRoutes(mux)
 	mux.HandleFunc("POST /api/mcp/{id}/fofa-bindings", s.ensureFOFABinding)
 	mux.HandleFunc("GET /api/sidebar-status", s.sidebarStatus)

@@ -10,7 +10,7 @@
 //   - netstat -an / ss -an / netstat -ano     → 监听端口 + 已建立连接对端
 //
 // 高价值推断照 chains pivot 骨架「被动六表」判据(agent/chainskel/pivot.md):
-// 非默认静态路由必通有价值段;established 对端是已证明可通主机;多网卡=潜在跳板。
+// 非默认静态路由提示已配置的候选网段;established 对端是已证明可通主机;多网卡=潜在跳板。
 package recon
 
 import (
@@ -31,7 +31,7 @@ type NIC struct {
 }
 
 // Route 是一条路由。IsStatic 标记非默认静态路由(高价值:静态路由指向的网段
-// 管理员显式配置过,必通且通常有业务价值)。
+// 有显式路由配置，但不代表当前可达或已授权)。
 type Route struct {
 	Dest     string `json:"dest"` // CIDR("default" 表示默认路由)
 	Via      string `json:"via,omitempty"`
@@ -503,7 +503,7 @@ func ParseConnTable(text string) (listening []Listener, peers []Peer) {
 
 // Infer 从结构化报告推导高价值情报:
 //   - 多网卡跨段 = 潜在跳板(multi_nic)
-//   - 非默认静态路由指向的网段 = 必通的有价值段(static_route)
+//   - 非默认静态路由指向的网段 = 待验证的候选网段(static_route)
 //   - established 对端里非本机网段 IP = 已证明可通的活主机(proven_peer)
 //   - ARP 邻居 = 同网段被动可得的存活主机(arp_neighbors)
 func Infer(r *ReconReport) []Inference {
@@ -543,7 +543,7 @@ func Infer(r *ReconReport) []Inference {
 		}
 		out = append(out, Inference{
 			Kind:    "static_route",
-			Summary: fmt.Sprintf("非默认静态路由 %s via %s(%s)——管理员显式配置,该网段必通,属高价值侦察目标", rt.Dest, rt.Via, rt.Iface),
+			Summary: fmt.Sprintf("非默认静态路由 %s via %s(%s)——已观察到路由配置，当前可达性和访问授权仍需独立确认", rt.Dest, rt.Via, rt.Iface),
 		})
 	}
 
@@ -570,7 +570,7 @@ func Infer(r *ReconReport) []Inference {
 	if len(proven) > 0 {
 		out = append(out, Inference{
 			Kind:    "proven_peer",
-			Summary: fmt.Sprintf("%d 个已建立连接的对端不在本机网段——已证明可通的活主机(高成功率横向目标)", len(proven)),
+			Summary: fmt.Sprintf("%d 个已建立连接的对端不在本机网段——有已建立连接的对端；新连接能力与授权仍需独立确认", len(proven)),
 			Detail:  strings.Join(proven, ";"),
 		})
 	}

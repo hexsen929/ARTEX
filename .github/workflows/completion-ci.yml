@@ -2,7 +2,7 @@ name: Validate and package ARTEX proxy and intranet restoration
 
 on:
   push:
-    branches: [codex/completion-20261202, codex/restore-proxy-intranet-20261202]
+    branches: [codex/completion-20261202, codex/restore-proxy-intranet-20261202, codex/private-parity-repair-20261203]
   workflow_dispatch:
     inputs:
       source_sha:
@@ -12,7 +12,7 @@ on:
       version:
         description: Three-part application version embedded in the package
         required: true
-        default: '2.4.27'
+        default: '2.4.28'
         type: string
 
 permissions:
@@ -34,7 +34,7 @@ jobs:
       - name: Validate requested source identity
         env:
           SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
-          VERSION: ${{ inputs.version || '2.4.27' }}
+          VERSION: ${{ inputs.version || '2.4.28' }}
         run: |
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected an exact lowercase commit SHA'; exit 1; }
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a three-part release version'; exit 1; }
@@ -46,7 +46,7 @@ jobs:
         id: identity
         env:
           SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
-          VERSION: ${{ inputs.version || '2.4.27' }}
+          VERSION: ${{ inputs.version || '2.4.28' }}
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test "$(git cat-file -t HEAD)" = commit
@@ -129,6 +129,8 @@ jobs:
           python3 -B -m unittest discover -s scripts -p 'test_*capabilities.py' -v
           python3 -B -m unittest discover -s packaging/local-capabilities/fofa -p 'test_*.py' -v
           node --test scripts/capability_bundle.test.mjs
+          python3 -B -m unittest discover -s skills/pentest-redteam/scripts -p 'test_*.py' -v
+          python3 -B -m unittest discover -s skills/cdn-origin-tracing/scripts -p 'test_*.py' -v
           node --check skills/cve-search/scripts/cve.js
           bash -n skills/shodan/scripts/shodan
       - name: Shell and launcher regressions

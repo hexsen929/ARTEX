@@ -3415,5 +3415,19 @@
   "Leave mihomo empty for HTTP, HTTPS and SOCKS5 nodes. Other protocols require an installed executable. Saving never changes the macOS system proxy.": "HTTP、HTTPS 和 SOCKS5 节点请将 mihomo 留空。其他协议需要已安装的可执行文件。保存设置不会更改 macOS 系统代理。",
   "Enable proxy node": "启用代理节点",
   "Disable proxy node": "禁用代理节点",
-  "Manage saved HTTP / SOCKS proxies": "管理已保存的 HTTP / SOCKS 代理"
+  "Manage saved HTTP / SOCKS proxies": "管理已保存的 HTTP / SOCKS 代理",
+  "Add to coverage": "纳入覆盖范围",
+  "Add {network} to this task's coverage? Network target pins still require separate approval.": "将 {network} 纳入当前任务的覆盖范围？网络目标仍需单独批准。",
+  "Discovered coverage networks": "新发现的覆盖网段",
+  "Network": "Network",
+  "No pending coverage networks. Run passive recon from a task-owned session to record observations.": "没有待审核网段。可通过当前任务已授权的会话执行被动侦察并记录观察结果。",
+  "Observations": "观察次数",
+  "Observed addresses": "观察到的地址",
+  "Observed networks, hosts, services and managed tunnel links. Select a host with Shell sessions to filter them.": "显示已观察到的网段、主机、服务及受管隧道。选择有会话的主机可筛选其会话。",
+  "Passive observations propose coverage only. Approving a network does not approve target connections or copy target pins.": "被动观察仅提出覆盖范围建议。批准网段不会批准目标连接，也不会复制目标授权。",
+  "Passive recon": "被动侦察",
+  "Read local network tables through this session? This sends no discovery probes and may propose coverage networks for review.": "通过此会话读取目标本机网络表？不会发送发现探针，发现的网段将提交范围审核。",
+  "Recon completed with missing observations: {detail}": "侦察已完成，但部分观察未能采集：{detail}",
+  "Recon target OS": "侦察目标系统",
+  "Scope review": "范围审核"
 }

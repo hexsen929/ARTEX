@@ -1356,6 +1356,7 @@ func (s *Server) fsCreateSkill(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "generated SKILL.md does not round-trip through the skill parser: "+err.Error())
 		return
 	}
+	s.refreshOperatorSkillIndex(r.Context())
 	writeJSON(w, 201, map[string]any{"name": body.Name})
 }
 
@@ -1407,6 +1408,7 @@ func (s *Server) fsUpdateSkillMeta(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, safeFSErr(err))
 		return
 	}
+	s.refreshOperatorSkillIndex(r.Context())
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -1729,6 +1731,7 @@ func (s *Server) fsUploadSkill(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "installation failed: "+err.Error())
 		return
 	}
+	s.refreshOperatorSkillIndex(r.Context())
 	writeJSON(w, 201, map[string]any{"name": name, "files": entries})
 }
 
@@ -1768,6 +1771,7 @@ func (s *Server) fsDeleteSkill(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.refreshOperatorSkillIndex(r.Context())
 	writeJSON(w, 200, map[string]any{"deleted": name})
 }
 
@@ -1965,6 +1969,7 @@ func (s *Server) fsWriteFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, safeFSErr(err))
 		return
 	}
+	s.refreshOperatorSkillIndex(r.Context())
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -2003,6 +2008,7 @@ func (s *Server) fsCreateDir(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, safeFSErr(err))
 		return
 	}
+	s.refreshOperatorSkillIndex(r.Context())
 	writeJSON(w, 201, map[string]any{"dir": dir})
 }
 
@@ -2034,6 +2040,7 @@ func (s *Server) fsDeletePath(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, safeFSErr(err))
 		return
 	}
+	s.refreshOperatorSkillIndex(r.Context())
 	writeJSON(w, 200, map[string]any{"deleted": file})
 }
 

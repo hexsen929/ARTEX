@@ -590,6 +590,16 @@ func (s *Server) taskSessionContext(ctx context.Context, id int64) (context.Cont
 	if rec == nil {
 		return nil, fmt.Errorf("会话 %d 已不存在", id)
 	}
+	if rec.Status != db.SessionAlive {
+		return nil, fmt.Errorf("会话 %d 已断开", id)
+	}
+	if s.sessReg == nil {
+		return nil, fmt.Errorf("会话注册表未就绪")
+	}
+	if _, live := s.sessReg.Get(id); !live {
+		return nil, fmt.Errorf("会话 %d 已断开或被替换", id)
+	}
+
 	if globalBound && rec.CreatedByTask != 0 {
 		return nil, fmt.Errorf("会话 %d 已不再是手工全局会话", id)
 	}

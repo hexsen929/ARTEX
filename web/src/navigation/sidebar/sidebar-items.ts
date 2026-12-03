@@ -126,6 +126,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "references", title: t("Reference library"), url: "/function/references", icon: BookOpen },
       { id: "memories", title: t("Experience and memory"), url: "/function/memories", icon: Brain },
       { id: "poc-library", title: t("POC library"), url: "/system/kb", icon: BookOpen },
+      { id: "cve", title: t("CVE"), url: "/system/cve", icon: ShieldAlert },
     ],
   },
   {

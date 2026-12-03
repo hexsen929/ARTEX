@@ -254,8 +254,18 @@ func (s *Server) intranetWorkspaceTopology(w http.ResponseWriter, r *http.Reques
 		writeErr(w, 500, "读取任务隧道失败")
 		return
 	}
+	assets, err := s.m.Assets().QueryByTask(taskID, "", 1001, 0)
+	if err != nil {
+		writeErr(w, 500, "读取任务资产失败")
+		return
+	}
+	truncated := len(assets) > 1000
+	if truncated {
+		assets = assets[:1000]
+	}
 	nodes, edges := assembleWorkspaceTopology(sessions, tunnels)
-	writeJSON(w, 200, map[string]any{"nodes": nodes, "edges": edges})
+	nodes, edges = mergeObservedAssetTopology(nodes, edges, assets)
+	writeJSON(w, 200, map[string]any{"nodes": nodes, "edges": edges, "truncated": truncated})
 }
 
 func (s *Server) intranetWorkspaceCredentials(w http.ResponseWriter, r *http.Request) {

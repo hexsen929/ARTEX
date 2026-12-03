@@ -17,7 +17,7 @@ import { useCompanyStore } from "@/stores/company/company-store";
 
 import { ManagedWorkspace } from "./_components/managed-workspace";
 
-const WORKSPACE_TABS = ["sessions", "tunnels", "credentials", "topology"] as const;
+const WORKSPACE_TABS = ["sessions", "tunnels", "credentials", "topology", "scope"] as const;
 
 export default function IntranetPage() {
   const companyID = useCompanyStore((state) => state.companyId);

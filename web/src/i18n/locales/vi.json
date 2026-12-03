@@ -3415,5 +3415,19 @@
   "Leave mihomo empty for HTTP, HTTPS and SOCKS5 nodes. Other protocols require an installed executable. Saving never changes the macOS system proxy.": "Để trống mihomo cho nút HTTP, HTTPS và SOCKS5. Giao thức khác cần tệp thực thi đã cài. Lưu không thay đổi proxy hệ thống macOS.",
   "Enable proxy node": "Bật nút proxy",
   "Disable proxy node": "Tắt nút proxy",
-  "Manage saved HTTP / SOCKS proxies": "Quản lý proxy HTTP / SOCKS đã lưu"
+  "Manage saved HTTP / SOCKS proxies": "Quản lý proxy HTTP / SOCKS đã lưu",
+  "Add to coverage": "Add to coverage",
+  "Add {network} to this task's coverage? Network target pins still require separate approval.": "Add {network} to this task's coverage? Network target pins still require separate approval.",
+  "Discovered coverage networks": "Discovered coverage networks",
+  "Network": "Network",
+  "No pending coverage networks. Run passive recon from a task-owned session to record observations.": "No pending coverage networks. Run passive recon from a task-owned session to record observations.",
+  "Observations": "Observations",
+  "Observed addresses": "Observed addresses",
+  "Observed networks, hosts, services and managed tunnel links. Select a host with Shell sessions to filter them.": "Observed networks, hosts, services and managed tunnel links. Select a host with Shell sessions to filter them.",
+  "Passive observations propose coverage only. Approving a network does not approve target connections or copy target pins.": "Passive observations propose coverage only. Approving a network does not approve target connections or copy target pins.",
+  "Passive recon": "Passive recon",
+  "Read local network tables through this session? This sends no discovery probes and may propose coverage networks for review.": "Read local network tables through this session? This sends no discovery probes and may propose coverage networks for review.",
+  "Recon completed with missing observations: {detail}": "Recon completed with missing observations: {detail}",
+  "Recon target OS": "Recon target OS",
+  "Scope review": "Scope review"
 }
