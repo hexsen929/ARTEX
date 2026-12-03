@@ -1,0 +1,258 @@
+{
+  "_comment": "Optional tool inventory. This source catalog deliberately does not claim unverified deployment hashes. Pin verified platform-specific binaries in data/tools/tools-manifest.local.json; neither doctor nor startup executes any listed tool.",
+  "tools": [
+    {
+      "name": "suo5",
+      "purpose": "HTTP 隧道 CLI：目标无出网时经 webshell payload 建 socks5",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/suo5",
+      "env": "ARTEX_SUO5_PATH",
+      "category": "tunnel",
+      "execution": "host"
+    },
+    {
+      "name": "suo5-payloads",
+      "purpose": "suo5 的 webshell payload 目录（suo5.jsp/php/aspx，按会话语言选用）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/suo5-payloads",
+      "env": "ARTEX_SUO5_PAYLOADS_DIR",
+      "category": "tunnel",
+      "execution": "resource"
+    },
+    {
+      "name": "chisel",
+      "purpose": "反向 TCP 隧道：目标能出网时建反向 socks5 / 单端口转发",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/chisel",
+      "env": "ARTEX_CHISEL_PATH",
+      "category": "tunnel",
+      "execution": "host"
+    },
+    {
+      "name": "gogo",
+      "purpose": "内网端口扫描与服务识别（红队向，低噪声；端口参数 -p 1-1000，预设名为 top1/top2）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/gogo",
+      "env": "",
+      "category": "arsenal",
+      "execution": "host"
+    },
+    {
+      "name": "naabu",
+      "purpose": "快速端口扫描（projectdiscovery）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/naabu",
+      "env": "",
+      "category": "arsenal",
+      "execution": "host"
+    },
+    {
+      "name": "httpx",
+      "purpose": "HTTP 服务探活与指纹/标题识别（projectdiscovery）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/httpx",
+      "env": "",
+      "category": "arsenal",
+      "execution": "host"
+    },
+    {
+      "name": "katana",
+      "purpose": "Web 爬虫与端点发现（projectdiscovery）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/katana",
+      "env": "",
+      "category": "arsenal",
+      "execution": "host"
+    },
+    {
+      "name": "fscan",
+      "purpose": "内网综合扫描：端口/服务/弱口令一把梭",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/fscan",
+      "env": "",
+      "category": "arsenal",
+      "execution": "host"
+    },
+    {
+      "name": "impacket",
+      "purpose": "Windows 协议工具集（psexec/wmiexec/secretsdump 等，Python venv；目录条目只查存在性）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/impacket",
+      "env": "",
+      "category": "arsenal",
+      "execution": "resource"
+    },
+    {
+      "name": "mimikatz",
+      "purpose": "Windows 凭据提取（目标侧投递执行）",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/mimikatz.exe",
+      "env": "",
+      "category": "arsenal",
+      "execution": "target"
+    },
+    {
+      "name": "pypykatz",
+      "purpose": "Python 版 Windows 凭据提取（离线解析 LSASS dump；venv 入口符号链接）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/pypykatz",
+      "env": "",
+      "category": "arsenal",
+      "execution": "host"
+    },
+    {
+      "name": "laZagne",
+      "purpose": "本机保存密码批量提取（浏览器/邮件/WiFi 等，目标侧投递执行）",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/laZagne.exe",
+      "env": "",
+      "category": "arsenal",
+      "execution": "target"
+    },
+    {
+      "name": "ligolo-agent",
+      "purpose": "ligolo-ng 反向隧道 agent（目标侧运行，TUN 组网）",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/ligolo-agent",
+      "env": "",
+      "category": "arsenal",
+      "execution": "target"
+    },
+    {
+      "name": "ligolo-proxy",
+      "purpose": "ligolo-ng 反向隧道 proxy（攻击机侧运行，TUN 组网）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/ligolo-proxy",
+      "env": "",
+      "category": "arsenal",
+      "execution": "host"
+    },
+    {
+      "name": "peass",
+      "purpose": "权限提升枚举脚本集（linpeas/winpeas，目录条目）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/peass",
+      "env": "",
+      "category": "arsenal",
+      "execution": "resource"
+    },
+    {
+      "name": "nxc",
+      "purpose": "NetExec：SMB/WinRM 等协议执行与口令喷洒（原 CrackMapExec；venv 入口符号链接）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/nxc",
+      "env": "",
+      "category": "arsenal",
+      "execution": "host"
+    },
+    {
+      "name": "penelope",
+      "purpose": "反弹 shell handler（期 5 reverse_listen 受管进程，Python）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/penelope.py",
+      "env": "",
+      "category": "arsenal",
+      "execution": "host"
+    },
+    {
+      "name": "wordlists",
+      "purpose": "常用字典目录：dir-common-10769.txt（目录/文件爆破）、subdomain-20024.txt（子域枚举）、top_100.txt（端口）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/wordlists",
+      "env": "ARTEX_WORDLISTS_DIR",
+      "category": "arsenal",
+      "execution": "resource"
+    },
+    {
+      "name": "dirsearch",
+      "purpose": "Python 目录/文件爆破（tools/dirsearch/dirsearch.py，需 Python 解释器）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/dirsearch",
+      "env": "ARTEX_DIRSEARCH_DIR",
+      "category": "arsenal",
+      "execution": "resource"
+    },
+    {
+      "name": "oneforall",
+      "purpose": "OneForAll 子域收集（Python，内置 thirdparty/massdns 的 Windows 版；API key 均为空占位，需自行在 config/api.py 填）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/oneforall",
+      "env": "ARTEX_ONEFORALL_DIR",
+      "category": "arsenal",
+      "execution": "resource"
+    },
+    {
+      "name": "gospider",
+      "purpose": "轻量爬虫：URL/JS 收集，recon-pipeline 的爬站环节",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/gospider.exe",
+      "env": "",
+      "category": "recon",
+      "execution": "host"
+    },
+    {
+      "name": "frpc",
+      "purpose": "frp 隧道客户端（目标侧/内网侧）",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/frpc.exe",
+      "env": "",
+      "category": "tunnel",
+      "execution": "target"
+    },
+    {
+      "name": "frps",
+      "purpose": "frp 隧道服务端（自有 VPS 侧）",
+      "version": "",
+      "platform": "any",
+      "sha256": "",
+      "path": "tools/frps.exe",
+      "env": "",
+      "category": "tunnel",
+      "execution": "host"
+    }
+  ]
+}

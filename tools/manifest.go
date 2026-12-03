@@ -10,6 +10,7 @@
 package tools
 
 import (
+	"context"
 	"crypto/sha256"
 	"debug/elf"
 	"debug/macho"
@@ -17,6 +18,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -86,9 +88,17 @@ func ManifestPathForData(dataDir string) string {
 
 // Load 读取并解析清单文件。文件缺失时返回的 error 满足 os.IsNotExist。
 func Load(path string) (*Manifest, error) {
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, (2<<20)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > 2<<20 {
+		return nil, fmt.Errorf("tool manifest exceeds 2 MiB")
 	}
 	var m Manifest
 	if err := json.Unmarshal(b, &m); err != nil {
@@ -125,26 +135,38 @@ type CheckResult struct {
 // 目录；条目带 env 且环境变量已设置时优先用环境变量指定的路径（与 tunnel 子系统
 // 的解析顺序一致）。目录条目只做存在性检查（无法对目录算单哈希）。
 func Check(m *Manifest, dataDir string) []CheckResult {
+	return CheckContext(context.Background(), m, dataDir)
+}
+
+// CheckContext bounds inventory hashing without executing any listed command.
+func CheckContext(ctx context.Context, m *Manifest, dataDir string) []CheckResult {
 	if m == nil {
 		return nil
 	}
 	out := make([]CheckResult, 0, len(m.Tools))
 	for _, e := range m.Tools {
+		if ctx.Err() != nil {
+			break
+		}
 		// Target resources belong to the target platform, not the machine running
 		// ARTEX. Check all declared variants without selecting by host OS.
 		if IsTargetArtifact(e) && len(e.Variants) > 0 {
 			for _, v := range e.Variants {
-				out = append(out, CheckEntry(applyVariant(e, v), dataDir))
+				out = append(out, CheckEntryContext(ctx, applyVariant(e, v), dataDir))
 			}
 			continue
 		}
-		out = append(out, CheckEntry(e, dataDir))
+		out = append(out, CheckEntryContext(ctx, e, dataDir))
 	}
 	return out
 }
 
 // CheckEntry 校验单个清单条目（见 Check)。
-func CheckEntry(e Entry, dataDir string) (r CheckResult) {
+func CheckEntry(e Entry, dataDir string) CheckResult {
+	return CheckEntryContext(context.Background(), e, dataDir)
+}
+
+func CheckEntryContext(ctx context.Context, e Entry, dataDir string) (r CheckResult) {
 	host := runtime.GOOS + "/" + runtime.GOARCH
 	selectionWarning := ""
 	if len(e.Variants) > 0 {
@@ -164,7 +186,7 @@ func CheckEntry(e Entry, dataDir string) (r CheckResult) {
 		}
 	}
 	r = CheckResult{Entry: e, Status: StatusMissing, PlatformWarning: selectionWarning}
-	defer func() { checkResolvedEntry(&r, dataDir, host) }()
+	defer func() { checkResolvedEntry(ctx, &r, dataDir, host) }()
 	p := ""
 	if e.Env != "" {
 		p = strings.TrimSpace(os.Getenv(e.Env))
@@ -219,7 +241,7 @@ func CheckEntry(e Entry, dataDir string) (r CheckResult) {
 	if st.IsDir() || want == "" {
 		return r
 	}
-	sum, err := fileSHA256(p)
+	sum, err := fileSHA256Context(ctx, p)
 	if err != nil {
 		r.Status = StatusMissing
 		return r // 存在但不可读按缺失算，运行时会有更明确的报错
@@ -236,7 +258,7 @@ func CheckEntry(e Entry, dataDir string) (r CheckResult) {
 // checkResolvedEntry pins a real command independently of its launcher shim.
 // Python commands may be plain source files, while native commands also have
 // their headers checked. No supplied command is executed by this check.
-func checkResolvedEntry(r *CheckResult, dataDir, host string) {
+func checkResolvedEntry(ctx context.Context, r *CheckResult, dataDir, host string) {
 	e := r.Entry
 	if e.ResolvedExecutable == "" && e.ResolvedSHA256 == "" {
 		return // legacy entries do not claim an underlying-command pin
@@ -282,7 +304,7 @@ func checkResolvedEntry(r *CheckResult, dataDir, host string) {
 		fail(StatusUnpinned, "底层入口未钉 sha256："+p)
 		return
 	}
-	sum, err := fileSHA256(p)
+	sum, err := fileSHA256Context(ctx, p)
 	if err != nil {
 		fail(StatusMissing, "底层入口不可读取："+p)
 		return
@@ -442,13 +464,29 @@ func InspectExecutablePlatform(path string) string {
 
 // fileSHA256 算文件的 sha256（与 tunnel/deploy.go 里的供应链自检同一口径）。
 func fileSHA256(path string) (string, error) {
+	return fileSHA256Context(context.Background(), path)
+}
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
+func fileSHA256Context(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, contextReader{ctx: ctx, r: f}); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil

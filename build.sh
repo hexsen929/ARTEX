@@ -202,6 +202,7 @@ package_binary() {
   # skills; neither is executed or imported when the application starts.
   mkdir -p "$package_root/packaging" "$package_root/scripts"
   cp -R packaging/local-capabilities "$package_root/packaging/"
+  cp packaging/tools-manifest.json "$package_root/packaging/"
   cp scripts/import_capabilities.py scripts/import_offline_resources.py "$package_root/scripts/"
   cp config.example.json "$package_root/"
   if [ -f README.md ]; then cp README.md "$package_root/"; fi

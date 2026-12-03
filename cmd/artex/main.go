@@ -88,6 +88,11 @@ func main() {
 	// Started as the Bash shim or as an MCP drop command: drop the identity and exec
 	// the real program. It returns only for an ordinary start.
 	server.RunExecShimIfRequested(os.Args)
+	// Read-only commands and malformed invocations must never reach update
+	// bootstrap, environment sealing, key creation, migrations or listeners.
+	if handled, code := runEarlyCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	// A staged binary is verified and swapped before any listener, database, or
 	// child process is created. ExitRestart is handled by start.sh.
 	if action, state := selfupdate.Bootstrap(); action == selfupdate.Restart {
@@ -128,6 +133,10 @@ func run() int {
 		devNoIsolation = flag.Bool(server.DevNoIsolationFlag, false, "DEVELOPMENT ONLY: on Linux as root, start even when the agent isolation self-test fails; agent processes and file tools may then read the server's keys, config and database credentials")
 	)
 	flag.Parse()
+	if flag.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "unexpected positional arguments; use artex doctor or -help")
+		return 2
+	}
 
 	// hand the build version and source revision to the server package so
 	// GET /api/health can report them to the frontend top bar.

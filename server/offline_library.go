@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Autumn-27/artex/cvecorpus"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -80,7 +81,7 @@ func (s *Server) registerOfflineRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/offline/status", s.offlineStatus)
 	mux.HandleFunc("GET /api/offline/search", s.offlineSearch)
 	mux.HandleFunc("GET /api/offline/document", s.offlineDocument)
-	mux.HandleFunc("GET /api/cve/search", s.offlineCVE)
+	s.registerCVERoutes(mux)
 }
 func (s *Server) offlineStatus(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"cve_available": false, "corpus_available": false, "knowledge_available": false, "notice": "Offline source claims, not current-target verification; no imported scripts are executed"}
@@ -97,6 +98,13 @@ func (s *Server) offlineStatus(w http.ResponseWriter, r *http.Request) {
 			out[item.key+"_count"] = count
 		}
 		d.Close()
+	}
+	// The managed copy supersedes the offline snapshot after synchronization.
+	if path, _, err := s.existingCVEPath(); err == nil {
+		if stats, err := cvecorpus.Stats(ctx, path); err == nil {
+			out["cve_available"] = true
+			out["cve_count"] = stats.Total
+		}
 	}
 	var manifest map[string]any
 	if f, err := os.Open(filepath.Join(s.offlineRoot(), "manifest.json")); err == nil {
@@ -123,44 +131,45 @@ func (s *Server) searchOffline(ctx context.Context, q string, cve bool) ([]map[s
 	if q == "" || len(q) > 1000 {
 		return nil, fmt.Errorf("query must contain 1–1000 bytes")
 	}
+	if cve {
+		path, _, err := s.existingCVEPath()
+		if err != nil {
+			return nil, err
+		}
+		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		entries, err := cvecorpus.Search(bounded, path, cvecorpus.Options{Query: q, Limit: 50})
+		if err != nil {
+			return nil, err
+		}
+		out := []map[string]any{}
+		for _, entry := range entries {
+			refs, _ := json.Marshal(entry.Refs)
+			out = append(out, map[string]any{"id": entry.ID, "year": strconv.Itoa(entry.Year), "vendor": entry.Vendor, "products": entry.Products, "published": entry.Published, "description": entry.Description, "refs": string(refs)})
+		}
+		return out, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	file := "catalog.db"
-	if cve {
-		file = "redteam/cve.db"
-	}
-	d, err := s.offlineDB(file)
+	d, err := s.offlineDB("catalog.db")
 	if err != nil {
 		return nil, fmt.Errorf("offline corpus not installed")
 	}
 	defer d.Close()
-	var rows *sql.Rows
-	if cve {
-		rows, err = d.QueryContext(ctx, `SELECT c.id,c.year,c.vendor,c.products,c.published,c.desc,c.refs FROM cve c JOIN cve_fts f ON f.rowid=c.rowid WHERE cve_fts MATCH ? ORDER BY rank LIMIT 50`, offlineFTS(q))
-	} else {
-		query, args := offlineCorpusQuery(q)
-		rows, err = d.QueryContext(ctx, query, args...)
-	}
+	query, args := offlineCorpusQuery(q)
+	rows, err := d.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []map[string]any{}
 	for rows.Next() {
-		if cve {
-			var id, year, vendor, products, published, desc, refs sql.NullString
-			if err = rows.Scan(&id, &year, &vendor, &products, &published, &desc, &refs); err != nil {
-				return nil, err
-			}
-			out = append(out, map[string]any{"id": id.String, "year": year.String, "vendor": vendor.String, "products": products.String, "published": published.String, "description": desc.String, "refs": refs.String})
-		} else {
-			var id int64
-			var path, title, snippet string
-			if err = rows.Scan(&id, &path, &title, &snippet); err != nil {
-				return nil, err
-			}
-			out = append(out, map[string]any{"id": id, "path": path, "title": title, "snippet": snippet})
+		var id int64
+		var path, title, snippet string
+		if err = rows.Scan(&id, &path, &title, &snippet); err != nil {
+			return nil, err
 		}
+		out = append(out, map[string]any{"id": id, "path": path, "title": title, "snippet": snippet})
 	}
 	return out, rows.Err()
 }
