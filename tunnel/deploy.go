@@ -41,6 +41,7 @@ const (
 type Manager struct {
 	store            *db.TunnelStore
 	stage            *stage.Manager
+	prepareSession   func(context.Context, int64, int64) (context.Context, error)
 	sessions         *session.Registry
 	chiselPath       string // 空 = 二进制缺失，Deploy 返回明确错误
 	chiselTargetsDir string // 目标侧按 OS/arch 分开存放，绝不复用本机文件
@@ -62,6 +63,7 @@ type Manager struct {
 type Options struct {
 	Store            *db.TunnelStore
 	Stage            *stage.Manager
+	PrepareSession   func(context.Context, int64, int64) (context.Context, error)
 	Sessions         *session.Registry
 	ChiselPath       string // ARTEX_CHISEL_PATH 或 data/tools/chisel；不存在时 Deploy 明确报错
 	ChiselTargetsDir string // ARTEX_CHISEL_TARGETS_DIR 或 data/tools/targets
@@ -84,7 +86,7 @@ func NewManager(o Options) (*Manager, error) {
 		return nil, err
 	}
 	m := &Manager{
-		store: o.Store, stage: o.Stage, sessions: o.Sessions,
+		store: o.Store, stage: o.Stage, sessions: o.Sessions, prepareSession: o.PrepareSession,
 		chiselPath: o.ChiselPath, dataDir: dir,
 		chiselTargetsDir: o.ChiselTargetsDir, chiselTargetPath: o.ChiselTargetPath,
 		suo5Path: o.Suo5Path, suo5PayloadsDir: o.Suo5PayloadsDir,
@@ -194,7 +196,7 @@ func (m *Manager) Deploy(ctx context.Context, p *Plan) (*db.TunnelRecord, error)
 	if p.Kind == KindSocks && p.SocksPort <= 0 || p.Kind == KindPortfwd && p.LocalPort <= 0 {
 		return nil, fmt.Errorf("计划缺收入口端口（socks_port/local_port)")
 	}
-	sess, ok := m.sessions.Get(p.ViaSessionID)
+	sess, ok := m.planSession(p)
 	if !ok {
 		return nil, fmt.Errorf("会话 %d 不在注册表，无法部署", p.ViaSessionID)
 	}
@@ -235,6 +237,10 @@ func (m *Manager) notifyState(taskID int64) {
 
 // deployInto 按层推进，每层成功即把台账参数落库（进程台账逐层补齐）。
 func (m *Manager) deployInto(ctx context.Context, id int64, sess session.Session, p *Plan, client chiselClientBinary) error {
+	ctx, err := m.preparePlanContext(ctx, p)
+	if err != nil {
+		return fmt.Errorf("会话目标授权失败: %w", err)
+	}
 	// 层 1：平台侧 chisel server(authfile 0600,auth 不进命令行）。
 	if err := os.WriteFile(p.AuthFile, []byte(p.AuthfileContent()), 0o600); err != nil {
 		return fmt.Errorf("层 server_process: authfile 写入失败: %w", err)

@@ -121,13 +121,29 @@ func (s *Server) startupProbeStale(recs []*db.SessionRecord) {
 		}
 		probed++
 		wg.Add(1)
-		go func(id int64, sess session.Session) {
+		go func(rec *db.SessionRecord, sess session.Session) {
+			id := rec.ID
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			pctx, pcancel := context.WithTimeout(ctx, startupProbePerTimeout)
-			err := sess.Test(pctx)
+			defer pcancel()
+			pctx, err := s.sessionTargetContext(pctx, rec.CreatedByTask, 0)
+			if err == nil {
+				_, err = s.sessionRoECheck(pctx, rec.URL)
+			}
+			if err != nil {
+				// A revoked/blocked target is an authorization outcome, not a
+				// failed liveness probe. Preserve the recorded session status.
+				log.Printf("[session] 启动探活：会话 %d 暂不获准探测: %v", id, err)
+				return
+			}
+			err = sess.Test(pctx)
 			pcancel()
+			if sessionAuthorizationFailed(err) {
+				log.Printf("[session] 启动探活：会话 %d 目标复核未通过: %v", id, err)
+				return
+			}
 			// 状态落库用独立短 ctx：探活 ctx 可能已随预算/超时取消，标死必须落库。
 			dctx, dcancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer dcancel()
@@ -141,22 +157,13 @@ func (s *Server) startupProbeStale(recs []*db.SessionRecord) {
 			_ = s.sessStore.UpdateStatus(dctx, id, db.SessionAlive)
 			s.sessStore.Touch(dctx, id)
 			aliveN.Add(1)
-		}(rec.ID, sess)
+		}(rec, sess)
 	}
 	wg.Wait()
 	if probed > 0 {
 		log.Printf("[session] 启动探活：%d 活 %d 死（共探 %d 条陈旧会话）",
 			aliveN.Load(), deadN.Load(), probed)
 	}
-}
-
-// sessionRoECheck 在登记会话前校验目标 URL 的 host 是否在本任务 RoE 范围内：
-// strict 拦截、warn 告警放行、范围未登记/范围内直接放行。返回告警文本（可空）
-// 与拦截错误（可空）。非任务运行（无 task scope 可查）按未登记范围放行。
-func (s *Server) sessionRoECheck(ctx context.Context, rawURL string) (string, error) {
-	// BaaRai's target gate/intercept layer is authoritative for scope. Keep this
-	// compatibility hook so session tools do not create a second RoE policy.
-	return "", nil
 }
 
 // --- host 工具（默认绑 worker;seed 进 tools 表，按 agent 过滤） ---
@@ -176,6 +183,7 @@ func (s *Server) sessionTools() []actool.CoreTool {
 		s.sessionExecTool(),
 		s.sessionReadTool(),
 		s.sessionWriteTool(),
+		s.sessionHandoffTool(),
 		s.generateWebshellTool(), // 自研加密马生成(phpenc/jspenc)
 	}
 }
@@ -213,6 +221,10 @@ func (s *Server) registerSessionTool() actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 			defer done()
+			ctx, err = s.sessionTargetContext(ctx, agent.RunInfoFrom(ctx).TaskID, sessionTargetWait)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
 			var a struct {
 				URL      string `json:"url"`
 				Password string `json:"password"`
@@ -540,6 +552,19 @@ func (s *Server) lookupSession(id int64) (session.Session, error) {
 // lookupTaskSession enforces explicit remote-control ownership. Read-only
 // blackboard inheritance alone never grants access to a parent session.
 func (s *Server) lookupTaskSession(ctx context.Context, id int64) (session.Session, error) {
+	if _, err := s.taskSessionContext(ctx, id); err != nil {
+		return nil, err
+	}
+	sess, err := s.lookupSession(id)
+	if err != nil {
+		return nil, err
+	}
+	return &targetCheckedSession{Session: sess, prepare: func(ctx context.Context) (context.Context, error) {
+		return s.taskSessionContext(ctx, id)
+	}}, nil
+}
+
+func (s *Server) taskSessionContext(ctx context.Context, id int64) (context.Context, error) {
 	ri := agent.RunInfoFrom(ctx)
 	binding, bound := ctx.Value(remoteBindingContextKey{}).(*remoteConversation)
 	if bound && binding != nil && binding.Kind == "webshell" && (binding.ResourceID != id || binding.TaskID.Int64 != ri.TaskID) {
@@ -568,10 +593,14 @@ func (s *Server) lookupTaskSession(ctx context.Context, id int64) (session.Sessi
 	if globalBound && rec.CreatedByTask != 0 {
 		return nil, fmt.Errorf("会话 %d 已不再是手工全局会话", id)
 	}
+	ctx, err = s.sessionTargetContext(ctx, ri.TaskID, sessionTargetWait)
+	if err != nil {
+		return nil, err
+	}
 	if _, err = s.sessionRoECheck(ctx, rec.URL); err != nil {
 		return nil, err
 	}
-	return s.lookupSession(id)
+	return ctx, nil
 }
 
 // truncateOutput 截断超长输出并标注。

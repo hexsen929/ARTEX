@@ -200,7 +200,7 @@ func (m *Manager) deploySuo5(ctx context.Context, p *Plan) (*db.TunnelRecord, er
 	if p.SocksPort <= 0 {
 		return nil, fmt.Errorf("计划缺 socks 入口端口（socks_port)")
 	}
-	sess, ok := m.sessions.Get(p.ViaSessionID)
+	sess, ok := m.planSession(p)
 	if !ok {
 		return nil, fmt.Errorf("会话 %d 不在注册表，无法部署", p.ViaSessionID)
 	}
@@ -229,6 +229,10 @@ func (m *Manager) deploySuo5(ctx context.Context, p *Plan) (*db.TunnelRecord, er
 
 // deploySuo5Into 按层推进，每层成功即落台账（供断链重拉）。
 func (m *Manager) deploySuo5Into(ctx context.Context, id int64, sess session.Session, p *Plan) error {
+	ctx, err := m.preparePlanContext(ctx, p)
+	if err != nil {
+		return fmt.Errorf("会话目标授权失败: %w", err)
+	}
 	// 层 1：目标侧定位 webshell 所在目录（会话 cwd 即马的目录）并以随机名写入
 	// payload(session.WriteFile 内部二进制安全分块）。
 	data, err := os.ReadFile(filepath.Join(m.suo5PayloadsDir, p.PayloadFile))
@@ -331,10 +335,7 @@ func (m *Manager) removePayload(ctx context.Context, sess session.Session, p *Pl
 }
 
 // directHTTP 是平台直连 HTTP 客户端（不经环境代理——目标是内网直连地址）。
-var directHTTP = &http.Client{
-	Timeout:   10 * time.Second,
-	Transport: &http.Transport{Proxy: nil},
-}
+var directHTTP = session.DirectHTTPClient(10 * time.Second)
 
 // probePayloadURL 平台直连 GET payload URL：可达且非 404 即过。
 func probePayloadURL(ctx context.Context, rawURL string) error {

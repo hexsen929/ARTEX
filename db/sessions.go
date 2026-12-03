@@ -223,6 +223,47 @@ RETURNING session_id`, taskID, sessionID).Scan(&session)
 	return err
 }
 
+// BindTaskFromOwner is the agent-facing handoff. A receiving task cannot
+// re-delegate its grant, and data inheritance alone never creates a grant.
+// The child/source relationship is required in addition to explicit handoff.
+func (s *SessionStore) BindTaskFromOwner(ctx context.Context, sessionID, ownerTaskID, taskID int64) error {
+	if sessionID <= 0 || ownerTaskID <= 0 || taskID <= 0 || ownerTaskID == taskID {
+		return fmt.Errorf("移交需要会话、创建任务和不同的接收任务")
+	}
+	var id int64
+	err := s.d.QueryRowContext(ctx, `INSERT INTO task_session_bindings(task_id,session_id)
+SELECT child.id,s.id FROM sessions s
+JOIN tasks owner ON owner.id=s.created_by_task AND owner.deleted_at IS NULL
+JOIN tasks child ON child.id=$3 AND child.deleted_at IS NULL
+WHERE s.id=$1 AND owner.id=$2 AND (child.parent_ref=owner.id::text OR EXISTS(
+SELECT 1 FROM task_relations r WHERE r.task_id=child.id AND r.source_task_id=owner.id))
+ON CONFLICT(task_id,session_id) DO UPDATE SET session_id=EXCLUDED.session_id
+RETURNING session_id`, sessionID, ownerTaskID, taskID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("只有会话创建任务可显式移交给其存活子任务或直接引用任务")
+	}
+	return err
+}
+
+func (s *SessionStore) BoundTaskIDs(ctx context.Context, sessionID int64) ([]int64, error) {
+	rows, err := s.d.QueryContext(ctx, `SELECT b.task_id FROM task_session_bindings b
+JOIN tasks t ON t.id=b.task_id AND t.deleted_at IS NULL
+WHERE b.session_id=$1 ORDER BY b.task_id`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // UnbindTask revokes only an explicit grant to a live task. It neither closes
 // the shared session nor changes its creating task or another task's grant.
 func (s *SessionStore) UnbindTask(ctx context.Context, taskID, sessionID int64) (bool, error) {

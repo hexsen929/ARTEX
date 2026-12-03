@@ -26,6 +26,9 @@ func (s *Server) registerFootholdRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sessions/{id}/read", s.footholdReadSession)
 	mux.HandleFunc("POST /api/sessions/{id}/write", s.footholdWriteSession)
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.footholdDeleteSession)
+	mux.HandleFunc("GET /api/sessions/{id}/handoff", s.footholdSessionHandoffs)
+	mux.HandleFunc("POST /api/sessions/{id}/handoff", s.footholdHandoffSession)
+	mux.HandleFunc("DELETE /api/sessions/{id}/handoff/{task}", s.footholdRevokeHandoff)
 	mux.HandleFunc("GET /api/tunnels", s.footholdListTunnels)
 	mux.HandleFunc("POST /api/tunnels/{id}/teardown", s.footholdTeardownTunnel)
 	mux.HandleFunc("GET /api/intranet/topology", s.intranetWorkspaceTopology)
@@ -137,7 +140,34 @@ func (s *Server) footholdSession(r *http.Request) (int64, session.Session, func(
 		done()
 		return 0, nil, nil, fmt.Errorf("会话不在注册表中")
 	}
-	return id, sess, done, nil
+	return id, &targetCheckedSession{Session: sess, prepare: func(ctx context.Context) (context.Context, error) {
+		request := r.WithContext(ctx)
+		if err := s.intranetSessionScope(request, id); err != nil {
+			return nil, err
+		}
+		rec, err := s.sessStore.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if rec == nil {
+			return nil, fmt.Errorf("会话已不存在")
+		}
+		taskID, _, err := parseIntranetScope(request, false)
+		if err != nil {
+			return nil, err
+		}
+		if taskID == 0 {
+			taskID = rec.CreatedByTask
+		}
+		ctx, err = s.sessionTargetContext(ctx, taskID, 0)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = s.sessionRoECheck(ctx, rec.URL); err != nil {
+			return nil, err
+		}
+		return ctx, nil
+	}}, done, nil
 }
 
 func (s *Server) footholdProbeSession(w http.ResponseWriter, r *http.Request) {
@@ -158,6 +188,10 @@ func (s *Server) footholdProbeSession(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	if err := sess.Test(ctx); err != nil {
+		if sessionAuthorizationFailed(err) {
+			writeErr(w, 403, err.Error())
+			return
+		}
 		_ = s.sessStore.UpdateStatus(context.Background(), id, db.SessionDead)
 		writeErr(w, 502, err.Error())
 		return

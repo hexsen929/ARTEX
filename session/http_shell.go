@@ -96,10 +96,9 @@ func DirectHTTPClient(timeout time.Duration) *http.Client {
 		timeout = defaultHTTPTimeout
 	}
 	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy: nil, // 不用 http.ProxyFromEnvironment:目标请求必须直连
-		},
+		Timeout:       timeout,
+		Transport:     newTargetHTTPTransport(),
+		CheckRedirect: sessionRedirectCheck,
 	}
 }
 

@@ -20,6 +20,8 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
+	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/tunnel"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -47,6 +49,7 @@ func (s *Server) initTunnels(dataDir string) {
 		Store:            db.NewTunnelStore(s.m.pg),
 		Stage:            s.stage,
 		Sessions:         s.sessReg,
+		PrepareSession:   s.prepareTunnelSession,
 		ChiselPath:       chiselPath,
 		ChiselTargetsDir: strings.TrimSpace(os.Getenv("ARTEX_CHISEL_TARGETS_DIR")),
 		ChiselTargetPath: strings.TrimSpace(os.Getenv("ARTEX_CHISEL_TARGET_PATH")),
@@ -81,11 +84,12 @@ func (s *Server) callbackHost() (string, error) {
 	return config.CallbackHostname(callback.Address)
 }
 
-// roeCheckHost 校验目标 host 是否在本任务 RoE 范围内（与 register_session 同一套：
-// strict 拦截、warn 告警放行、fail-open)。返回告警文本与拦截错误。
+// roeCheckHost applies the native target gate to the resolved port-forward
+// destination, including its port. It does not add a separate RoE policy.
 func (s *Server) roeCheckHost(ctx context.Context, host string) (string, error) {
-	// Target authorization remains enforced by the native intercept/target-gate
-	// layer. Do not add a second, divergent scope policy here.
+	if res := intercept.GateRenderedURL(ctx, "tunnel_target", "tcp://"+host); res.Code != "" {
+		return "", fmt.Errorf("%s", guard.TargetBlockMessage(res))
+	}
 	return "", nil
 }
 
@@ -188,6 +192,10 @@ func (s *Server) tunnelProbeTool() actool.CoreTool {
 				ICMP      bool  `json:"icmp"`
 			}
 			_ = json.Unmarshal(in, &a)
+			ctx, err := s.sessionTargetContext(ctx, agent.RunInfoFrom(ctx).TaskID, sessionTargetWait)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
 			sess, err := s.lookupTaskSession(ctx, a.SessionID)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -245,6 +253,10 @@ func (s *Server) tunnelDeployTool() actool.CoreTool {
 				Adapter   string `json:"adapter"`
 			}
 			_ = json.Unmarshal(in, &a)
+			ctx, err := s.sessionTargetContext(ctx, agent.RunInfoFrom(ctx).TaskID, sessionTargetWait)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
 			sess, err := s.lookupTaskSession(ctx, a.SessionID)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -333,7 +345,7 @@ func (s *Server) tunnelDeployTool() actool.CoreTool {
 					if perr != nil || port <= 0 {
 						return actool.Errorf("target 端口非法： " + portStr), nil
 					}
-					warn, roeErr := s.roeCheckHost(ctx, host)
+					warn, roeErr := s.roeCheckHost(ctx, net.JoinHostPort(host, portStr))
 					if roeErr != nil {
 						return actool.Errorf(roeErr.Error()), nil
 					}

@@ -73,10 +73,16 @@ func (m *Manager) healthRound(ctx context.Context, decisive bool, retry map[int6
 			m.notifyState(rec.TaskID)
 			continue
 		}
+		p.TaskID, p.ViaSessionID = rec.TaskID, rec.ViaSessionID
 		if rec.State == db.TunnelAlive {
 			err = m.checkAlive(&p)
 			if err == nil && decisive {
-				err = m.checkDecisive(&p)
+				if m.prepareSession != nil {
+					_, err = m.prepareSession(ctx, p.TaskID, p.ViaSessionID)
+				}
+				if err == nil {
+					err = m.checkDecisive(&p)
+				}
 			}
 			if err == nil {
 				continue
@@ -133,7 +139,7 @@ func (m *Manager) maybeRedeploy(ctx context.Context, id int64, p *Plan, retry ma
 	}
 	rs.count++
 	rs.nextAt = time.Now().Add(redeployBaseDelay << (rs.count - 1)) // 30s/60s/120s
-	sess, ok := m.sessions.Get(p.ViaSessionID)
+	sess, ok := m.planSession(p)
 	if !ok {
 		log.Printf("[tunnel] 隧道 %d 重拉失败：会话 %d 不在注册表", id, p.ViaSessionID)
 		return
@@ -197,10 +203,11 @@ func (m *Manager) Teardown(ctx context.Context, id int64) error {
 	}
 	var p Plan
 	_ = json.Unmarshal(rec.DeployParams, &p)
+	p.TaskID, p.ViaSessionID = rec.TaskID, rec.ViaSessionID
 	if p.Adapter == AdapterSuo5 {
 		// suo5：删目标 payload + 杀平台 CLI（无目标侧进程可杀）。
 		if p.PayloadPath != "" {
-			if sess, ok := m.sessions.Get(p.ViaSessionID); ok {
+			if sess, ok := m.planSession(&p); ok {
 				m.removePayload(ctx, sess, &p)
 			} else {
 				log.Printf("[tunnel] Teardown: 会话 %d 不在注册表，目标 payload %s 无法经会话清理", p.ViaSessionID, p.PayloadPath)
@@ -212,7 +219,7 @@ func (m *Manager) Teardown(ctx context.Context, id int64) error {
 		return err
 	}
 	if p.RemotePID > 0 {
-		if sess, ok := m.sessions.Get(p.ViaSessionID); ok {
+		if sess, ok := m.planSession(&p); ok {
 			m.killRemote(ctx, sess, &p)
 			if p.RemoteDir != "" {
 				_, _, _ = sess.Exec(ctx, "rm -rf "+p.RemoteDir, probeTimeout)
