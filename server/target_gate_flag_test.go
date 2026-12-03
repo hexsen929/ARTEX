@@ -395,7 +395,7 @@ func TestTriggeredConversationInheritsGate(t *testing.T) {
 	// takes the next run with the merge mode under test and runs it as the pump would.
 	trigger := func(t *testing.T, mode string, taskIDs ...int64) *db.Conversation {
 		t.Helper()
-		key := fmt.Sprintf("gate-trigger-%d", time.Now().UnixNano())
+		key := fmt.Sprintf("gate_trigger_%d", time.Now().UnixNano())
 		if _, err := g.m.pg.CreateAgent(key, "synthetic gate trigger", "fixture role for a persisted task association"); err != nil {
 			t.Fatal(err)
 		}
