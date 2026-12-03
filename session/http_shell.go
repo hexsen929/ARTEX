@@ -192,6 +192,12 @@ type Secret struct {
 	Variant  string       `json:"variant,omitempty"`
 	Platform string       `json:"platform,omitempty"`
 	Funcs    []string     `json:"funcs,omitempty"`
+	// Legacy connection options were stored at the top level. New exports use
+	// http_options; a present nested object is authoritative, including empties.
+	Method   string `json:"method,omitempty"`
+	CmdParam string `json:"cmd_param,omitempty"`
+	Encoding string `json:"encoding,omitempty"`
+	TargetOS string `json:"target_os,omitempty"`
 	// disable_functions 指纹与绕过登记（复盘 R1：探测结果随 secret 落库，
 	// 比 sessions 表加列侵入小；恢复后免重探）。
 	DisableFunctions bool   `json:"disable_functions,omitempty"`
@@ -228,6 +234,10 @@ func (s *HTTPShell) Secret() Secret {
 func RestoreHTTPShell(id int64, sec Secret) (*HTTPShell, error) {
 	var s *HTTPShell
 	var err error
+	opts := HTTPOptions{Method: sec.Method, CommandParam: sec.CmdParam, Encoding: sec.Encoding, TargetOS: sec.TargetOS}
+	if sec.Options != nil {
+		opts = *sec.Options
+	}
 	if sec.Key != "" {
 		s, err = NewEncShell(sec.URL, sec.Lang, sec.Key)
 	} else {
@@ -236,14 +246,14 @@ func RestoreHTTPShell(id int64, sec Secret) (*HTTPShell, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sec.Options != nil {
-		if err := s.applyHTTPOptions(*sec.Options); err != nil {
-			return nil, err
-		}
+	if err := s.applyHTTPOptions(opts); err != nil {
+		return nil, err
 	}
 	s.id = id
 	s.SetVariant(sec.Variant)
-	s.SetPlatform(sec.Platform)
+	if strings.TrimSpace(opts.TargetOS) == "" {
+		s.SetPlatform(sec.Platform)
+	}
 	s.SetFuncs(sec.Funcs)
 	s.disableFuncs = sec.DisableFunctions
 	s.mailOK = sec.Mail
@@ -274,6 +284,12 @@ func (s *HTTPShell) postH(ctx context.Context, fields url.Values, timeout time.D
 	if s.enc != nil {
 		body, err := s.enc.exec(ctx, fields.Get(s.password), timeout)
 		return body, nil, err
+	}
+	// Callers always put the payload under the original password key. A
+	// command parameter selects the traditional two-field protocol; it does
+	// not rename or discard the authentication secret.
+	if s.httpOptions.CommandParam != "" {
+		fields = url.Values{"pass": {s.password}, s.httpOptions.CommandParam: {fields.Get(s.password)}}
 	}
 	if timeout <= 0 {
 		timeout = defaultHTTPTimeout

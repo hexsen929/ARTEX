@@ -3,10 +3,11 @@ package session
 import (
 	"context"
 	"fmt"
-	"golang.org/x/text/encoding/simplifiedchinese"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 type HTTPOptions struct {
@@ -16,32 +17,48 @@ type HTTPOptions struct {
 	TargetOS     string `json:"target_os,omitempty"`
 }
 
+func (o HTTPOptions) normalized() HTTPOptions {
+	o.Method = strings.ToUpper(strings.TrimSpace(o.Method))
+	o.CommandParam = strings.TrimSpace(o.CommandParam)
+	o.Encoding = strings.ToLower(strings.TrimSpace(o.Encoding))
+	o.TargetOS = strings.ToLower(strings.TrimSpace(o.TargetOS))
+	return o
+}
+
 func (o HTTPOptions) Validate() error {
-	m := strings.ToUpper(o.Method)
+	if strings.ContainsAny(o.CommandParam, "\x00\r\n") {
+		return fmt.Errorf("invalid command parameter")
+	}
+	o = o.normalized()
+	m := o.Method
 	if m != "" && m != "GET" && m != "POST" {
 		return fmt.Errorf("method must be GET or POST")
 	}
-	switch strings.ToLower(o.Encoding) {
+	switch o.Encoding {
 	case "", "auto", "utf-8", "utf8", "gbk", "gb18030":
 	default:
 		return fmt.Errorf("unsupported response encoding")
 	}
-	if len(o.CommandParam) > 200 || strings.ContainsAny(o.CommandParam, "\x00\r\n") {
+	if len(o.CommandParam) > 200 {
 		return fmt.Errorf("invalid command parameter")
+	}
+	if o.CommandParam == "pass" {
+		return fmt.Errorf("command parameter must differ from the authentication field pass")
+	}
+	if o.TargetOS != "" && o.TargetOS != "linux" && o.TargetOS != "windows" {
+		return fmt.Errorf("target_os must be linux or windows")
 	}
 	return nil
 }
 func (s *HTTPShell) applyHTTPOptions(o HTTPOptions) error {
-	if s.transport == "xor" && ((o.Method != "" && o.Method != "POST") || o.CommandParam != "") {
-		return fmt.Errorf("phpxor uses raw POST; command parameter overrides are not supported")
-	}
 	if err := o.Validate(); err != nil {
 		return err
 	}
-	s.httpOptions = o
-	if o.CommandParam != "" {
-		s.password = o.CommandParam
+	o = o.normalized()
+	if (s.transport == "xor" || s.enc != nil) && ((o.Method != "" && o.Method != "POST") || o.CommandParam != "") {
+		return fmt.Errorf("encrypted and phpxor sessions use raw POST; method and command parameter overrides are not supported")
 	}
+	s.httpOptions = o
 	if o.TargetOS != "" {
 		s.SetPlatform(o.TargetOS)
 	}
