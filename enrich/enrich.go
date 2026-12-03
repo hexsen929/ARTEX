@@ -254,16 +254,22 @@ func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) {
 		return
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // cap 1 MiB
+	body, bodyErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // cap 1 MiB
 	statusCode := resp.StatusCode
 	bodyLen := int64(len(body))
 	title := extractTitle(body)
-	_, _ = e.as.UpsertHTTPService(db.UpsertHTTPServiceReq{
+	assetID, upsertErr := e.as.UpsertHTTPService(db.UpsertHTTPServiceReq{
 		URL:           rawURL,
 		StatusCode:    &statusCode,
 		ContentLength: &bodyLen,
 		PageTitle:     title,
 	})
+	if upsertErr == nil && assetID > 0 {
+		assessment := passiveHTTPHoneypotAssessment(rawURL, resp, body, bodyErr, e.client.Transport)
+		if err := e.as.SaveHoneypotAssessment(ctx, assetID, "http_enrichment", assessment); err != nil {
+			slog.Warn("[honeypot] could not store passive HTTP assessment", "asset_id", assetID, "err", err)
+		}
+	}
 }
 
 func extractTitle(body []byte) string {

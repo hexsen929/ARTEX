@@ -1,0 +1,11 @@
+{
+  "_provenance": "Selected historical static patterns from the operator-supplied ARTEX-private snapshot. Scores are deliberately conservative heuristic weights, not the original uncalibrated confidence claims. Generic FTP-ready, Apache/MySQL-version, bad-packet and x.js-only signatures were omitted as insufficiently specific. No match confirms a honeypot.",
+  "signatures": [
+    {"name":"cowrie_historical_default_ssh","product":"Cowrie historical-default lookalike","score":0.3,"reference":"Source snapshot: cowrie/cowrie v2.6.1 etc/cowrie.cfg.dist ssh_version_string; an ordinary SSH server can share this banner.","match":{"banner_substr":"SSH-2.0-OpenSSH_6.0p1 Debian-4+deb7u2"}},
+    {"name":"opencanary_historical_default_ssh","product":"OpenCanary historical-default lookalike","score":0.25,"reference":"Source snapshot: thinkst/opencanary opencanary/data/settings.json ssh.banner; not a unique identifier.","match":{"banner_substr":"SSH-2.0-OpenSSH_5.1p1 Debian-4"}},
+    {"name":"kippo_historical_default_ssh","product":"Kippo historical-default lookalike","score":0.25,"reference":"Source snapshot: Srinivasa DTRAP2023 Table 10 historical SSH banner; not a unique identifier.","match":{"banner_substr":"SSH-2.0-OpenSSH_5.1p1 Debian-5"}},
+    {"name":"glastopf_historical_body_hint","product":"Glastopf historical-page lookalike","score":0.1,"reference":"Source snapshot: Srinivasa DTRAP2023 Table 13 historical body marker. This common text is a weak hint and requires independent review.","match":{"http_body_substr":"My Resource/"}},
+    {"name":"dionaea_historical_cert_subject","product":"Dionaea historical-certificate lookalike","score":0.5,"reference":"Source snapshot: Srinivasa DTRAP2023 Table 13 historical certificate subject. Origin certificate provenance is required; certificates can be reused or spoofed.","match":{"cert_subject_substr":"Nepenthes Development Team"}},
+    {"name":"dionaea_historical_cert_issuer","product":"Dionaea historical-certificate lookalike","score":0.5,"reference":"Source snapshot: historical issuer marker dionaea.carnivore.it. Origin certificate provenance is required; not proof of a honeypot.","match":{"cert_issuer_substr":"dionaea.carnivore.it"}}
+  ]
+}

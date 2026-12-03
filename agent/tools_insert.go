@@ -112,6 +112,13 @@ type assetInputItem struct {
 	Auth          []map[string]any `json:"auth"`
 	ServiceName   string           `json:"service_name"`
 	ServiceIP     string           `json:"service_ip"` // optional enrichment IP
+	// Optional already collected observations, used only for static classification.
+	// These raw fields are never persisted by the honeypot signal store.
+	Banner               *string `json:"banner"`
+	HTTPBody             *string `json:"http_body"`
+	TLSCertSubject       *string `json:"tls_cert_subject"`
+	TLSCertIssuer        *string `json:"tls_cert_issuer"`
+	TLSCertificateSource string  `json:"tls_certificate_source"`
 
 	// ---- service (other) ----
 	Port  int    `json:"port"`
@@ -218,8 +225,13 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 						"type":        "integer",
 						"description": "HTTP response body size in bytes (optional)",
 					},
-					"page_title":   str("page <title> content (optional)"),
-					"favicon_mmh3": str("favicon MMH3 hash (optional)"),
+					"page_title":             str("page <title> content (optional)"),
+					"favicon_mmh3":           str("favicon MMH3 hash (optional)"),
+					"banner":                 observationStringSchema("Already observed protocol banner or HTTP Server header; do not invent or fetch for this field", 8192),
+					"http_body":              observationStringSchema("Already collected HTTP response excerpt for static classification only; not persisted; omit if unknown", 65536),
+					"tls_cert_subject":       observationStringSchema("Already observed TLS certificate subject; omit if unknown", 8192),
+					"tls_cert_issuer":        observationStringSchema("Already observed TLS certificate issuer; omit if unknown", 8192),
+					"tls_certificate_source": map[string]any{"type": "string", "enum": []string{"origin_observed", "connection_peer", "unknown"}, "description": "Origin certificate provenance claimed by the reporting worker. A proxy/MITM peer certificate must be connection_peer and is excluded from origin matching."},
 					"technologies": map[string]any{
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
@@ -289,6 +301,10 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 			}
 
 			for i, item := range a.Assets {
+				if err := validateHoneypotInput(item); err != nil {
+					errs = append(errs, errEntry{Index: i, Error: err.Error()})
+					continue
+				}
 				// Asset gate: intercept before allow; a rejected asset is forbidden from
 				// insertion (skip the Upsert and subsequent side effects).
 				domains, ips, urls := assetInterceptCandidates(item)
@@ -389,6 +405,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					continue
 				}
 				results = append(results, result{Index: i, ID: id, Type: typ})
+				t.recordHoneypotObservation(ctx, id, item)
 				t.writes.Assets++
 				t.anchorOwner(id)
 				// Auto-completion is triggered only for an asset that was actually
