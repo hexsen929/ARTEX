@@ -443,22 +443,42 @@ func TestMigrationsRefuseOutOfOrderVersion(t *testing.T) {
 // Open adds the column, keeps every row live, and a second Open is a no-op.
 func TestLessonWithdrawnMigrationKeepsExistingEvidence(t *testing.T) {
 	dsn := scratchDSN(t, "lesson_withdrawn")
-	d, err := Open(dsn)
+	// Install only the historical migration prefix. Deleting newer ledger rows
+	// from a fully upgraded database leaves their tables behind and does not
+	// model an old installation (nor justify rerunning those migrations).
+	migrations, err := loadMigrations(migrationsFS())
 	if err != nil {
-		t.Fatalf("Open: %v", err)
+		t.Fatal(err)
+	}
+	pre12 := fstest.MapFS{}
+	for _, m := range migrations {
+		if m.version < 12 {
+			pre12[m.name] = &fstest.MapFile{Data: []byte(m.sql)}
+		}
+	}
+	d, err := openWithMigrations(dsn, pre12)
+	if err != nil {
+		t.Fatalf("Open before migration 0012: %v", err)
+	}
+	if applied := readApplied(t, d); len(applied) != 11 || applied[len(applied)-1].version != 11 {
+		t.Fatalf("historical fixture migrations = %+v, want versions 1..11", applied)
 	}
 	const migrationName = "0012_lesson_withdrawn.sql"
 	migrationSQL, err := fs.ReadFile(migrationsFS(), migrationName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The migration file alone adds the column to a table without it.
+	// schema.sql contains fresh-install defaults. Restore the old evidence shape
+	// as well, so both 0012's column addition and 0013's primary-key upgrade run
+	// over real legacy evidence when Open applies the remaining migrations.
 	for _, q := range []string{
 		`DROP INDEX IF EXISTS uq_rsi_lesson_evidence_live`,
-		`ALTER TABLE rsi_lesson_evidence DROP COLUMN withdrawn_at`,
+		`ALTER TABLE rsi_lesson_evidence DROP COLUMN withdrawn_at, DROP COLUMN id`,
+		`ALTER TABLE rsi_lesson_evidence ADD PRIMARY KEY(lesson_id,source_kind,source_id)`,
+		// Exercise 0012 directly too: Open's idempotent base schema also knows
+		// about withdrawn_at, so an Open-only assertion would miss its DDL.
 		string(migrationSQL),
 		`ALTER TABLE rsi_lesson_evidence DROP COLUMN withdrawn_at`,
-		`DELETE FROM schema_migrations WHERE version >= 12`,
 		`INSERT INTO rsi_lessons(dedupe_key,kind,cue,action,status)
 		 VALUES ('legacy-lesson','positive','xss','Confirmed xss: legacy','adopted')`,
 		`INSERT INTO rsi_lesson_evidence(lesson_id,source_kind,source_id,detail)
@@ -483,6 +503,12 @@ func TestLessonWithdrawnMigrationKeepsExistingEvidence(t *testing.T) {
 		}
 		if nullable != "YES" || dataType != "timestamp with time zone" || hasDefault {
 			t.Fatalf("withdrawn_at nullable=%s type=%s default=%v, want YES, timestamp with time zone, none", nullable, dataType, hasDefault)
+		}
+		var surrogatePrimaryKey bool
+		if err := d.QueryRow(`SELECT EXISTS(
+SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=c.conkey[1]
+WHERE c.conrelid='rsi_lesson_evidence'::regclass AND c.contype='p' AND cardinality(c.conkey)=1 AND a.attname='id')`).Scan(&surrogatePrimaryKey); err != nil || !surrogatePrimaryKey {
+			t.Fatalf("legacy evidence primary key was not upgraded: id_primary_key=%v err=%v", surrogatePrimaryKey, err)
 		}
 		var status string
 		var rows, live int

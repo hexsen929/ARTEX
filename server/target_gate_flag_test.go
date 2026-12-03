@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -379,7 +380,9 @@ func TestSpawnTaskSeesCallerScopeThroughHarness(t *testing.T) {
 func TestTriggeredConversationInheritsGate(t *testing.T) {
 	g := newGateServer(t)
 	g.s.cfgMu.Lock()
-	g.s.chatAgent = agent.NewChatAgent(newScopeProbeProvider(), "test-model", g.m.dir, nil, 10000)
+	probe := newScopeProbeProvider()
+	probe.turn.Add(1) // flags/associations only: the provider returns text, not LS
+	g.s.chatAgent = agent.NewChatAgent(probe, "test-model", g.m.dir, nil, 10000)
 	g.s.cfgMu.Unlock()
 	on := true
 	gated, open := g.newTask(t, db.TaskCreateOptions{TargetGate: &on}), g.newTask(t, db.TaskCreateOptions{})
@@ -393,6 +396,10 @@ func TestTriggeredConversationInheritsGate(t *testing.T) {
 	trigger := func(t *testing.T, mode string, taskIDs ...int64) *db.Conversation {
 		t.Helper()
 		key := fmt.Sprintf("gate-trigger-%d", time.Now().UnixNano())
+		if _, err := g.m.pg.CreateAgent(key, "synthetic gate trigger", "fixture role for a persisted task association"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = g.m.pg.DeleteAgent(key) })
 		for _, id := range taskIDs {
 			g.s.StartTriggeredRun(key, "trigger", "event body", id, id > 0, "desc", "goal")
 		}
@@ -406,7 +413,15 @@ func TestTriggeredConversationInheritsGate(t *testing.T) {
 			t.Fatalf("%d fires left in the queue, want one run", left)
 		}
 		item.title = key
-		g.s.runTriggeredRun(item)
+		// Queueing deliberately used a cancelled context to suppress the pump.
+		// The manually executed run needs a live server context for its new
+		// persisted task association, just as the real pump does.
+		func() {
+			oldCtx := g.s.ctx
+			g.s.ctx = t.Context()
+			defer func() { g.s.ctx = oldCtx }()
+			g.s.runTriggeredRun(item)
+		}()
 		convs, err := g.m.pg.ListConversations()
 		if err != nil {
 			t.Fatal(err)
@@ -414,6 +429,16 @@ func TestTriggeredConversationInheritsGate(t *testing.T) {
 		for _, c := range convs {
 			if c.Title == key {
 				t.Cleanup(func() { _ = g.m.pg.DeleteConversation(c.ID) })
+				var linkedTaskID int64
+				var linkedAgent string
+				err := g.m.pg.QueryRow(`SELECT task_id,agent_key FROM task_expert_conversations WHERE conversation_id=$1`, c.ID).Scan(&linkedTaskID, &linkedAgent)
+				if item.taskID == 0 {
+					if !errors.Is(err, sql.ErrNoRows) {
+						t.Fatalf("cross-task/taskless run acquired task ownership: task=%d agent=%q err=%v", linkedTaskID, linkedAgent, err)
+					}
+				} else if err != nil || linkedTaskID != item.taskID || linkedAgent != key {
+					t.Fatalf("trigger ownership = task %d agent %q, want task %d agent %q: %v", linkedTaskID, linkedAgent, item.taskID, key, err)
+				}
 				return c
 			}
 		}

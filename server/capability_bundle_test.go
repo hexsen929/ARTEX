@@ -34,8 +34,13 @@ func TestCapabilityBundleLoadsThroughNativeRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(reg.List()); got != 65 {
-		t.Fatalf("native registry loaded %d entries, want 65", got)
+	if got := len(reg.List()); got != 68 {
+		t.Fatalf("native registry loaded %d entries, want 68", got)
+	}
+	for _, name := range []string{"pentest-execution", "pentest-redteam", "cdn-origin-tracing"} {
+		if skill, ok := reg.Get(name); !ok || skill.Description == "" {
+			t.Errorf("repair skill did not load through the native registry: %s", name)
+		}
 	}
 	checkHash := func(path, want string) {
 		t.Helper()

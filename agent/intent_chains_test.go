@@ -46,8 +46,10 @@ func TestIntentStuckHooksPreserveGuardAndPersistOneNotification(t *testing.T) {
 	if block, message, _ := hooks.PreToolUse(ctx, "Bash", nil); !block || message == "" {
 		t.Fatal("stuck hint was not injected before execution")
 	}
-	if block, _, _ := hooks.PreToolUse(ctx, "Bash", nil); block || inner.pre != 1 {
-		t.Fatal("normal target guard was not delegated after the reminder")
+	// countHooks deliberately blocks: after the reminder is consumed the
+	// wrapper must preserve that decision, not allow the tool through.
+	if block, message, _ := hooks.PreToolUse(ctx, "Bash", nil); !block || message != "blocked" || inner.pre != 1 {
+		t.Fatal("normal target guard decision was not preserved after the reminder")
 	}
 	// Rewrapping for a transport retry keeps the same finite detector.
 	if got := intentStuckHooks(ctx, inner, nil, nil).(*chainHooks).detector; got != detector {

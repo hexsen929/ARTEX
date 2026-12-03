@@ -296,11 +296,20 @@ func TestReconRejectsUnrecognizedOutputWithoutRecordingFact(t *testing.T) {
 	remote := seedSessionScopeFixture(t, g, owner)
 	ri := agent.RunInfo{TaskID: taskRef(t, owner).TaskID, ExplorationID: owner.ExpID}
 	ctx := agent.WithRunInfo(sessionToolContext(t, owner), ri)
+	// Task creation already inserts its origin as a fact. Recon must preserve
+	// that baseline while adding no confirmed observation from arbitrary text.
+	var before int
+	if err := g.m.pg.QueryRow(`SELECT count(*) FROM exploration_nodes WHERE exploration_id=$1 AND kind='fact'`, owner.ExpID).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := g.s.runSessionRecon(ctx, remote.id, "linux"); err == nil || !strings.Contains(err.Error(), "no recognized observations") {
 		t.Fatalf("unrecognized command output accepted: %v", err)
 	}
-	var facts int
-	if err := g.m.pg.QueryRow(`SELECT count(*) FROM exploration_nodes WHERE exploration_id=$1 AND kind='fact'`, owner.ExpID).Scan(&facts); err != nil || facts != 0 {
-		t.Fatalf("failed observation recorded a fact: facts=%d err=%v", facts, err)
+	var facts, confirmed int
+	if err := g.m.pg.QueryRow(`SELECT count(*),count(*) FILTER (WHERE state='confirmed') FROM exploration_nodes WHERE exploration_id=$1 AND kind='fact'`, owner.ExpID).Scan(&facts, &confirmed); err != nil || facts != before || confirmed != 0 {
+		t.Fatalf("failed observation recorded a fact: before=%d after=%d confirmed=%d err=%v", before, facts, confirmed, err)
+	}
+	if remote.calls.Load() != 5 {
+		t.Fatalf("recognition fixture did not reach all passive parsers: calls=%d", remote.calls.Load())
 	}
 }

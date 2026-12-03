@@ -902,11 +902,18 @@ func mergeAllRuns(items []triggeredRun) triggeredRun {
 			fmt.Fprintf(&b, "\n── trigger %d (task#%d) ──\n%s\n", seq, tid, it.message)
 		}
 	}
+	// Only a burst from one concrete task can own task tools and lifecycle.
+	// A cross-task merge keeps each task's context in the message, but must
+	// not inherit the first task's execution store or ownership association.
+	ownerTaskID := int64(0)
+	if len(order) == 1 {
+		ownerTaskID = first.taskID
+	}
 	return triggeredRun{
 		agentKey:   first.agentKey,
 		title:      fmt.Sprintf("Merged triggers · all · %d items", len(items)),
 		message:    b.String(),
-		taskID:     first.taskID,
+		taskID:     ownerTaskID,
 		mergeable:  true,
 		targetGate: anyTriggerGated(items),
 		// taskDesc/taskGoal left empty: per-task headers already embedded above.

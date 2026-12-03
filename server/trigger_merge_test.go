@@ -37,6 +37,9 @@ func TestMergeAllRunsWritesTaskGoalOnce(t *testing.T) {
 	if finalTriggerMessage(out) != out.message {
 		t.Fatalf("finalTriggerMessage must not prepend another header for a merged run")
 	}
+	if out.taskID != 72 {
+		t.Fatalf("same-task merge lost its exact task owner: %d", out.taskID)
+	}
 }
 
 func TestMergeAllRunsGroupsInterleavedTasks(t *testing.T) {
@@ -57,6 +60,9 @@ func TestMergeAllRunsGroupsInterleavedTasks(t *testing.T) {
 	}
 	if got := strings.Count(out.message, "── trigger "); got != 4 {
 		t.Fatalf("all 4 event bodies should be present, got %d", got)
+	}
+	if out.taskID != 0 {
+		t.Fatalf("cross-task merge inherited task %d's execution store", out.taskID)
 	}
 }
 

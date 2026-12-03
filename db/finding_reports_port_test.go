@@ -138,7 +138,7 @@ func TestFindingCasesArchiveRoundTripWithHumanVeto(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.FormatVersion != 5 || snapshot.DataCounts["finding_cases"] != 1 || snapshot.DataCounts["finding_case_blocks"] == 0 {
+	if snapshot.FormatVersion != TaskArchiveFormatVersion || snapshot.DataCounts["finding_cases"] != 1 || snapshot.DataCounts["finding_case_blocks"] == 0 {
 		t.Fatal("case snapshot incomplete", snapshot.DataCounts)
 	}
 	if err = d.CompleteTaskArchive(archive.ID, snapshot, "synthetic-case.archive", "synthetic-checksum", 1, 1); err != nil {

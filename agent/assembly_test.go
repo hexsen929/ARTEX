@@ -56,6 +56,7 @@ func TestAgentHooksConcurrentSwap(t *testing.T) {
 	}
 
 	const rounds = 200
+	wantSettlement := chainWrapupSelfCheck("worker", WrapupDefault("worker"))
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
@@ -70,7 +71,7 @@ func TestAgentHooksConcurrentSwap(t *testing.T) {
 					t.Errorf("renderSystem = %q, want the default", got)
 					return
 				}
-				if st := wrapupSettlementForTask("worker", nil, true); st.Prompt != WrapupDefault("worker") {
+				if st := wrapupSettlementForTask("worker", nil, true); st.Prompt != wantSettlement {
 					t.Errorf("settlement prompt = %q, want the default", st.Prompt)
 					return
 				}
