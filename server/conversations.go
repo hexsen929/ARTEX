@@ -80,7 +80,8 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		AgentKey     string `json:"agent_key"`
 		Title        string `json:"title"`
 		LLMProfileID *int64 `json:"llm_profile_id"`
-		TargetGate   bool   `json:"target_gate"` // approval gate for asset targets, opt-in
+		TargetGate   bool   `json:"target_gate"`       // approval gate for asset targets, opt-in
+		TaskID       int64  `json:"task_id,omitempty"` // explicit task-expert association; never inferred from prose
 	}
 	if !decodeConversationRequest(w, r, &req) {
 		return
@@ -103,6 +104,18 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "agent not found")
 		return
 	}
+	if req.TaskID < 0 {
+		writeErr(w, 400, "task_id must be a positive task ID")
+		return
+	}
+	if req.TaskID > 0 {
+		task, ok := s.m.Task(strconv.FormatInt(req.TaskID, 10))
+		if !ok || !a.Enabled {
+			writeErr(w, 409, "task unavailable or expert role disabled")
+			return
+		}
+		req.TargetGate = req.TargetGate || task.targetGate.Load()
+	}
 	if req.LLMProfileID != nil {
 		if _, ok := s.loadProfileConfig(*req.LLMProfileID); !ok {
 			writeErr(w, 400, "The specified LLM profile does not exist or is not usable (no API key for the key-requiring formats)")
@@ -121,6 +134,18 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
+	}
+	if req.TaskID > 0 {
+		if err := s.linkTriggeredTaskConversation(r.Context(), c, req.TaskID); err != nil {
+			_ = pg.DeleteConversation(c.ID)
+			writeErr(w, 409, "source task unavailable")
+			return
+		}
+		if _, err := s.taskExpertTask(r.Context(), c); err != nil {
+			_ = pg.DeleteConversation(c.ID)
+			writeErr(w, 409, err.Error())
+			return
+		}
 	}
 	writeJSON(w, 200, c)
 }
@@ -531,6 +556,22 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	// Only the first turn executes a historical retest. Follow-up conversation
 	// turns may explain the sealed result; the result tool refuses to overwrite it.
 	finishStatus, finishReason := "failed", "conversation failed to start"
+	checkFinish, checkErr := s.prepareFindingCheckTurn(ctx, c)
+	if checkErr != nil {
+		log.Printf("[conv %d] prepare independent check: %v", c.ID, checkErr)
+		return
+	}
+	if checkFinish != nil {
+		defer func() { checkFinish(finishStatus, finishReason) }()
+	}
+	expertCtx, expertCleanup, expertErr := s.prepareTaskExpertTurn(ctx, c)
+	if expertErr != nil {
+		finishReason = expertErr.Error()
+		_, _ = s.m.pg.AppendConvActivity(c.ID, db.Activity{Worker: c.AgentKey, Kind: "text", IsError: true, Summary: "Expert task context unavailable", Detail: finishReason})
+		return
+	}
+	ctx = expertCtx
+	defer expertCleanup()
 	if c.AgentKey == "reporter" {
 		reviewCtx, finishReview, reviewErr := s.prepareFindingCaseReviewTurn(ctx, c)
 		if reviewErr != nil {
@@ -573,7 +614,7 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 			}
 		}
 	}
-	if c.AgentKey != db.FindingRetestAgentKey {
+	if c.AgentKey != db.FindingRetestAgentKey && c.AgentKey != db.FindingVerifierAgentKey {
 		remoteCtx, cleanup, err := s.prepareRemoteConversationTurn(ctx, c)
 		if err != nil {
 			finishReason = err.Error()
@@ -874,6 +915,11 @@ func (s *Server) runTriggeredRun(item triggeredRun) {
 	c, err := pg.CreateConversationGated(item.agentKey, firstLine(item.title, 60), nil, item.targetGate)
 	if err != nil {
 		log.Printf("[trigger] create conversation for %s failed: %v", item.agentKey, err)
+		return
+	}
+	if err := s.linkTriggeredTaskConversation(s.ctx, c, item.taskID); err != nil {
+		log.Printf("[trigger] link task conversation for %s failed: %v", item.agentKey, err)
+		_ = pg.DeleteConversation(c.ID)
 		return
 	}
 	msg := finalTriggerMessage(item) // prepend the task-context header for single (non-merged) fires

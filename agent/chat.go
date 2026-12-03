@@ -120,6 +120,7 @@ func chatBaseTools(agentKey, workDir string) []actool.CoreTool {
 // assembleChatTools builds the final tool list for a chat agent run.
 func assembleChatTools(ctx context.Context, agentKey, workDir, proxyAddr, proxyCACert string) ([]actool.CoreTool, DeferredInfo, func()) {
 	base := chatBaseTools(agentKey, workDir)
+	base = append(base, taskChatToolsFrom(ctx)...)
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	if !isOrchestrationChatAgent(agentKey) {
 		tools = withWebFetch(ctx, tools, proxyAddr, proxyCACert) // WebFetch: routed through the recording proxy for tracing; loads the proxy CA to verify MITM-resigned HTTPS certificates; every redirect hop is gated
@@ -193,7 +194,9 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// Execution chat agents start with DefaultTools + WebFetch; orchestration
 	// agents (auto) receive only the orchestration/domain tools wired by
 	// AugmentTools / ToolResolve.
-	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
+	identity := RunInfoFrom(ctx)
+	identity.SessionID = sessionID
+	ctx = WithRunInfo(ctx, identity)
 	tools := []actool.CoreTool{}
 	def := DeferredInfo{}
 	cleanup := func() {}
@@ -214,16 +217,18 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		}
 		tools = filtered
 	} else {
-		tools, def, cleanup = assembleChatTools(ctx, agentKey, c.workDir, c.proxyAddr, c.proxyCACert)
+		proxyAddress, proxyCertificate := taskChatProxyFrom(ctx, c.proxyAddr, c.proxyCACert)
+		tools, def, cleanup = assembleChatTools(ctx, agentKey, c.workDir, proxyAddress, proxyCertificate)
 	}
 	defer cleanup()
 
 	var bashEnv []string
 	if !restricted && !isOrchestrationChatAgent(agentKey) {
-		bashEnv = proxyEnv(c.proxyAddr, c.proxyCACert) // Bash subcommands go through the proxy + trust the CA by default
+		proxyAddress, proxyCertificate := taskChatProxyFrom(ctx, c.proxyAddr, c.proxyCACert)
+		bashEnv = proxyEnv(proxyAddress, proxyCertificate) // per-task route is resolved by the host, never silently bypassed
 	}
 
-	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
+	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir)+taskChatConstraintsFrom(ctx), def)
 	opts := agentcore.Options{
 		Provider:        c.prov,
 		SystemPrompt:    system,

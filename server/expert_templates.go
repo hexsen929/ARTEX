@@ -12,25 +12,35 @@ import (
 var expertDefinitions []byte
 
 type expertTemplate struct {
-	Key         string            `json:"key"`
-	Name        string            `json:"name"`
-	Description string            `json:"description"`
-	Prompt      string            `json:"prompt"`
-	RunSeconds  int               `json:"run_seconds"`
-	WebSearch   bool              `json:"web_search"`
-	RunMode     string            `json:"trigger_run_mode"`
-	MergeMode   string            `json:"trigger_merge_mode"`
-	Parallel    int               `json:"trigger_max_parallel"`
-	Skills      []string          `json:"skills"`
-	Tools       []string          `json:"tools"`
-	Triggers    []db.AgentTrigger `json:"triggers"`
+	Key           string            `json:"key"`
+	Name          string            `json:"name"`
+	Description   string            `json:"description"`
+	Prompt        string            `json:"prompt"`
+	RunSeconds    int               `json:"run_seconds"`
+	WebSearch     bool              `json:"web_search"`
+	RunMode       string            `json:"trigger_run_mode"`
+	MergeMode     string            `json:"trigger_merge_mode"`
+	Parallel      int               `json:"trigger_max_parallel"`
+	Skills        []string          `json:"skills"`
+	Tools         []string          `json:"tools"`
+	Triggers      []db.AgentTrigger `json:"triggers"`
+	OptionalTools []string          `json:"optional_tools,omitempty"`
 }
 
 func (s *Server) registerExpertExtensions(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/expert-templates", func(w http.ResponseWriter, r *http.Request) {
 		var rows []expertTemplate
 		_ = json.Unmarshal(expertDefinitions, &rows)
-		writeJSON(w, 200, map[string]any{"items": rows})
+		items := make([]expertTemplateItem, 0, len(rows))
+		for _, row := range rows {
+			status, err := s.expertTemplateStatus(row, false)
+			if err != nil {
+				writeErr(w, 503, "Could not inspect template dependencies")
+				return
+			}
+			items = append(items, expertTemplateItem{expertTemplate: row, Dependencies: status})
+		}
+		writeJSON(w, 200, map[string]any{"items": items})
 	})
 	mux.HandleFunc("POST /api/expert-templates/{key}/install", s.installExpertTemplate)
 	mux.HandleFunc("GET /api/prompt-presets", s.listPromptPresets)
@@ -63,7 +73,17 @@ func (s *Server) installExpertTemplate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if old != nil {
-			writeJSON(w, 200, map[string]any{"existing": true, "agent": old})
+			status, err := s.expertTemplateStatus(v, true)
+			if err != nil {
+				writeErr(w, 503, "Could not inspect role dependencies")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"existing": true, "agent": old, "dependencies": status, "missing_tools": status.UnavailableTools()})
+			return
+		}
+		status, err := s.expertTemplateStatus(v, false)
+		if err != nil {
+			writeErr(w, 503, "Could not inspect template dependencies")
 			return
 		}
 		// One transaction protects partial installs and same-name races.
@@ -78,7 +98,7 @@ func (s *Server) installExpertTemplate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var id int64
-		err = tx.QueryRow(`INSERT INTO agents(key,name,description,role,builtin,enabled,run_seconds,web_search,trigger_run_mode,trigger_merge_mode,trigger_max_parallel) VALUES($1,$2,$3,'assistant',false,true,$4,$5,$6,$7,$8) ON CONFLICT(key) DO NOTHING RETURNING id`, v.Key, v.Name, v.Description, v.RunSeconds, v.WebSearch, v.RunMode, v.MergeMode, v.Parallel).Scan(&id)
+		err = tx.QueryRow(`INSERT INTO agents(key,name,description,role,builtin,enabled,run_seconds,web_search,trigger_run_mode,trigger_merge_mode,trigger_max_parallel) VALUES($1,$2,$3,'assistant',false,$9,$4,$5,$6,$7,$8) ON CONFLICT(key) DO NOTHING RETURNING id`, v.Key, v.Name, v.Description, v.RunSeconds, v.WebSearch, v.RunMode, v.MergeMode, v.Parallel, status.Ready).Scan(&id)
 		if err != nil {
 			writeErr(w, 409, "Role already exists or creation failed")
 			return
@@ -117,7 +137,7 @@ func (s *Server) installExpertTemplate(w http.ResponseWriter, r *http.Request) {
 		}
 		// Trigger definitions stay visible in the template. Operators configure
 		// native triggers explicitly, preserving the base trigger defaults.
-		writeJSON(w, 200, map[string]any{"created": true, "key": v.Key, "missing_tools": missing, "trigger_templates": v.Triggers})
+		writeJSON(w, 200, map[string]any{"created": true, "key": v.Key, "missing_tools": missing, "trigger_templates": v.Triggers, "dependencies": status, "enabled": status.Ready})
 		return
 	}
 	writeErr(w, 404, fmt.Sprintf("Unknown expert template %q", r.PathValue("key")))

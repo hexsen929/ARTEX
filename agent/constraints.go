@@ -19,6 +19,10 @@ func constraintBlock(ts *db.ExplorationStore) string {
 	if err != nil || len(rows) == 0 {
 		return ""
 	}
+	return renderConstraintBlock(rows)
+}
+
+func renderConstraintBlock(rows []db.Constraint) string {
 	var allow, deny []string
 	for _, c := range rows {
 		text := strings.TrimSpace(c.Text)

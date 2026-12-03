@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/agent/chainskel"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/intercept"
@@ -440,7 +441,7 @@ func workerSystemParts(proxyAddr, caCert, dataDir, runDir string) (staticPart, d
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
-	staticPart = body + untrustedContentTail(body) + workerTrafficBlock(caCert != "")
+	staticPart = body + untrustedContentTail(body) + workerTrafficBlock(caCert != "") + chainskel.WorkerMetaRules
 	dynamicHead = workerArtifactSpec(runDir) + noiseProfileBlock()
 	return staticPart, dynamicHead
 }
@@ -634,6 +635,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// carry target-influenced fields (PageTitle, Description, etc.) and go into
 	// the launch user message inside workerEnv's data envelope (#124).
 	dynamicTail += renderIntentTask(intent)
+	dynamicTail += chainskel.ForIntent(intent.Payload) + chainskel.RefsGuideForIntent(intent.Payload)
 	if as != nil {
 		if ids := intentAssetIDs(intent); len(ids) > 0 {
 			if assets, err := as.GetByIDs(ids); err == nil && len(assets) > 0 {
@@ -727,6 +729,15 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if hooks != nil { // typed-nil guard: only set when concrete (avoids harness panic)
 		opts.Hooks = hooks
 	}
+	opts.Hooks = intentStuckHooks(ctx, opts.Hooks, intent.Payload, func(event StuckEvent, message string) {
+		if emit != nil {
+			intentID := intent.ID
+			emit(db.Activity{NodeID: &intentID, Worker: name, Kind: "hint", Tool: event.Tool, Summary: "Repeated homogeneous tool results; change approach", Detail: message})
+		}
+		if _, err := ts.AddNode(db.KindHint, map[string]any{"text": message, "intent_id": intent.ID, "stuck_kind": event.Kind}, 5, "open", "system", nil); err != nil {
+			slog.Warn("[chains] persist planner hint", "intent", intent.ID, "err", err)
+		}
+	})
 	opts.Hooks = SpillHooks(opts.Hooks, opts.ToolOutputDir)
 	// The session id is the provider-side identity (session header, usage metering)
 	// with or without persistence; Norma only puts it on ctx when it writes a transcript.

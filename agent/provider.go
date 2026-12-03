@@ -443,7 +443,7 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return memoryPrivateProvider{inner: provider}, nil
+	return wrapCallTimeout(memoryPrivateProvider{inner: provider}, c), nil
 }
 
 // IsQuotaExhaustedMessage deliberately recognizes only explicit balance,

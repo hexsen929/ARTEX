@@ -133,7 +133,7 @@ func resolveWrapupTurns(agentKey string) int {
 // (reads DB live), so edits apply on the next run without a restart.
 func wrapupSettlement(agentKey string, disabledTools []string) *harness.Settlement {
 	return &harness.Settlement{
-		Prompt:        resolveWrapup(agentKey),
+		Prompt:        chainWrapupSelfCheck(agentKey, resolveWrapup(agentKey)),
 		DisabledTools: disabledTools,
 		MaxTurns:      resolveWrapupTurns(agentKey),
 	}
@@ -232,7 +232,7 @@ func resolveTaskTimeoutTurns(agentKey string) int {
 // The PromptByReason handed to harness picks at settlement time by the [actual]
 // reason — no mismatch at build time.
 func wrapupSettlementForTask(agentKey string, disabledTools []string, clamped bool) *harness.Settlement {
-	perRun := resolveWrapup(agentKey)
+	perRun := chainWrapupSelfCheck(agentKey, resolveWrapup(agentKey))
 	st := &harness.Settlement{
 		Prompt:        perRun, // fallback (also the value for both reasons when not clamped)
 		DisabledTools: disabledTools,
@@ -241,11 +241,18 @@ func wrapupSettlementForTask(agentKey string, disabledTools []string, clamped bo
 	if clamped {
 		if tt := resolveTaskTimeoutWrapup(agentKey); tt != "" {
 			st.PromptByReason = map[harness.TerminalReason]string{
-				harness.ReasonTimeout:  tt,     // task hit its deadline
-				harness.ReasonMaxTurns: perRun, // turns ran out first; the task still has time
+				harness.ReasonTimeout:  chainWrapupSelfCheck(agentKey, tt), // task hit its deadline
+				harness.ReasonMaxTurns: perRun,                             // turns ran out first; the task still has time
 			}
 			st.MaxTurns = resolveTaskTimeoutTurns(agentKey)
 		}
 	}
 	return st
+}
+
+func chainWrapupSelfCheck(agentKey, prompt string) string {
+	if agentKey != "worker" {
+		return prompt
+	}
+	return prompt + "\n\n结束前对照自检：只整理已有观察，不运行新命令。将实际命令、回显和结论用 record_fact 落库；说明是否被墙、是否有对照、为何认为此路不通；若信息没有推进，写清已试路径、卡点、应换什么维度及回捡条件。不得把未执行的动作写成成果。"
 }
