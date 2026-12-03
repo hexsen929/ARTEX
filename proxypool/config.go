@@ -60,8 +60,8 @@ type Subscription struct {
 }
 
 type Config struct {
-	// LegacyImported records a completed, append-only transfer from the previous
-	// settings proxy pool. Keeping it when nodes are removed prevents resurrection.
+	// LegacyImported is retained to read existing saved metadata. It no longer
+	// triggers transfers from legacy settings or changes any node's state.
 	LegacyImported        bool           `json:"legacy_imported,omitempty"`
 	Enabled               bool           `json:"enabled"`
 	Auto                  bool           `json:"auto"`

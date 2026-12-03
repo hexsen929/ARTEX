@@ -306,22 +306,26 @@ try {
   const rotate = page.getByTestId("proxy-pool-rotate");
   assert.equal(await enabled.getAttribute("aria-checked"), "false", "managed proxy pool starts disabled");
   assert.equal(await auto.getAttribute("aria-checked"), "false");
-  assert.equal(await rotate.isDisabled(), true, "a disabled pool cannot rotate a process");
+  assert.equal(await rotate.count(), 0, "controls for a running pool stay hidden while the pool is off");
   assert.equal(mutations.filter((row) => row.path.startsWith("/proxy-pool")).length, 0, "viewing proxy configuration never starts or configures a process");
   await page.getByTestId("proxy-pool-import-content").fill("http://synthetic-user:synthetic-password@127.0.0.1:19880#Synthetic imported node");
   await clickResponse(page.getByTestId("proxy-pool-import"), "/proxy-pool/import");
   await page.getByTestId("proxy-pool-node").filter({ hasText: "Synthetic imported node" }).waitFor();
   await page.waitForFunction(() => document.querySelector('[data-testid="proxy-pool-import-content"]').value === "");
   assert.equal((await page.locator("body").innerText()).includes("synthetic-password"), false, "imported credentials are not echoed in node/status displays");
-  await setSwitch(enabled, true);
+  assert.equal(await page.getByTestId("proxy-pool-advanced").getAttribute("open"), null, "advanced configuration starts collapsed");
+  await clickResponse(enabled, "/proxy-pool/config", "PUT");
+  await page.waitForFunction(() => document.querySelector('[data-testid="proxy-pool-enable"]').getAttribute("aria-checked") === "true");
+  assert.deepEqual(changes("/proxy-pool/config")[0].input, { enabled: true }, "the main pool switch takes effect directly");
+  await page.getByTestId("proxy-pool-advanced").locator("summary").click();
   await setSwitch(auto, true);
   await page.getByLabel("mihomo executable path", { exact: true }).fill("/synthetic/installed/mihomo");
-  assert.equal(changes("/proxy-pool/config").length, 0, "proxy settings remain local until saved");
+  assert.equal(changes("/proxy-pool/config").length, 1, "advanced settings remain local until saved");
   await clickResponse(page.getByTestId("proxy-pool-save"), "/proxy-pool/config", "PUT");
   await rotate.click({ trial: true });
-  assert.equal(changes("/proxy-pool/config").length, 1);
-  assert.equal(changes("/proxy-pool/config")[0].input.enabled, true);
-  assert.equal(changes("/proxy-pool/config")[0].input.auto, true);
+  assert.equal(changes("/proxy-pool/config").length, 2);
+  assert.equal(Object.hasOwn(changes("/proxy-pool/config")[1].input, "enabled"), false, "saving advanced configuration does not change pool enablement");
+  assert.equal(changes("/proxy-pool/config")[1].input.auto, true);
   await clickResponse(page.getByTestId("proxy-pool-check"), "/proxy-pool/control");
   const nodeA = page.getByTestId("proxy-pool-node").filter({ hasText: "Synthetic node A" });
   await clickResponse(nodeA.getByRole("button", { name: "Pin proxy node", exact: true }), "/proxy-pool/control");
@@ -337,7 +341,7 @@ try {
     await withinViewport(page.getByTestId("proxy-pool-import-content"), "proxy import field");
     await page.screenshot({ path: resolve(artifacts, `completion-proxy-pool-${width}.png`), fullPage: true });
   }
-  records.push("Proxy pool stays disabled until saved, clears imported credentials, and offers explicit health, pin, unpin and rotate actions");
+  records.push("Proxy enablement changes only through the main switch; advanced settings save separately, imported credentials clear, and health/pin/unpin/rotation controls remain explicit");
 
   assert.deepEqual(pageErrors, [], "no uncaught browser errors on completion pages");
   assert.equal(mutations.filter((row) => /\/test$|\/tasks\//.test(row.path)).length, 0, "UI checks never send a real notification or start a task");

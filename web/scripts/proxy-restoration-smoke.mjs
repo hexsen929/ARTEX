@@ -47,13 +47,14 @@ const records = [];
 const now = new Date().toISOString();
 const nodeHTTP = { id: "legacy-http", name: "Synthetic carried HTTP exit", type: "http", server: "proxy-http.example", port: 18080, sticky_minutes: 0, credentials_set: true, disabled: false };
 const nodeSOCKS = { id: "legacy-socks", name: "Synthetic disabled SOCKS exit", type: "socks5", server: "proxy-socks.example", port: 11080, sticky_minutes: 0, credentials_set: false, disabled: true };
-let proxyConfig = { enabled: false, auto: false, mihomo_path: "", health_url: "https://health.example/synthetic", health_interval_seconds: 60, health_timeout_ms: 5000, rotate_seconds: 0, exhaustion: "fail_closed", pinned_id: "", legacy_imported: true, subscriptions: [], nodes: [nodeHTTP, nodeSOCKS] };
+let proxyConfig = { enabled: false, auto: false, mihomo_path: "", health_url: "https://health.example/synthetic", health_interval_seconds: 60, health_timeout_ms: 5000, rotate_seconds: 0, exhaustion: "fail_closed", pinned_id: "", legacy_imported: true, subscriptions: [], nodes: [] };
 let proxyStatus = { requested_enabled: false, enabled: false, auto: false, backend: "native", state: "disabled", error: "", current_id: "", pinned_id: "", health: [] };
 const poolResponse = () => ({ config: proxyConfig, status: proxyStatus });
 const savedSOCKS = { id: 7, version: 3, kind: "socks5", label: "Synthetic saved SOCKS host", host: "saved-socks.example", port: 11080, user: "", note: "Synthetic registered exit", enabled: true, prefer_callback: false, prefer_egress: false, socks_user: "synthetic-socks-user", host_key_sha256: "", has_key: false, has_password: false, has_socks_password: true };
 const savedSSH = { ...savedSOCKS, id: 8, version: 2, kind: "ssh", label: "Synthetic saved SSH host", host: "saved-ssh.example", port: 22, user: "synthetic-user", socks_user: "", has_key: true, has_socks_password: false };
 const conflictMessage = "The record changed or no longer exists";
 let conflictNextEgress = false;
+let failNextPoolEnable = false;
 let egressApplied = 0;
 
 await context.route("**/api/**", async (route) => {
@@ -84,15 +85,25 @@ await context.route("**/api/**", async (route) => {
     }
   }
   else if (method === "PUT" && path === "/proxy-pool/config") {
-    proxyConfig = { ...proxyConfig, ...input };
-    proxyStatus = { ...proxyStatus, requested_enabled: proxyConfig.enabled, enabled: proxyConfig.enabled, auto: proxyConfig.auto, state: proxyConfig.enabled ? "ready" : "disabled", current_id: proxyConfig.enabled ? "legacy-http" : "" };
-    data = poolResponse();
+    if (failNextPoolEnable && input.enabled === true) {
+      failNextPoolEnable = false;
+      status = 400; data = { error: "Synthetic activation rejected" };
+    } else {
+      proxyConfig = { ...proxyConfig, ...input };
+      proxyStatus = { ...proxyStatus, requested_enabled: proxyConfig.enabled, enabled: proxyConfig.enabled, auto: proxyConfig.auto, state: proxyConfig.enabled ? "ready" : "disabled", current_id: proxyConfig.enabled ? "legacy-http" : "" };
+      data = poolResponse();
+    }
   }
   else if (method === "POST" && path === "/proxy-pool/import") {
     if (typeof input.content !== "string") { status = 400; data = { error: "Synthetic import requires content" }; }
     else {
-      proxyConfig = { ...proxyConfig, nodes: [...proxyConfig.nodes, { id: "fixture-imported", name: "Synthetic imported SOCKS exit", type: "socks5", server: "imported-proxy.example", port: 12080, sticky_minutes: 0, credentials_set: true, disabled: false }] };
-      data = { ...poolResponse(), accepted: 1, rejected: 0, added: 1 };
+      const nodes = input.content.trim().split(/\r?\n/).map((line) => {
+        const uri = new URL(line);
+        const socks = uri.protocol === "socks5:";
+        return { id: socks ? "fixture-imported" : "fixture-imported-http", name: socks ? "Synthetic imported SOCKS exit" : "Synthetic imported HTTP exit", type: socks ? "socks5" : "http", server: uri.hostname, port: Number(uri.port), sticky_minutes: 0, credentials_set: !!uri.username, disabled: false };
+      });
+      proxyConfig = { ...proxyConfig, nodes: [...proxyConfig.nodes, ...nodes] };
+      data = { ...poolResponse(), accepted: nodes.length, rejected: 0, added: nodes.length };
     }
   }
   else if (method === "POST" && path === "/proxy-pool/control") {
@@ -155,61 +166,135 @@ async function withinViewport(locator, label) {
   assert.fail(`${label} fits ${width}px: ${JSON.stringify(box)}`);
 }
 
+async function firstScreen(locator, label) {
+  const box = await locator.boundingBox();
+  const viewport = page.viewportSize();
+  assert.ok(box && box.x >= -1 && box.x + box.width <= viewport.width + 1 && box.y >= 0 && box.y + box.height <= viewport.height + 1, `${label} is reachable without scrolling at ${viewport.width}px: ${JSON.stringify(box)}`);
+}
+async function switchStyle(locator) {
+  return locator.evaluate((element) => ({
+    background: getComputedStyle(element).backgroundColor,
+    thumb: getComputedStyle(element.querySelector('[data-slot="switch-thumb"]')).transform,
+    state: element.getAttribute("data-state"),
+  }));
+}
+async function togglePool(value, status = 200) {
+  const enabled = page.getByTestId("proxy-pool-enable");
+  const response = page.waitForResponse((reply) => new URL(reply.url()).pathname === "/api/proxy-pool/config" && reply.request().method() === "PUT");
+  await enabled.click();
+  assert.equal((await response).status(), status);
+  await page.waitForFunction(({ value, status }) => {
+    const toggle = document.querySelector('[data-testid="proxy-pool-enable"]');
+    return toggle.getAttribute("aria-checked") === String(status === 200 ? value : !value) && !toggle.disabled;
+  }, { value, status });
+  assert.deepEqual(changes("/proxy-pool/config").at(-1).input, { enabled: value }, "the main switch only submits explicit enablement");
+}
+
 try {
   await page.setViewportSize({ width: 1280, height: 960 });
   await visit("/system/proxy-pool/");
   await page.getByRole("heading", { name: "HTTP / SOCKS proxy pool", exact: true }).waitFor();
-  await page.getByTestId("proxy-pool-legacy-imported").waitFor();
-  await page.getByText("Leave mihomo empty for HTTP, HTTPS and SOCKS5 nodes. Other protocols require an installed executable. Saving never changes the macOS system proxy.", { exact: true }).waitFor();
-  await page.getByText("HTTP / SOCKS runtime: built in", { exact: true }).waitFor();
-  assert.equal(await page.getByRole("link", { name: "Open single global proxy settings", exact: true }).getAttribute("href"), "/system/settings/#global-proxy");
   const enabled = page.getByTestId("proxy-pool-enable");
   const auto = page.getByTestId("proxy-pool-auto");
   const rotate = page.getByTestId("proxy-pool-rotate");
-  const socks = page.getByTestId("proxy-pool-node").filter({ hasText: nodeSOCKS.name });
-  await socks.getByRole("button", { name: "Enable proxy node", exact: true }).waitFor();
+  const advanced = page.getByTestId("proxy-pool-advanced");
+  assert.equal(await page.getByTestId("proxy-pool-legacy-imported").count(), 0, "a historical marker is never presented as a new automatic migration");
+  await page.getByTestId("proxy-pool-start-help").filter({ hasText: "No nodes yet." }).waitFor();
+  assert.equal(await enabled.isDisabled(), true, "an empty pool cannot be activated");
   assert.equal(await enabled.getAttribute("aria-checked"), "false");
-  assert.equal(await auto.getAttribute("aria-checked"), "false");
-  assert.equal(await rotate.isDisabled(), true);
-  assert.equal(await page.getByLabel("mihomo executable path", { exact: true }).inputValue(), "");
-  assert.deepEqual(mutations, [], "opening a disabled carried-over pool never changes nodes or starts an exit");
-  records.push("Carried-over HTTP/SOCKS nodes retain disabled states, explain the built-in runtime and never activate on inspection");
+  assert.equal(await advanced.getAttribute("open"), null, "advanced options are collapsed by default");
+  await page.getByTestId("proxy-pool-counts").filter({ hasText: "0 nodes · 0 enabled · 0 disabled" }).waitFor();
+  assert.equal((await page.locator("body").innerText()).includes("0 / 0"), false, "an unchecked empty pool is explained instead of showing meaningless health ratios");
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 960 });
+    await firstScreen(enabled, "the main pool switch");
+    await firstScreen(page.getByTestId("proxy-pool-import-content"), "HTTP/SOCKS import field");
+    const off = await switchStyle(enabled);
+    assert.equal(off.state, "unchecked");
+    assert.notEqual(off.background, "rgba(0, 0, 0, 0)", "the disabled Radix switch has a visible track");
+    assert.notEqual(off.background, "transparent");
+    await page.screenshot({ path: resolve(artifacts, `proxy-restoration-empty-${width}.png`), fullPage: true });
+  }
+  assert.deepEqual(mutations, [], "opening an empty pool never imports old nodes or activates an exit");
+  await page.reload();
+  await page.getByTestId("proxy-pool-start-help").filter({ hasText: "No nodes yet." }).waitFor();
+  assert.deepEqual(mutations, [], "refreshing an empty pool remains read-only");
+  records.push("An empty pool explains why activation is disabled; its visible switch and HTTP/SOCKS import field are on the first desktop/mobile screen");
 
+  proxyConfig = { ...proxyConfig, nodes: [{ ...nodeHTTP, disabled: true }, nodeSOCKS] };
+  await page.setViewportSize({ width: 1280, height: 960 });
+  await page.reload();
+  await page.getByTestId("proxy-pool-start-help").filter({ hasText: "All nodes are disabled." }).waitFor();
+  assert.equal(await enabled.isDisabled(), true);
+  await page.getByTestId("proxy-pool-counts").filter({ hasText: "2 nodes · 0 enabled · 2 disabled" }).waitFor();
+  const http = page.getByTestId("proxy-pool-node").filter({ hasText: nodeHTTP.name });
+  const socks = page.getByTestId("proxy-pool-node").filter({ hasText: nodeSOCKS.name });
+  await clickResponse(http.getByRole("button", { name: "Enable proxy node", exact: true }), "/proxy-pool/nodes/legacy-http", "PUT");
+  await enabled.click({ trial: true });
+  assert.equal(proxyStatus.enabled, false, "enabling a node never implicitly enables the pool");
   await clickResponse(socks.getByRole("button", { name: "Enable proxy node", exact: true }), "/proxy-pool/nodes/legacy-socks", "PUT");
   await socks.getByRole("button", { name: "Disable proxy node", exact: true }).waitFor();
-  assert.deepEqual(changes("/proxy-pool/nodes/legacy-socks").at(-1).input, { disabled: false });
-  assert.equal(proxyStatus.enabled, false, "enabling a node does not enable the pool");
   await clickResponse(socks.getByRole("button", { name: "Disable proxy node", exact: true }), "/proxy-pool/nodes/legacy-socks", "PUT");
   await socks.getByRole("button", { name: "Enable proxy node", exact: true }).waitFor();
   assert.deepEqual(changes("/proxy-pool/nodes/legacy-socks").map((row) => row.input), [{ disabled: false }, { disabled: true }]);
-  assert.equal(await enabled.getAttribute("aria-checked"), "false");
-  records.push("Explicit per-node toggles use PUT with only disabled and leave the pool disabled");
+  assert.equal(changes("/proxy-pool/config").length, 0);
+  records.push("All-disabled pools explain the separate node and pool controls; node toggles never turn on the pool");
 
-  await setSwitch(enabled, true);
-  await setSwitch(auto, true);
-  assert.equal(changes("/proxy-pool/config").length, 0, "draft settings have no runtime effect until saved");
-  assert.equal(proxyStatus.enabled, false);
-  await clickResponse(page.getByTestId("proxy-pool-save"), "/proxy-pool/config", "PUT");
+  const offStyle = await switchStyle(enabled);
+  failNextPoolEnable = true;
+  await togglePool(true, 400);
+  assert.equal(proxyStatus.enabled, false, "failed activation preserves the disabled runtime");
+  assert.equal(await page.getByTestId("proxy-pool-state").innerText(), "Pool is off");
+  await togglePool(true);
   await rotate.click({ trial: true });
+  await page.waitForFunction((off) => {
+    const toggle = document.querySelector('[data-testid="proxy-pool-enable"]');
+    const thumb = toggle.querySelector('[data-slot="switch-thumb"]');
+    return getComputedStyle(toggle).backgroundColor !== off.background && getComputedStyle(thumb).transform !== off.thumb;
+  }, offStyle);
+  assert.equal((await switchStyle(enabled)).state, "checked", "the main switch uses Radix data-state for its visual state");
+  assert.equal(proxyStatus.enabled, true, "the main switch takes effect without a second save action");
+  records.push("Activation errors keep the switch off; successful activation changes both the track and thumb and only submits enabled");
+
+  await advanced.locator("summary").click();
+  await page.getByText("Leave mihomo empty for HTTP, HTTPS and SOCKS5 nodes. Other protocols require an installed executable. Saving never changes the macOS system proxy.", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("mihomo executable path", { exact: true }).inputValue(), "");
+  const beforeDraft = changes("/proxy-pool/config").length;
+  await setSwitch(auto, true);
+  assert.equal(changes("/proxy-pool/config").length, beforeDraft, "advanced settings remain a draft until saved");
+  await clickResponse(page.getByTestId("proxy-pool-save"), "/proxy-pool/config", "PUT");
   const savedSettings = changes("/proxy-pool/config").at(-1).input;
-  assert.equal(savedSettings.enabled, true);
+  assert.equal(Object.hasOwn(savedSettings, "enabled"), false, "saving advanced options cannot overwrite a later pool toggle");
   assert.equal(savedSettings.auto, true);
   assert.equal(savedSettings.mihomo_path, "", "HTTP/SOCKS activation accepts an empty mihomo path");
+  assert.equal(proxyStatus.enabled, true);
   assert.equal(proxyConfig.nodes.find((node) => node.id === nodeSOCKS.id).disabled, true);
+  await advanced.locator("summary").click();
   await clickResponse(page.getByTestId("proxy-pool-check"), "/proxy-pool/control");
+  await togglePool(false);
 
   const importedURL = new URL("socks5://imported-proxy.example:12080");
   importedURL.username = "synthetic-user";
   importedURL.password = "synthetic-import-password";
-  importedURL.hash = "Synthetic imported SOCKS exit";
-  const importedText = importedURL.toString();
-  await page.getByTestId("proxy-pool-import-content").fill(importedText);
+  const importedText = "http://http-import.example:18080\n" + importedURL.toString();
+  const beforeFile = mutations.length;
+  await page.getByTestId("proxy-pool-import-file").setInputFiles({ name: "synthetic-http-socks.txt", mimeType: "text/plain", buffer: Buffer.from(importedText) });
+  await page.waitForFunction((content) => document.querySelector('[data-testid="proxy-pool-import-content"]').value === content, importedText);
+  await page.getByTestId("proxy-pool-import-report").filter({ hasText: "File loaded." }).waitFor();
+  assert.equal(mutations.length, beforeFile, "choosing a file only loads the editable list, with no import or activation request");
   await clickResponse(page.getByTestId("proxy-pool-import"), "/proxy-pool/import");
   const imported = page.getByTestId("proxy-pool-node").filter({ hasText: "Synthetic imported SOCKS exit" });
   await imported.waitFor();
+  await page.getByTestId("proxy-pool-node").filter({ hasText: "Synthetic imported HTTP exit" }).waitFor();
   await page.waitForFunction(() => document.querySelector('[data-testid="proxy-pool-import-content"]').value === "");
+  await page.getByTestId("proxy-pool-import-report").filter({ hasText: "2 new nodes, 0 rejected" }).waitFor();
   assert.deepEqual(changes("/proxy-pool/import").at(-1).input, { content: importedText });
+  assert.equal(proxyStatus.enabled, false, "explicit batch import never enables a disabled pool");
   assert.equal((await page.locator("body").innerText()).includes("synthetic-import-password"), false, "imported credentials never appear in the node display");
+  await page.reload();
+  await imported.waitFor();
+  assert.equal(await enabled.getAttribute("aria-checked"), "false", "refresh preserves explicit pool disablement after import");
+  await togglePool(true);
   await clickResponse(imported.getByRole("button", { name: "Pin proxy node", exact: true }), "/proxy-pool/control");
   await imported.getByRole("button", { name: "Unpin proxy node", exact: true }).waitFor();
   assert.deepEqual(changes("/proxy-pool/control").at(-1).input, { action: "pin", node_id: "fixture-imported" });
@@ -218,13 +303,11 @@ try {
   await rotate.click({ trial: true });
   for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height: 960 });
-    await withinViewport(page.getByTestId("proxy-pool-save"), "native proxy save action");
-    await withinViewport(socks.getByTestId("proxy-pool-node-toggle"), "carried node toggle");
+    await withinViewport(socks.getByTestId("proxy-pool-node-toggle"), "saved node toggle");
     await page.screenshot({ path: resolve(artifacts, `proxy-restoration-pool-${width}.png`), fullPage: true });
   }
-  records.push("HTTP/SOCKS settings save without mihomo, imported credentials clear, and explicit pin/unpin controls work at desktop and mobile widths");
-  await setSwitch(enabled, false);
-  await clickResponse(page.getByTestId("proxy-pool-save"), "/proxy-pool/config", "PUT");
+  records.push("Advanced saves preserve enablement; file selection stays local until explicit HTTP/SOCKS import, and refresh plus pin/unpin preserve operator choices");
+  await togglePool(false);
   assert.equal(proxyStatus.enabled, false, "the managed pool is explicitly disabled before selecting a VPS exit");
   assert.equal(proxyConfig.nodes.find((node) => node.id === nodeSOCKS.id).disabled, true);
 
