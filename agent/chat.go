@@ -228,7 +228,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		bashEnv = proxyEnv(proxyAddress, proxyCertificate) // per-task route is resolved by the host, never silently bypassed
 	}
 
-	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir)+taskChatConstraintsFrom(ctx), def)
+	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir)+chatCapabilityNoticeFrom(ctx)+taskChatConstraintsFrom(ctx), def)
 	opts := agentcore.Options{
 		Provider:        c.prov,
 		SystemPrompt:    system,

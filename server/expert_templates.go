@@ -66,6 +66,7 @@ func (s *Server) registerExpertExtensions(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]any{"items": items, "enabled": enabledCount > 0, "installed_count": installedCount, "enabled_count": enabledCount})
 	})
 	mux.HandleFunc("POST /api/expert-templates/{key}/install", s.installExpertTemplate)
+	mux.HandleFunc("POST /api/expert-templates/{key}/repair", s.repairExpertTemplateBindings)
 	mux.HandleFunc("POST /api/expert-templates/disable", s.disableExpertTemplates)
 	mux.HandleFunc("POST /api/expert-templates/{key}/enabled", s.setExpertTemplateEnabled)
 	mux.HandleFunc("GET /api/prompt-presets", s.listPromptPresets)

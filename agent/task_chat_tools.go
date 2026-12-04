@@ -10,8 +10,20 @@ import (
 type taskChatToolsKey struct{}
 type taskChatConstraintsKey struct{}
 type taskChatProxyKey struct{}
+type chatCapabilityNoticeKey struct{}
 
 type taskChatProxy struct{ address, certificate string }
+
+// WithChatCapabilityNotice supplies host-owned runtime guidance without
+// rewriting a saved role prompt or creating a new prompt version.
+func WithChatCapabilityNotice(ctx context.Context, notice string) context.Context {
+	return context.WithValue(ctx, chatCapabilityNoticeKey{}, notice)
+}
+
+func chatCapabilityNoticeFrom(ctx context.Context) string {
+	notice, _ := ctx.Value(chatCapabilityNoticeKey{}).(string)
+	return notice
+}
 
 // WithTaskChatConstraints uses the same canonical constraint framing as task
 // workers. The host reads the rows first and fails the turn if that read fails.

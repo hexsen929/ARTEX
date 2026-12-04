@@ -46,6 +46,8 @@ func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
 		tools = append(tools, s.stageShareTool())
 	}
 	tools = append(tools, s.sessionTools()...)
+	tools = append(tools, s.expertSessionTools()...)
+	tools = append(tools, s.expertCredentialTools()...)
 	if s.sessStore != nil && s.sessReg != nil {
 		tools = append(tools, s.sessionReconTool())
 	}

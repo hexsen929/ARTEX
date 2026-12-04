@@ -16,6 +16,7 @@ type expertDependencies struct {
 	UnavailableRuntimeTools  []string `json:"unavailable_runtime_tools"`
 	UnboundTools             []string `json:"unbound_tools"`
 	MissingSkills            []string `json:"missing_skills"`
+	UnboundSkills            []string `json:"unbound_skills"`
 	OptionalUnavailableTools []string `json:"optional_unavailable_tools"`
 }
 
@@ -31,8 +32,8 @@ func (d expertDependencies) UnavailableTools() []string {
 	return slices.Compact(names)
 }
 
-func inspectExpertDependencies(v expertTemplate, catalog map[string]*db.Tool, runtime map[string]bool, skills map[string]bool, installed bool) expertDependencies {
-	d := expertDependencies{MissingTools: []string{}, DisabledTools: []string{}, UnavailableRuntimeTools: []string{}, UnboundTools: []string{}, MissingSkills: []string{}, OptionalUnavailableTools: []string{}}
+func inspectExpertDependencies(v expertTemplate, catalog map[string]*db.Tool, runtime map[string]bool, skills map[string]bool, installed bool, visibleSkills map[string]bool) expertDependencies {
+	d := expertDependencies{MissingTools: []string{}, DisabledTools: []string{}, UnavailableRuntimeTools: []string{}, UnboundTools: []string{}, MissingSkills: []string{}, UnboundSkills: []string{}, OptionalUnavailableTools: []string{}}
 	for _, name := range v.Tools {
 		tool := catalog[name]
 		optional := slices.Contains(v.OptionalTools, name)
@@ -57,10 +58,38 @@ func inspectExpertDependencies(v expertTemplate, catalog map[string]*db.Tool, ru
 	for _, name := range v.Skills {
 		if !skills[name] {
 			d.MissingSkills = append(d.MissingSkills, name)
+		} else if installed && !visibleSkills[name] {
+			d.UnboundSkills = append(d.UnboundSkills, name)
 		}
 	}
-	d.Ready = len(d.UnavailableTools()) == 0 && len(d.MissingSkills) == 0
+	d.Ready = len(d.UnavailableTools()) == 0 && len(d.MissingSkills) == 0 && len(d.UnboundSkills) == 0
 	return d
+}
+
+func (s *Server) expertRuntimeTools() map[string]bool {
+	// A DB row is not proof of a callable implementation. Check the actual
+	// current host list and built-in task tool constructors as well.
+	runtime := map[string]bool{}
+	for _, seed := range agent.BuiltinToolSeeds() {
+		runtime[seed.Key] = true
+	}
+	host, _ := s.hostTools()
+	for _, tool := range host {
+		runtime[tool.Name()] = true
+	}
+	return runtime
+}
+
+func (s *Server) expertSkillAvailable(name string) bool {
+	if !validSkillName(name) {
+		return false
+	}
+	if ok, _, err := resolveSkillFile(s.skillDir, name, "SKILL.md"); err == nil && ok {
+		// resolveSkillFile fences symlinks; stat only confirms it is a file.
+		info, err := os.Stat(filepath.Join(s.skillDir, name, "SKILL.md"))
+		return err == nil && info.Mode().IsRegular()
+	}
+	return false
 }
 
 func (s *Server) expertTemplateStatus(v expertTemplate, installed bool) (expertDependencies, error) {
@@ -72,26 +101,25 @@ func (s *Server) expertTemplateStatus(v expertTemplate, installed bool) (expertD
 	for _, row := range rows {
 		catalog[row.Key] = row
 	}
-	// A DB row is not proof of a callable implementation. Check the actual
-	// current host list and built-in task tool constructors as well.
-	runtime := map[string]bool{}
-	for _, seed := range agent.BuiltinToolSeeds() {
-		runtime[seed.Key] = true
-	}
-	host, _ := s.hostTools()
-	for _, tool := range host {
-		runtime[tool.Name()] = true
+	visibleSkills := map[string]bool{}
+	if installed {
+		role, err := s.m.pg.GetAgentByKey(v.Key)
+		if err != nil {
+			return expertDependencies{}, err
+		}
+		if role != nil {
+			names, err := s.m.pg.AgentSkillNames(role.ID)
+			if err != nil {
+				return expertDependencies{}, err
+			}
+			for _, name := range names {
+				visibleSkills[name] = true
+			}
+		}
 	}
 	skills := map[string]bool{}
 	for _, name := range v.Skills {
-		if !validSkillName(name) {
-			continue
-		}
-		if ok, _, err := resolveSkillFile(s.skillDir, name, "SKILL.md"); err == nil && ok {
-			// resolveSkillFile fences symlinks; stat only confirms it is a file.
-			info, err := os.Stat(filepath.Join(s.skillDir, name, "SKILL.md"))
-			skills[name] = err == nil && info.Mode().IsRegular()
-		}
+		skills[name] = s.expertSkillAvailable(name)
 	}
-	return inspectExpertDependencies(v, catalog, runtime, skills, installed), nil
+	return inspectExpertDependencies(v, catalog, s.expertRuntimeTools(), skills, installed, visibleSkills), nil
 }

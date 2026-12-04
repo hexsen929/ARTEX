@@ -52,6 +52,9 @@ func (s *Server) taskExpertTask(ctx context.Context, c *db.Conversation) (*Task,
 }
 
 func (s *Server) prepareTaskExpertTurn(ctx context.Context, c *db.Conversation) (context.Context, func(), error) {
+	if _, expert := expertTemplateByKey(c.AgentKey); expert {
+		ctx = agent.WithChatCapabilityNotice(ctx, expertRuntimeCapabilityNotice)
+	}
 	// Independent checks own a dedicated immutable evidence context and may
 	// verify an old finding after its source task is complete, like retests.
 	if c.AgentKey == db.FindingVerifierAgentKey || c.AgentKey == db.FindingRetestAgentKey {
@@ -124,6 +127,14 @@ func (s *Server) prepareTaskExpertTurn(ctx context.Context, c *db.Conversation) 
 	}()
 	return child, cleanup, nil
 }
+
+// Older saved prompts may name private-build tools that are absent here. This
+// code-owned notice keeps their actual contract accurate without overwriting
+// any operator prompt, history or chosen version.
+const expertRuntimeCapabilityNotice = `
+
+**Current expert runtime capabilities**: the current tool schemas define the callable contract even if an older saved prompt describes another version. Record facts with record_fact, including observation/inference and evidence; confirm_fact is not provided. add_credential stores kind/secret/domain/username/note and optional source IDs in the current task's encrypted inventory. Put provenance in note. list_credentials returns masked metadata only; credential_reuse_plan requires an explicit domain or asset_id and returns suggestions, never stored secret values or automatic logins. list_sessions includes only the current task's owned or explicitly handed-off sessions. session_eval supports plaintext PHP eval sessions only. There is no managed reverse_listen driver. VPS execution exists only in an operator-bound VPS conversation. Task tools require the server-persisted task association; a task ID in a prompt or input grants no task access. Do not claim unsupported operations succeeded.
+`
 
 // A trigger's concrete task is persisted before any agent turn is started.
 // Merged fires from several tasks carry taskID=0 and retain cross-task tools.

@@ -342,6 +342,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.seedProxyPoolTools()
 		s.seedStageShareTool()
 		s.seedSessionTools()
+		s.seedExpertCapabilityTools()
 		s.seedPassiveReconTool()
 		s.seedTunnelTools()
 		s.seedReproductionSchema()

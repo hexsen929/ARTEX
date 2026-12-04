@@ -56,12 +56,13 @@ const corpusDocument = { id: 1, title: "Synthetic corpus reference", path: "tgse
 const importReport = { imported: 1, existing_count: 2, invalid: 0, missing_content: 0, dry_run: true, errors: [] };
 let proxyConfig = { enabled: false, auto: false, mihomo_path: "", health_url: "https://health.example/synthetic", health_interval_seconds: 30, health_timeout_ms: 3000, rotate_seconds: 0, exhaustion: "fail_closed", pinned_id: "", subscriptions: [], nodes: [{ id: "fixture-a", name: "Synthetic node A", type: "http", server: "127.0.0.1", port: 18080, disabled: false, credentials_set: true }, { id: "fixture-b", name: "Synthetic node B", type: "socks5", server: "127.0.0.1", port: 11080, disabled: false, credentials_set: false }] };
 let proxyStatus = { requested_enabled: false, enabled: false, auto: false, state: "disabled", error: "", current_id: "", pinned_id: "", selected_at: "", checked_at: "", nodes: proxyConfig.nodes, health: [] };
-const readyDependencies = { ready: true, missing_tools: [], disabled_tools: [], unavailable_runtime_tools: [], unbound_tools: [], missing_skills: [], optional_unavailable_tools: [] };
+const readyDependencies = { ready: true, missing_tools: [], disabled_tools: [], unavailable_runtime_tools: [], unbound_tools: [], missing_skills: [], unbound_skills: [], optional_unavailable_tools: [] };
 const expertTemplates = [
   { key: "kb_curator", name: "Synthetic ready expert", description: "Synthetic ready template", prompt: "Synthetic expert prompt", tools: [], skills: [], dependencies: readyDependencies },
-  { key: "code_auditor", name: "Synthetic unavailable expert", description: "Synthetic missing dependency", prompt: "Synthetic expert prompt", tools: ["synthetic_missing"], skills: [], dependencies: { ...readyDependencies, ready: false, missing_tools: ["synthetic_missing"] } },
+  { key: "code_auditor", name: "Synthetic unavailable expert", description: "Synthetic missing implementation", prompt: "Synthetic expert prompt", tools: ["synthetic_missing"], skills: [], dependencies: { ...readyDependencies, ready: false, unavailable_runtime_tools: ["synthetic_missing"] } },
   { key: "cloud", name: "Synthetic enabled unavailable expert", description: "Synthetic existing role with missing dependencies", prompt: "Synthetic expert prompt", tools: ["synthetic_missing"], skills: [], dependencies: { ...readyDependencies, ready: false, missing_tools: ["synthetic_missing"] } },
   { key: "reverser", name: "Synthetic protected built-in", description: "A same-key built-in must remain protected", prompt: "Synthetic built-in prompt", tools: [], skills: [], dependencies: readyDependencies },
+  { key: "payout_analyst", name: "Synthetic repairable expert", description: "Synthetic available dependencies awaiting role bindings", prompt: "Synthetic template prompt differs from the retained role prompt", tools: ["kb_search"], skills: ["api-recon"], dependencies: { ...readyDependencies, ready: false, unbound_tools: ["kb_search"], unbound_skills: ["api-recon"] } },
 ];
 let expertAgents = [
   { id: "101", key: "kb_curator", name: "Synthetic ready expert", role: "assistant", builtin: false, enabled: true },
@@ -69,7 +70,12 @@ let expertAgents = [
   { id: "103", key: "cloud", name: "Synthetic enabled unavailable expert", role: "assistant", builtin: false, enabled: true },
   { id: "104", key: "reverser", name: "Synthetic protected built-in", role: "assistant", builtin: true, enabled: true },
   { id: "105", key: "worker", name: "Worker", role: "worker", builtin: true, enabled: true },
+  { id: "106", key: "payout_analyst", name: "Synthetic repairable expert", role: "assistant", builtin: false, enabled: false },
 ];
+const expertRolePrompts = {
+  payout_analyst: { agent_id: 106, prompt_id: 601, prompt: "Synthetic operator-customized payout prompt; preserve this exact role version." },
+  kb_curator: { agent_id: 101, prompt_id: 602, prompt: "Synthetic independent existing curator prompt; preserve this exact role version." },
+};
 
 await context.route("**/api/**", async (route) => {
   const request = route.request();
@@ -88,6 +94,21 @@ await context.route("**/api/**", async (route) => {
   else if (path === "/agents") data = { agents: expertAgents };
   else if (path === "/expert-templates" && method === "GET") data = { items: expertTemplates };
   else if (path === "/prompt-presets" && method === "GET") data = { items: [] };
+  else if (path.startsWith("/prompt-presets/role/") && method === "GET") data = expertRolePrompts[path.split("/")[3]];
+  else if (/^\/expert-templates\/[^/]+\/repair$/.test(path) && method === "POST") {
+    const key = path.split("/")[2];
+    const role = expertAgents.find((row) => row.key === key);
+    const template = expertTemplates.find((row) => row.key === key);
+    if (!role || role.builtin || !template) { status = 409; data = { error: "Synthetic expert bindings cannot be repaired" }; }
+    else {
+      const repaired_tools = [...template.dependencies.unbound_tools];
+      const repaired_skills = [...template.dependencies.unbound_skills];
+      const dependencies = { ...template.dependencies, unbound_tools: [], unbound_skills: [] };
+      dependencies.ready = ["missing_tools", "disabled_tools", "unavailable_runtime_tools", "unbound_tools", "missing_skills", "unbound_skills"].every((field) => dependencies[field].length === 0);
+      template.dependencies = dependencies;
+      data = { key, repaired_tools, repaired_skills, dependencies };
+    }
+  }
   else if (path === "/expert-templates/disable" && method === "POST") {
     expertAgents = expertAgents.map((row) => !row.builtin && expertTemplates.some((template) => template.key === row.key) ? { ...row, enabled: false } : row);
     data = { disabled: true };
@@ -372,17 +393,54 @@ try {
 
   await page.setViewportSize({ width: 1280, height: 960 });
   const beforeExpertVisit = mutations.length;
+  const originalExpertAgents = structuredClone(expertAgents);
+  const originalRepairDependencies = structuredClone(expertTemplates.find((row) => row.key === "payout_analyst").dependencies);
+  const readRetainedExpertPrompts = () => page.evaluate(async () => Promise.all(["payout_analyst", "kb_curator"].map(async (key) => {
+    const reply = await fetch(`/api/prompt-presets/role/${key}`);
+    if (!reply.ok) throw new Error("Synthetic role prompt read failed");
+    return reply.json();
+  })));
+  const retainedExpertPrompts = await readRetainedExpertPrompts();
   await visit("/system/extensions/");
   const readyExpert = page.getByTestId("expert-enabled-kb_curator");
   const unavailableExpert = page.getByTestId("expert-enabled-code_auditor");
   const enabledUnavailableExpert = page.getByTestId("expert-enabled-cloud");
+  const repairableExpert = page.getByTestId("expert-enabled-payout_analyst");
+  const repairableCard = page.getByTestId("expert-template-payout_analyst");
   await readyExpert.waitFor();
   assert.equal(mutations.length, beforeExpertVisit, "opening expert templates never changes role enablement or prompts");
+  assert.deepEqual(expertAgents, originalExpertAgents, "GET preserves every installed role's enabled state");
+  assert.deepEqual(expertTemplates.find((row) => row.key === "payout_analyst").dependencies, originalRepairDependencies, "GET does not repair missing bindings");
   assert.equal(await readyExpert.getAttribute("aria-checked"), "true");
   assert.equal(await unavailableExpert.getAttribute("aria-checked"), "false");
   assert.equal(await unavailableExpert.isDisabled(), true, "an expert with missing dependencies cannot be enabled");
   assert.equal(await enabledUnavailableExpert.isDisabled(), false, "an enabled expert can always be disabled despite missing dependencies");
   assert.equal(await page.getByTestId("expert-enabled-reverser").count(), 0, "a same-key built-in is never exposed as an expert toggle");
+  assert.equal(await page.getByTestId("expert-repair-reverser").count(), 0, "a same-key built-in is never exposed as a repair target");
+  assert.equal(await repairableExpert.getAttribute("aria-checked"), "false");
+  assert.equal(await repairableExpert.isDisabled(), true, "missing tool or skill bindings block enabling");
+  await repairableCard.getByText("Tools not bound to role:", { exact: true }).waitFor();
+  await repairableCard.getByText("Skills not bound to role:", { exact: true }).waitFor();
+  assert.equal(await repairableCard.getByRole("link", { name: "Open tool settings", exact: true }).getAttribute("href"), "/system/tools/");
+  assert.equal(await repairableCard.getByRole("link", { name: "Open skill settings", exact: true }).getAttribute("href"), "/system/skills/");
+  await clickResponse(page.getByTestId("expert-repair-payout_analyst"), "/expert-templates/payout_analyst/repair");
+  await page.waitForFunction(() => !document.querySelector('[data-testid="expert-enabled-payout_analyst"]').disabled);
+  await repairableCard.getByText("Dependencies ready", { exact: true }).waitFor();
+  assert.equal(await repairableExpert.getAttribute("aria-checked"), "false", "repairing dependencies never enables the role");
+  assert.equal(expertAgents.find((row) => row.key === "payout_analyst").enabled, false);
+  assert.deepEqual(mutations.slice(beforeExpertVisit).map(({ method, path, input }) => ({ method, path, input })), [{ method: "POST", path: "/expert-templates/payout_analyst/repair", input: {} }], "repair sends only the explicit binding action");
+  assert.deepEqual(expertTemplates.find((row) => row.key === "payout_analyst").dependencies, readyDependencies, "repair clears both required binding gaps");
+  assert.deepEqual(await readRetainedExpertPrompts(), retainedExpertPrompts, "repair preserves the customized role prompt and an independent existing role's prompt version");
+  await clickResponse(repairableExpert, "/expert-templates/payout_analyst/enabled");
+  await page.waitForFunction(() => document.querySelector('[data-testid="expert-enabled-payout_analyst"]').getAttribute("aria-checked") === "true");
+  assert.deepEqual(changes("/expert-templates/payout_analyst/enabled").map((row) => row.input), [{ enabled: true }], "only a separate switch action enables a repaired role");
+  await clickResponse(page.getByTestId("expert-repair-code_auditor"), "/expert-templates/code_auditor/repair");
+  await page.getByTestId("expert-repair-code_auditor").click({ trial: true });
+  assert.equal(await unavailableExpert.isDisabled(), true, "repair cannot fabricate a missing implementation");
+  assert.equal(await unavailableExpert.getAttribute("aria-checked"), "false");
+  await page.getByTestId("expert-template-code_auditor").getByText("No callable implementation:", { exact: true }).waitFor();
+  assert.equal(changes("/expert-templates/code_auditor/enabled").length, 0);
+  records.push("Explicit repair resolves required tool and skill bindings, preserves disabled state and existing prompt versions, permits separate enablement, and leaves missing implementations blocked");
   await clickResponse(enabledUnavailableExpert, "/expert-templates/cloud/enabled");
   await page.waitForFunction(() => document.querySelector('[data-testid="expert-enabled-cloud"]').getAttribute("aria-checked") === "false");
   assert.deepEqual(changes("/expert-templates/cloud/enabled").at(-1).input, { enabled: false });
@@ -396,11 +454,14 @@ try {
   assert.ok(expertAgents.filter((row) => !row.builtin).every((row) => !row.enabled), "disable-all stops every installed custom expert");
   assert.ok(expertAgents.filter((row) => row.builtin).every((row) => row.enabled), "disable-all preserves Worker and same-key built-ins");
   assert.equal(mutations.filter((row) => row.path.startsWith("/prompt-presets")).length, 0, "expert toggles never apply or rewrite prompt presets");
+  assert.equal(mutations.filter((row) => row.path.startsWith("/agents")).length, 0, "expert repair and toggles never rewrite native role prompts");
+  assert.deepEqual(await readRetainedExpertPrompts(), retainedExpertPrompts, "repair and enable/disable controls retain both original role prompt versions");
   await page.getByText("Disabling experts does not undo an applied prompt preset. Restore the role's earlier prompt version if needed.", { exact: false }).waitFor();
   for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height: 960 });
     await withinViewport(page.getByTestId("expert-disable-all"), "disable-all expert action");
     await withinViewport(readyExpert, "individual expert enablement switch");
+    await withinViewport(page.getByTestId("expert-repair-payout_analyst"), "expert binding repair action");
     await page.screenshot({ path: resolve(artifacts, `completion-experts-${width}.png`), fullPage: true });
   }
   records.push("Expert roles can be disabled individually or together without touching built-ins or prompts; missing dependencies block only enabling and controls fit mobile and desktop");

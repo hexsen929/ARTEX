@@ -11,8 +11,15 @@ func TestTaskChatContextIsExplicitAndDoesNotShareMutableToolSlices(t *testing.T)
 	if len(taskChatToolsFrom(t.Context())) != 0 {
 		t.Fatal("ordinary chat received task tools")
 	}
+	if chatCapabilityNoticeFrom(t.Context()) != "" {
+		t.Fatal("ordinary chat inherited an expert capability notice")
+	}
 	tools := []actool.CoreTool{NewToolSet(nil, "fixture").addIntent()}
 	ctx := WithTaskChatTools(t.Context(), tools)
+	ctx = WithChatCapabilityNotice(ctx, "Host-owned fixture capability contract")
+	if chatCapabilityNoticeFrom(ctx) != "Host-owned fixture capability contract" {
+		t.Fatal("host capability notice was lost")
+	}
 	tools[0] = nil
 	got := taskChatToolsFrom(ctx)
 	if len(got) != 1 || got[0] == nil {

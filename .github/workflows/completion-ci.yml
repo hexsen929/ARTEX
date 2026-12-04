@@ -12,7 +12,7 @@ on:
       version:
         description: Three-part application version embedded in the package
         required: true
-        default: '2.4.31'
+        default: '2.4.32'
         type: string
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 5
     env:
       SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
-      VERSION: ${{ inputs.version || '2.4.31' }}
+      VERSION: ${{ inputs.version || '2.4.32' }}
     outputs:
       sha: ${{ steps.identity.outputs.sha }}
       tree: ${{ steps.identity.outputs.tree }}

@@ -15,14 +15,33 @@ func TestExpertDependenciesInspectActualRuntimeEnablementBindingAndSkills(t *tes
 		"disabled": {Key: "disabled", Enabled: false}, "catalog_only": {Key: "catalog_only", Enabled: true},
 		"unbound": {Key: "unbound", Enabled: true},
 	}
-	d := inspectExpertDependencies(v, catalog, map[string]bool{"disabled": true, "unbound": true}, nil, true)
+	d := inspectExpertDependencies(v, catalog, map[string]bool{"disabled": true, "unbound": true}, nil, true, nil)
 	if d.Ready || !slices.Contains(d.MissingTools, "absent") || !slices.Contains(d.DisabledTools, "disabled") || !slices.Contains(d.UnavailableRuntimeTools, "catalog_only") || !slices.Contains(d.UnboundTools, "unbound") || len(d.MissingSkills) != 1 || !slices.Contains(d.OptionalUnavailableTools, "optional") {
 		t.Fatal(d)
 	}
 	v = expertTemplate{Key: "fixture", Tools: []string{"unbound", "optional"}, OptionalTools: []string{"optional"}}
-	d = inspectExpertDependencies(v, catalog, map[string]bool{"unbound": true}, nil, false)
+	d = inspectExpertDependencies(v, catalog, map[string]bool{"unbound": true}, nil, false, nil)
 	if !d.Ready {
 		t.Fatal("pre-install binding and optional capture are not required dependencies", d)
+	}
+}
+
+func TestExpertDependenciesRequireInstalledRoleSkillVisibility(t *testing.T) {
+	v := expertTemplate{Key: "fixture", Skills: []string{"present", "absent"}}
+	d := inspectExpertDependencies(v, nil, nil, map[string]bool{"present": true}, true, nil)
+	if d.Ready || !slices.Equal(d.MissingSkills, []string{"absent"}) || !slices.Equal(d.UnboundSkills, []string{"present"}) {
+		t.Fatal("disk presence must not imply role visibility", d)
+	}
+	v.Skills = []string{"present"}
+	for _, installed := range []bool{false, true} {
+		d = inspectExpertDependencies(v, nil, nil, map[string]bool{"present": true}, installed, map[string]bool{"present": true})
+		if !d.Ready || len(d.UnboundSkills) != 0 {
+			t.Fatal("available visible skill was rejected", d)
+		}
+	}
+	d = inspectExpertDependencies(v, nil, nil, map[string]bool{"present": true}, false, nil)
+	if !d.Ready {
+		t.Fatal("uninstalled role cannot have a missing visibility binding", d)
 	}
 }
 
@@ -32,7 +51,7 @@ func TestExpertPromptsDeclarePreviouslyUnboundDependenciesAndKBContract(t *testi
 		t.Fatal(err)
 	}
 	required := map[string][]string{
-		"exploit":      {"add_credential", "list_credentials", "credential_reuse_plan", "stage_share", "generate_webshell", "reverse_listen", "tunnel_deploy", "tunnel_list", "tunnel_probe"},
+		"exploit":      {"add_credential", "list_credentials", "credential_reuse_plan", "stage_share", "generate_webshell", "tunnel_deploy", "tunnel_list", "tunnel_probe"},
 		"cloud":        {"add_credential", "list_credentials", "credential_reuse_plan", "tunnel_deploy", "tunnel_probe"},
 		"avevasion":    {"get_task_worker_trace", "stage_share", "generate_webshell", "tunnel_list", "tunnel_probe"},
 		"reverser":     {"get_task_worker_trace", "add_credential", "stage_share"},

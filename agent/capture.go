@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -45,7 +46,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 	history := approvalHistory(s.Messages())
 	for i := range history {
 		if history[i].Kind == "tool_use" {
-			history[i].Text = string(guard.SafeToolInput(ctx, []byte(history[i].Text)))
+			history[i].Text = string(safeCapturedToolInput(ctx, history[i].Tool, []byte(history[i].Text)))
 		} else {
 			history[i].Text = guard.SafeText(ctx, history[i].Text)
 		}
@@ -118,10 +119,10 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 			intercept.TouchStatefulHeartbeat(ctx)
 			flush()
 			toolNames[ev.ToolUse.ID] = ev.ToolUse.Name
-			safeInput := guard.SafeToolInput(ctx, ev.ToolUse.Input)
+			safeInput := safeCapturedToolInput(ctx, ev.ToolUse.Name, ev.ToolUse.Input)
 			in := string(safeInput)
 			lastTool.start(ev.ToolUse.ID, ev.ToolUse.Name, in)
-			auditTrace.Start(ev.ToolUse.ID, ev.ToolUse.Name, safeInput)
+			auditTrace.StartSnapshot(ev.ToolUse.ID, ev.ToolUse.Name, ev.ToolUse.Input, safeInput)
 			pollDet.onToolUse(ev.ToolUse.ID, ev.ToolUse.Name, in)
 			gateDet.onToolUse(ev.ToolUse.ID, ev.ToolUse.Name, in)
 			rec(db.Activity{Kind: "tool_use", Tool: ev.ToolUse.Name, ToolUseID: ev.ToolUse.ID,
@@ -206,6 +207,55 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 	}
 	flush() // safety: any unflushed text if the stream ended without KindResult
 	return finalText, reason, guard.SafeError(ctx, rerr)
+}
+
+// Capture owns activity and approval-context snapshots, not the SDK's raw
+// transcript. Mask discovered credential fields here without mutating the
+// arguments actually dispatched to the tool or adding them to the egress guard
+// (which would prevent the encrypted inventory write itself).
+func safeCapturedToolInput(ctx context.Context, name string, raw json.RawMessage) json.RawMessage {
+	safe := guard.SafeToolInput(ctx, raw)
+	if name != "add_credential" && name != "ExecuteExtraTool" {
+		return safe
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(safe, &fields); err != nil || fields == nil {
+		if name == "add_credential" {
+			return json.RawMessage(`{"credential_input_redacted":true}`)
+		}
+		return safe
+	}
+	if name == "ExecuteExtraTool" {
+		credentialCall := false
+		for key, value := range fields {
+			if strings.EqualFold(key, "tool_name") {
+				var toolName string
+				_ = json.Unmarshal(value, &toolName)
+				credentialCall = credentialCall || toolName == "add_credential"
+			}
+		}
+		if !credentialCall {
+			return safe
+		}
+		// Decode all case variants: Go's tool input decoder accepts them, and
+		// preserving another spelling in the audit snapshot would leak it.
+		for key, value := range fields {
+			if strings.EqualFold(key, "params") {
+				fields[key] = safeCapturedToolInput(ctx, "add_credential", value)
+			}
+		}
+	} else {
+		for key := range fields {
+			if strings.EqualFold(key, "secret") || strings.EqualFold(key, "username") || strings.EqualFold(key, "note") {
+				fields[key] = json.RawMessage(`"[redacted]"`)
+			}
+		}
+	}
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return json.RawMessage(`{"credential_input_redacted":true}`)
+	}
+	return encoded
 }
 
 func activityWithUsage(activity db.Activity, usage *llm.Usage) db.Activity {

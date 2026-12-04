@@ -23,6 +23,7 @@ type ExpertDependencies = {
   unavailable_runtime_tools: string[];
   unbound_tools: string[];
   missing_skills: string[];
+  unbound_skills: string[];
   optional_unavailable_tools: string[];
 };
 type Expert = {
@@ -40,6 +41,11 @@ type ExpertInstallResult = {
   missing_tools?: string[];
   dependencies?: ExpertDependencies;
 };
+type ExpertRepairResult = {
+  repaired_tools: string[];
+  repaired_skills: string[];
+  dependencies: ExpertDependencies;
+};
 type SkillHit = { skill: string; path: string; category: string; kind: string; snippet: string; score: number };
 const empty = (): Preset => ({ id: 0, version: 0, name: "", body: "" });
 const send = <T,>(path: string, method: string, value: unknown) =>
@@ -53,6 +59,7 @@ function ExpertDependencyStatus({ dependencies }: { dependencies?: ExpertDepende
     { key: "runtime", label: t("No callable implementation"), values: dependencies.unavailable_runtime_tools },
     { key: "bindings", label: t("Tools not bound to role"), values: dependencies.unbound_tools },
     { key: "skills", label: t("Missing skills"), values: dependencies.missing_skills },
+    { key: "skill-bindings", label: t("Skills not bound to role"), values: dependencies.unbound_skills },
     { key: "optional", label: t("Optional tools unavailable"), values: dependencies.optional_unavailable_tools },
   ];
   return (
@@ -66,6 +73,21 @@ function ExpertDependencyStatus({ dependencies }: { dependencies?: ExpertDepende
           <code>{group.values.join(", ")}</code>
         </p>
       ))}
+      {!dependencies.ready && (
+        <div className="space-y-1">
+          <p className="text-muted-foreground">
+            {t("Repair bindings adds available template tools and skills to this role. Disabled tools and missing implementations or files must be resolved separately.")}
+          </p>
+          <div className="flex flex-wrap gap-3">
+            {(dependencies.missing_tools?.length || dependencies.disabled_tools?.length || dependencies.unavailable_runtime_tools?.length || dependencies.unbound_tools?.length) ? (
+              <Link href="/system/tools/" className="underline underline-offset-2">{t("Open tool settings")}</Link>
+            ) : null}
+            {(dependencies.missing_skills?.length || dependencies.unbound_skills?.length) ? (
+              <Link href="/system/skills/" className="underline underline-offset-2">{t("Open skill settings")}</Link>
+            ) : null}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -160,7 +182,7 @@ export default function Page() {
           {experts.map((row) => {
             const installed = roles.find((item) => item.key === row.key);
             return (
-              <div className="space-y-2 rounded-md border p-3" key={row.key}>
+              <div className="space-y-2 rounded-md border p-3" key={row.key} data-testid={`expert-template-${row.key}`}>
                 <div className="flex flex-wrap justify-between gap-2">
                   <div>
                     <h3 className="font-medium">{row.name}</h3>
@@ -191,7 +213,7 @@ export default function Page() {
                   </Button>
                 </div>
                 {installed && !installed.builtin && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Switch
                       id={`expert-enabled-${row.key}`}
                       data-testid={`expert-enabled-${row.key}`}
@@ -208,6 +230,27 @@ export default function Page() {
                       })}
                     />
                     <Label htmlFor={`expert-enabled-${row.key}`}>{installed.enabled ? t("Enabled") : t("Disabled")}</Label>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      data-testid={`expert-repair-${row.key}`}
+                      onClick={() => void action(async () => {
+                        let result: ExpertRepairResult;
+                        try {
+                          result = await send<ExpertRepairResult>(`/expert-templates/${row.key}/repair`, "POST", {});
+                        } finally {
+                          await load();
+                        }
+                        if (result.dependencies.ready) {
+                          toast.success(t("Role bindings repaired. Review its settings before enabling it."));
+                        } else {
+                          toast.warning(t("Available role bindings repaired; other required dependencies remain unavailable."));
+                        }
+                      })}
+                    >
+                      {t("Repair bindings")}
+                    </Button>
                   </div>
                 )}
                 <ExpertDependencyStatus dependencies={row.dependencies} />
