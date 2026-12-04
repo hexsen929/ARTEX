@@ -24,6 +24,7 @@ import {
   Sparkles,
   Target,
   Terminal,
+  Trash2,
   Wrench,
 } from "lucide-react";
 
@@ -136,7 +137,6 @@ export const sidebarItems: NavGroup[] = [
       { id: "llm", title: t("LLM"), url: "/system/llm", icon: Brain },
       { id: "agents", title: t("Agent"), url: "/system/agents", icon: Bot },
       { id: "mcp", title: t("MCP"), url: "/system/mcp", icon: Plug },
-      { id: "extensions", title: t("Expert roles and reusable prompts"), url: "/system/extensions", icon: Sparkles },
       { id: "skills", title: t("Skill"), url: "/system/skills", icon: Sparkles },
       { id: "llm-records", title: t("LLM Recording"), url: "/function/llm-records", icon: Radio },
     ],
@@ -151,6 +151,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "intercept", title: t("Interception Rules"), url: "/system/intercept", icon: ShieldAlert },
       { id: "asset-intercept", title: t("Asset Interception"), url: "/system/intercept/assets", icon: Ban },
       { id: "approvals", title: t("Approval Records"), url: "/system/intercept/approvals", icon: ClipboardList },
+      { id: "cleanup", title: t("Managed residue cleanup"), url: "/system/cleanup", icon: Trash2 },
       { id: "logs", title: t("Logs"), url: "/system/logs", icon: ScrollText },
       { id: "settings", title: t("System Settings"), url: "/system/settings", icon: Settings2 },
     ],

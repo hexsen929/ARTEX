@@ -27,6 +27,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Consolidate installed expert controls and current prompt editing in Agent management. Retire the separate expert-template and reusable-prompt page, redirect existing bookmarks, and preserve saved agents, prompts, bindings and history.
+- Keep skill full-text search in the Skill library and managed residue cleanup under System, so retiring the duplicate configuration page does not remove these tools.
+
 ### Added
 
 - **Custom OpenAI-compatible preset in the LLM profile form** (#677): the format selector offers "Custom OpenAI-compatible", which selects the existing `openai` format and shows the expected base-URL shape (`https://<host>/v1`) with a one-line hint. It is UI-only: no vendor host, no schema change, and nothing is prefilled, so an empty base URL keeps the documented public fallback. The preset is re-derived from the saved base URL when a profile reopens, and tests pin the base-URL normalization (bare `/v1`, trailing slash, a pasted `/chat/completions`, whitespace, path prefix, host:port).

@@ -39,7 +39,8 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { AgentEditor } from "@/components/agent-editor";
 import { t } from "@/i18n";
-import { api } from "@/lib/api";
+import { api, http } from "@/lib/api";
+import { AgentExpertControls, type ExpertRole, type AgentAction } from "@/components/agent-expert-controls";
 import type { Agent } from "@/lib/types";
 
 // AgentGridCard is one clickable tile opening the agent's editor drawer. Custom
@@ -48,10 +49,16 @@ function AgentGridCard({
   agent,
   onOpen,
   onDeleted,
+  expert,
+  busy,
+  action,
 }: {
   agent: Agent;
   onOpen: () => void;
   onDeleted: () => void;
+  expert?: ExpertRole;
+  busy: boolean;
+  action: AgentAction;
 }) {
   async function del() {
     try {
@@ -63,8 +70,8 @@ function AgentGridCard({
     }
   }
   return (
-    <div className="hover:border-primary/50 group relative flex flex-col gap-2 rounded-lg border p-4 transition-colors">
-      <button type="button" onClick={onOpen} className="flex flex-col gap-2 text-left">
+    <div data-testid={`agent-card-${agent.key}`} className="hover:border-primary/50 group relative flex min-w-0 flex-col gap-2 rounded-lg border p-4 transition-colors">
+      <button type="button" onClick={onOpen} className="flex min-w-0 flex-col gap-2 text-left">
         <div className="flex flex-wrap items-center gap-2">
           <Bot className="text-muted-foreground size-4" />
           <span className="text-sm font-medium">{agent.name}</span>
@@ -93,6 +100,7 @@ function AgentGridCard({
           <span className="rounded border px-1.5 py-0.5">{t("Tools {count}", { count: agent.tool_count ?? 0 })}</span>
         </div>
       </button>
+      {expert && !agent.builtin && <AgentExpertControls agent={agent} expert={expert} busy={busy} action={action} />}
       {!agent.builtin && (
         <AlertDialog>
           <AlertDialogTrigger asChild>
@@ -216,12 +224,42 @@ export default function AgentsPage() {
   const [agents, setAgents] = React.useState<Agent[]>([]);
   const [editKey, setEditKey] = React.useState<string | null>(null);
 
-  const reload = React.useCallback(() => {
-    api.agents().then(setAgents).catch(() => setAgents([]));
+  const [experts, setExperts] = React.useState<ExpertRole[]>([]);
+  const [error, setError] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+
+  const reload = React.useCallback(async () => {
+    const [agentsResult, expertsResult] = await Promise.allSettled([
+      api.agents(),
+      http<{ items: ExpertRole[] }>("/expert-templates"),
+    ]);
+    const errors: string[] = [];
+    if (agentsResult.status === "fulfilled") setAgents(agentsResult.value);
+    else errors.push(String(agentsResult.reason));
+    if (expertsResult.status === "fulfilled") setExperts(expertsResult.value.items ?? []);
+    else {
+      setExperts([]);
+      errors.push(String(expertsResult.reason));
+    }
+    setError(errors.join(" · "));
   }, []);
   React.useEffect(() => {
-    reload();
+    void reload();
   }, [reload]);
+
+  const action: AgentAction = async (run) => {
+    setBusy(true);
+    try {
+      await run();
+    } catch (err) {
+      toast.error(err instanceof Error ? t(err.message) : String(err));
+    } finally {
+      await reload();
+      setBusy(false);
+    }
+  };
+  const installedExperts = agents.filter((agent) => !agent.builtin && experts.some((expert) => expert.key === agent.key));
+  const enabledExperts = installedExperts.filter((agent) => agent.enabled);
 
   const editing = agents.find((a) => a.key === editKey) ?? null;
 
@@ -242,10 +280,34 @@ export default function AgentsPage() {
         />
       </div>
 
+      {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
       <Card>
         <CardHeader>
           <CardTitle>{t("Agent list")}</CardTitle>
           <CardDescription>{t("{count} total", { count: agents.length })}</CardDescription>
+          {installedExperts.length > 0 && (
+            <div className="space-y-2 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm" data-testid="expert-enablement-status">
+                  {t("{enabled} of {installed} installed expert roles enabled", { enabled: enabledExperts.length, installed: installedExperts.length })}
+                </p>
+                <Button
+                  variant="outline"
+                  disabled={busy || enabledExperts.length === 0}
+                  data-testid="expert-disable-all"
+                  onClick={() => void action(async () => {
+                    await http("/expert-templates/disable", { method: "POST", body: JSON.stringify({}) });
+                    toast.success(t("All expert roles disabled"));
+                  })}
+                >
+                  {t("Disable all expert roles")}
+                </Button>
+              </div>
+              <p className="text-muted-foreground text-xs">
+                {t("Disabled experts do not run. Prompts, bindings and history are kept; the Planner and Worker continue normally.")}
+              </p>
+            </div>
+          )}
         </CardHeader>
         <CardContent>
           {agents.length === 0 ? (
@@ -253,7 +315,8 @@ export default function AgentsPage() {
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {agents.map((a) => (
-                <AgentGridCard key={a.key} agent={a} onOpen={() => setEditKey(a.key)} onDeleted={reload} />
+                <AgentGridCard key={a.key} agent={a} onOpen={() => setEditKey(a.key)} onDeleted={reload}
+                  expert={experts.find((expert) => expert.key === a.key)} busy={busy} action={action} />
               ))}
             </div>
           )}

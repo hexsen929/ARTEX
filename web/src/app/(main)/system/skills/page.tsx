@@ -45,6 +45,7 @@ import { formatShortDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 import { t } from "@/i18n";
+import { SkillSearch } from "@/components/skill-search";
 import type { Agent, SkillItem, MCPServer, SkillCall, MissingSkill } from "@/lib/types";
 
 // ── Tree node ──────────────────────────────────────────────────────────────
@@ -741,6 +742,10 @@ export default function SkillsPage() {
           </Popover>
         )}
       </div>
+      <details className="shrink-0 border-b px-4 py-2 lg:px-6">
+        <summary className="cursor-pointer text-sm">{t("Skill full-text search")}</summary>
+        <div className="max-h-80 overflow-y-auto py-3"><SkillSearch /></div>
+      </details>
       <div className="flex flex-1 overflow-hidden">
         {/* ── left file tree ── */}
         <div className="flex w-64 shrink-0 flex-col border-r">

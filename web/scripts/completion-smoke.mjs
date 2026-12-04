@@ -92,6 +92,17 @@ await context.route("**/api/**", async (route) => {
   else if (path === "/tasks") data = { tasks, active: "" };
   else if (path === "/companies") data = [];
   else if (path === "/agents") data = { agents: expertAgents };
+  else if (/^\/agents\/[^/]+$/.test(path) && method === "GET") {
+    const key = path.split("/")[2];
+    const saved = expertRolePrompts[key];
+    data = { agent: expertAgents.find((row) => row.key === key), prompt: saved?.prompt ?? "Synthetic native prompt", versions: saved ? [{ id: saved.prompt_id, version: 9, template_text: saved.prompt, ts: now.toISOString() }] : [], variables: [], visibility: { mcp: [], skill: [] }, llm_profiles: [] };
+  }
+  else if (path === "/mcp") data = { servers: [] };
+  else if (path === "/skills") data = { skills: [] };
+  else if (path === "/tools") data = { tools: [] };
+  else if (path === "/skills/missing") data = { items: [] };
+  else if (path === "/skills/search") data = { hits: [{ skill: "synthetic-skill", path: "synthetic-skill/SKILL.md", category: "fixture", snippet: "Synthetic indexed skill evidence" }] };
+  else if (path === "/maintenance/cleanup") data = { items: [], scan_token: "synthetic-read-only-scan", total_count: 0, total_bytes: 0 };
   else if (path === "/expert-templates" && method === "GET") data = { items: expertTemplates };
   else if (path === "/prompt-presets" && method === "GET") data = { items: [] };
   else if (path.startsWith("/prompt-presets/role/") && method === "GET") data = expertRolePrompts[path.split("/")[3]];
@@ -396,19 +407,25 @@ try {
   const originalExpertAgents = structuredClone(expertAgents);
   const originalRepairDependencies = structuredClone(expertTemplates.find((row) => row.key === "payout_analyst").dependencies);
   const readRetainedExpertPrompts = () => page.evaluate(async () => Promise.all(["payout_analyst", "kb_curator"].map(async (key) => {
-    const reply = await fetch(`/api/prompt-presets/role/${key}`);
+    const reply = await fetch(`/api/agents/${key}`);
     if (!reply.ok) throw new Error("Synthetic role prompt read failed");
-    return reply.json();
+    const { prompt, versions } = await reply.json();
+    return { prompt, versions };
   })));
   const retainedExpertPrompts = await readRetainedExpertPrompts();
   await visit("/system/extensions/");
+  await page.waitForURL("**/system/agents/");
+  await page.getByRole("heading", { name: "Agent", exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Expert roles and reusable prompts", exact: true }).count(), 0, "the sidebar has only the native Agent management entry");
+  assert.equal(await page.getByRole("heading", { name: "Reusable prompt presets", exact: true }).count(), 0, "the retired page cannot apply a second prompt preset");
+  assert.equal(requests.filter((row) => row.path.startsWith("/prompt-presets")).length, 0, "native Agent management never fetches the retired preset APIs");
   const readyExpert = page.getByTestId("expert-enabled-kb_curator");
   const unavailableExpert = page.getByTestId("expert-enabled-code_auditor");
   const enabledUnavailableExpert = page.getByTestId("expert-enabled-cloud");
   const repairableExpert = page.getByTestId("expert-enabled-payout_analyst");
-  const repairableCard = page.getByTestId("expert-template-payout_analyst");
+  const repairableCard = page.getByTestId("agent-card-payout_analyst");
   await readyExpert.waitFor();
-  assert.equal(mutations.length, beforeExpertVisit, "opening expert templates never changes role enablement or prompts");
+  assert.equal(mutations.length, beforeExpertVisit, "the legacy link redirects to native Agent management without changing role enablement or prompts");
   assert.deepEqual(expertAgents, originalExpertAgents, "GET preserves every installed role's enabled state");
   assert.deepEqual(expertTemplates.find((row) => row.key === "payout_analyst").dependencies, originalRepairDependencies, "GET does not repair missing bindings");
   assert.equal(await readyExpert.getAttribute("aria-checked"), "true");
@@ -417,6 +434,14 @@ try {
   assert.equal(await enabledUnavailableExpert.isDisabled(), false, "an enabled expert can always be disabled despite missing dependencies");
   assert.equal(await page.getByTestId("expert-enabled-reverser").count(), 0, "a same-key built-in is never exposed as an expert toggle");
   assert.equal(await page.getByTestId("expert-repair-reverser").count(), 0, "a same-key built-in is never exposed as a repair target");
+  await repairableCard.getByRole("button").first().click();
+  const agentEditor = page.getByRole("dialog");
+  await agentEditor.locator("textarea").first().waitFor();
+  await page.waitForFunction(() => document.querySelector('[role="dialog"] textarea')?.value.includes("operator-customized payout prompt"));
+  assert.equal(await agentEditor.locator("textarea").first().inputValue(), expertRolePrompts.payout_analyst.prompt, "the native editor shows the active customized prompt rather than the factory template");
+  assert.equal(await page.getByText(expertTemplates.find((row) => row.key === "payout_analyst").prompt, { exact: true }).count(), 0, "factory prompt previews no longer compete with the current prompt");
+  await page.keyboard.press("Escape");
+  await agentEditor.waitFor({ state: "hidden" });
   assert.equal(await repairableExpert.getAttribute("aria-checked"), "false");
   assert.equal(await repairableExpert.isDisabled(), true, "missing tool or skill bindings block enabling");
   await repairableCard.getByText("Tools not bound to role:", { exact: true }).waitFor();
@@ -438,7 +463,7 @@ try {
   await page.getByTestId("expert-repair-code_auditor").click({ trial: true });
   assert.equal(await unavailableExpert.isDisabled(), true, "repair cannot fabricate a missing implementation");
   assert.equal(await unavailableExpert.getAttribute("aria-checked"), "false");
-  await page.getByTestId("expert-template-code_auditor").getByText("No callable implementation:", { exact: true }).waitFor();
+  await page.getByTestId("agent-card-code_auditor").getByText("No callable implementation:", { exact: true }).waitFor();
   assert.equal(changes("/expert-templates/code_auditor/enabled").length, 0);
   records.push("Explicit repair resolves required tool and skill bindings, preserves disabled state and existing prompt versions, permits separate enablement, and leaves missing implementations blocked");
   await clickResponse(enabledUnavailableExpert, "/expert-templates/cloud/enabled");
@@ -456,7 +481,6 @@ try {
   assert.equal(mutations.filter((row) => row.path.startsWith("/prompt-presets")).length, 0, "expert toggles never apply or rewrite prompt presets");
   assert.equal(mutations.filter((row) => row.path.startsWith("/agents")).length, 0, "expert repair and toggles never rewrite native role prompts");
   assert.deepEqual(await readRetainedExpertPrompts(), retainedExpertPrompts, "repair and enable/disable controls retain both original role prompt versions");
-  await page.getByText("Disabling experts does not undo an applied prompt preset. Restore the role's earlier prompt version if needed.", { exact: false }).waitFor();
   for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height: 960 });
     await withinViewport(page.getByTestId("expert-disable-all"), "disable-all expert action");
@@ -464,7 +488,19 @@ try {
     await withinViewport(page.getByTestId("expert-repair-payout_analyst"), "expert binding repair action");
     await page.screenshot({ path: resolve(artifacts, `completion-experts-${width}.png`), fullPage: true });
   }
-  records.push("Expert roles can be disabled individually or together without touching built-ins or prompts; missing dependencies block only enabling and controls fit mobile and desktop");
+  records.push("Legacy expert links redirect to native Agent management; its editor shows the current prompt, and operational controls preserve built-ins and prompts at mobile and desktop widths");
+
+  const beforeAuxiliaryVisits = mutations.length;
+  await visit("/system/skills/");
+  await page.getByText("Skill full-text search", { exact: true }).first().click();
+  await page.getByRole("textbox", { name: "Skill query", exact: true }).fill("evidence");
+  await clickResponse(page.getByRole("button", { name: "Search", exact: true }), "/skills/search", "GET");
+  await page.getByText("Synthetic indexed skill evidence", { exact: true }).waitFor();
+  await visit("/system/cleanup/");
+  await clickResponse(page.getByRole("button", { name: "Scan managed residues", exact: true }), "/maintenance/cleanup", "GET");
+  await page.getByText("0 cleanup candidates", { exact: false }).waitFor();
+  assert.equal(mutations.length, beforeAuxiliaryVisits, "relocated skill search and cleanup scan remain read-only");
+  records.push("Skill full-text search and managed cleanup remain reachable in their owning pages after retiring the expert/preset page");
 
   assert.deepEqual(pageErrors, [], "no uncaught browser errors on completion pages");
   assert.equal(mutations.filter((row) => /\/test$|\/tasks\//.test(row.path)).length, 0, "UI checks never send a real notification or start a task");
