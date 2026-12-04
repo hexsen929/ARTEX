@@ -87,7 +87,6 @@ export default function Page() {
     total_bytes: number;
   } | null>(null);
   const [selectedCleanup, setSelectedCleanup] = React.useState<string[]>([]);
-  const [dependencyResults, setDependencyResults] = React.useState<Record<string, ExpertDependencies>>({});
   const load = React.useCallback(async () => {
     const [e, p, a] = await Promise.all([
       http<{ items: Expert[] }>("/expert-templates"),
@@ -148,10 +147,6 @@ export default function Page() {
                         {},
                       );
                       await load();
-                      if (result.dependencies) {
-                        const dependencies = result.dependencies;
-                        setDependencyResults((current) => ({ ...current, [row.key]: dependencies }));
-                      }
                       if (result.enabled === false) {
                         toast.warning(t("Role installed disabled; resolve its required dependencies before enabling it."));
                       } else {
@@ -165,7 +160,7 @@ export default function Page() {
                   {roles.some((a) => a.key === row.key) ? t("Keep existing role") : t("Install role")}
                 </Button>
               </div>
-              <ExpertDependencyStatus dependencies={dependencyResults[row.key] ?? row.dependencies} />
+              <ExpertDependencyStatus dependencies={row.dependencies} />
               {roles.find((item) => item.key === row.key)?.enabled === false ? (
                 <p className="text-muted-foreground text-xs">{t("This role is disabled. Resolve dependencies and review its settings before enabling it.")}</p>
               ) : null}

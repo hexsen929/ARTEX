@@ -28,6 +28,9 @@ func TestExpertTemplateConflictsAndNativePromptPresetVersions(t *testing.T) {
 		t.Fatal(role, err)
 	}
 	t.Cleanup(func() { _, _ = s.m.pg.Exec(`DELETE FROM agents WHERE id=$1`, role.ID) })
+	t.Cleanup(func() {
+		_, _ = s.m.pg.Exec(`UPDATE tools SET agents=agents-'code_auditor' WHERE agents ? 'code_auditor'`)
+	})
 	if _, err = s.m.pg.SavePrompt(role.ID, "operator custom prompt", "fixture", "operator"); err != nil {
 		t.Fatal(err)
 	}
@@ -35,6 +38,35 @@ func TestExpertTemplateConflictsAndNativePromptPresetVersions(t *testing.T) {
 	current, _ := s.m.pg.CurrentPrompt(role.ID)
 	if w.Code != 200 || current != "operator custom prompt" {
 		t.Fatal("template overwrote existing role", w.Code, current)
+	}
+	// List the installed role's actual bindings, rather than the pre-install
+	// template's hypothetical bindings. Inspecting it must not rebind a tool
+	// the operator deliberately removed or enable the installed role.
+	if err = s.m.pg.RemoveAgentFromTool(role.Key, "record_fact"); err != nil {
+		t.Fatal(err)
+	}
+	w = reportPortRequest(t, s, token, http.MethodGet, "/api/expert-templates", nil)
+	var templates struct {
+		Items []expertTemplateItem `json:"items"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &templates) != nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	found := false
+	for _, item := range templates.Items {
+		if item.Key == role.Key {
+			found = true
+			if item.Dependencies.Ready || !strings.Contains(strings.Join(item.Dependencies.UnboundTools, ","), "record_fact") {
+				t.Fatalf("installed role's removed binding was ignored: %+v", item.Dependencies)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("installed expert absent from template listing")
+	}
+	unchanged, err := s.m.pg.GetAgentByKey(role.Key)
+	if err != nil || unchanged == nil || unchanged.Enabled != role.Enabled {
+		t.Fatal("dependency inspection changed role enablement", unchanged, err)
 	}
 	w = reportPortRequest(t, s, token, http.MethodPost, "/api/prompt-presets", map[string]any{"name": prefix, "body": "Fixture supplemental prompt"})
 	var preset promptPreset

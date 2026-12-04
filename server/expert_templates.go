@@ -4,8 +4,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"github.com/Autumn-27/artex/db"
 	"net/http"
+
+	"github.com/Autumn-27/artex/db"
 )
 
 //go:embed expert_templates.json
@@ -31,9 +32,18 @@ func (s *Server) registerExpertExtensions(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/expert-templates", func(w http.ResponseWriter, r *http.Request) {
 		var rows []expertTemplate
 		_ = json.Unmarshal(expertDefinitions, &rows)
+		roles, err := s.m.pg.ListAgents()
+		if err != nil {
+			writeErr(w, 503, "Could not read role")
+			return
+		}
+		installed := make(map[string]bool, len(roles))
+		for _, role := range roles {
+			installed[role.Key] = true
+		}
 		items := make([]expertTemplateItem, 0, len(rows))
 		for _, row := range rows {
-			status, err := s.expertTemplateStatus(row, false)
+			status, err := s.expertTemplateStatus(row, installed[row.Key])
 			if err != nil {
 				writeErr(w, 503, "Could not inspect template dependencies")
 				return
