@@ -122,9 +122,10 @@ func TestLegacyFindingChecksMigrationPreservesHistoryAndRestoresAPI(t *testing.T
 		t.Fatalf("migration changed legacy history:\nbefore %s\nafter  %s", wantLegacy, got)
 	}
 	after := readApplied(t, d)
-	if len(after) != len(before)+1 || after[len(before)].version != 40 {
-		t.Fatalf("expected only forward migration 0040: before=%+v after=%+v", before, after)
+	if len(after) <= len(before) || after[len(before)].version != 40 {
+		t.Fatalf("expected forward migrations beginning with 0040: before=%+v after=%+v", before, after)
 	}
+	assertEmbeddedApplied(t, d)
 	for i := range before {
 		if before[i].version != after[i].version || before[i].name != after[i].name || before[i].checksum != after[i].checksum || !before[i].appliedAt.Equal(after[i].appliedAt) {
 			t.Fatalf("historical migration ledger changed: before=%+v after=%+v", before[i], after[i])

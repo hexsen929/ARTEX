@@ -1106,7 +1106,9 @@ export default function ChatPage() {
   React.useEffect(() => {
     api
       .agents()
-      .then(setAgents)
+      .then((rows) => setAgents(rows.map((agent) => ({
+        ...agent, name: agentDisplayName(agent), description: agentDisplayDescription(agent),
+      }))))
       .catch(() => {
         /* Agent metadata is optional for rendering an existing conversation. */
       });
