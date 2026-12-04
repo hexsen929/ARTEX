@@ -101,7 +101,7 @@ func TestExpertCredentialToolsEncryptMaskAndIsolateTaskInventory(t *testing.T) {
 	} {
 		assertMasked(callExpertCredentialTool(t, tools["add_credential"], ctx, injected, true))
 	}
-	foreignIntent, err := second.Store.AddNode(db.KindIntent, map[string]any{"summary": "synthetic foreign provenance"}, 0, "pending", "fixture", nil)
+	foreignIntent, err := second.Store.AddIntent(map[string]any{"summary": "synthetic foreign provenance"}, 0, nil, "fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
