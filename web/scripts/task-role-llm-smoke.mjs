@@ -180,8 +180,25 @@ try {
   for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height: 960 });
     for (const key of ["worker", "planner", "mainagent"]) {
-      const box = await page.locator(`#task-agent-llm-${key}`).boundingBox();
-      assert.ok(box && box.width > 0 && box.x >= -1 && box.x + box.width <= width + 1, `${key} fits ${width}px`);
+      // Radix repositions the open popover asynchronously after a resize.
+      const control = page.locator(`#task-agent-llm-${key}`);
+      await control.scrollIntoViewIfNeeded();
+      let box;
+      const deadline = Date.now() + 5000;
+      do {
+        box = await control.boundingBox();
+        if (box && box.width > 0 && box.x >= -1 && box.x + box.width <= width + 1) break;
+        await new Promise((done) => setTimeout(done, 25));
+      } while (Date.now() < deadline);
+      assert.ok(box && box.width > 0 && box.x >= -1 && box.x + box.width <= width + 1, `${key} fits ${width}px: ${JSON.stringify(box)}`);
+    }
+    const saveControl = page.getByRole("button", { name: tr("Save"), exact: true });
+    await saveControl.scrollIntoViewIfNeeded();
+    const saveBox = await saveControl.boundingBox();
+    assert.ok(saveBox && saveBox.y >= 0 && saveBox.y + saveBox.height <= 960, "Save is reachable by scrolling the panel");
+    if (width === 360) {
+      await choose("mainagent", tr("Follow Agent settings"));
+      await choose("mainagent", "Synthetic profile 1 · model-1");
     }
     await page.screenshot({ path: resolve(artifacts, `role-llm-task-${width}.png`), fullPage: true });
   }
