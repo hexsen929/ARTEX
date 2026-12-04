@@ -95,6 +95,8 @@ jobs:
           go vet ./...
       - name: Expert capability and binding regressions
         run: go test -count=1 -p 1 ./agent ./intercept ./server -run 'TaskAgentLLM|Expert|TaskChatContext|DomainToolsDeclareNoTarget|Trace.*Snapshot'
+      - name: JSONB Unicode and side-question checkpoint regressions
+        run: go test -count=1 -p 1 ./db ./sidequestion ./server -run 'JsonbClean|Side'
       - name: All backend regressions on a fresh database
         run: go test -count=1 -p 1 ./...
       - name: Race check task, knowledge, notification and proxy lifecycles

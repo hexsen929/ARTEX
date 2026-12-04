@@ -11,6 +11,7 @@ import (
 
 	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func sideFixture(t *testing.T) (*DB, sidequestion.Snapshot) {
@@ -30,6 +31,45 @@ func sideFixture(t *testing.T) (*DB, sidequestion.Snapshot) {
 		t.Fatal(err)
 	}
 	return d, s
+}
+
+func TestSideSnapshotRawJSONSurrogatesPersistAndReload(t *testing.T) {
+	d, s := sideFixture(t)
+	s.Version++
+	s.Request.Messages = []llm.Message{{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{
+		Type: llm.BlockToolUse, ID: "unicode-fixture", Name: "fixture",
+		Input: json.RawMessage(`{"high":"\ud800","low":"\udfff","pair":"\uD83D\uDE00","literal":"\\ud800","nul":"a\u0000b","large":9007199254740993}`),
+	}}}}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rejected []byte
+	err = d.QueryRowContext(t.Context(), `SELECT $1::jsonb`, string(raw)).Scan(&rejected)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "22P02" {
+		t.Fatalf("fixture must reproduce PostgreSQL's checkpoint error, got %v", err)
+	}
+	if err := d.SaveSideSnapshot(t.Context(), s); err != nil {
+		t.Fatalf("RawMessage checkpoint must persist in PostgreSQL: %v", err)
+	}
+	got, err := d.SideSnapshot(t.Context(), s.Parent.Key())
+	if err != nil || got == nil || got.Version != s.Version {
+		t.Fatalf("checkpoint reload: %v", err)
+	}
+	var input map[string]json.RawMessage
+	if err := json.Unmarshal(got.Request.Messages[0].Content[0].Input, &input); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"high": "�", "low": "�", "pair": "😀", "literal": `\ud800`, "nul": "ab"} {
+		var value string
+		if err := json.Unmarshal(input[key], &value); err != nil || value != want {
+			t.Fatalf("%s=%q want=%q err=%v", key, value, want, err)
+		}
+	}
+	if string(input["large"]) != "9007199254740993" {
+		t.Fatal("provider JSON integer lost precision")
+	}
 }
 
 func TestSideHistoryIdempotencyPagingAndRecovery(t *testing.T) {

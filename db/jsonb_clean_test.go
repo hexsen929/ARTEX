@@ -42,3 +42,30 @@ func TestJsonbClean(t *testing.T) {
 		t.Fatalf("plain JSON must be untouched, got %s", got)
 	}
 }
+
+func TestJsonbCleanSurrogateEscapes(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"high", `{"body":"\ud800"}`, `{"body":"\ufffd"}`},
+		{"low", `{"body":"\udfff"}`, `{"body":"\ufffd"}`},
+		{"high_then_text", `{"body":"\ud800abc"}`, `{"body":"\ufffdabc"}`},
+		{"high_high_low", `{"body":"\uD800\uD801\uDC00"}`, `{"body":"\ufffd\uD801\uDC00"}`},
+		{"nul_between_surrogates", `{"body":"\ud800\u0000\udc00"}`, `{"body":"\ufffd\ufffd"}`},
+		{"valid_pair", `{"body":"\uD83D\uDE00"}`, `{"body":"\uD83D\uDE00"}`},
+		{"literal_escapes", `{"body":"\\ud800\\udc00\\u0000"}`, `{"body":"\\ud800\\udc00\\u0000"}`},
+		{"backslash_then_high", `{"body":"\\\ud800"}`, `{"body":"\\\ufffd"}`},
+		{"surrogate_key_and_number", `{"\ud800":{"n":9007199254740993,"s":"\udfff"}}`, `{"\ufffd":{"n":9007199254740993,"s":"\ufffd"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !json.Valid([]byte(tc.input)) {
+				t.Fatal("fixture must pass encoding/json, like provider RawMessage")
+			}
+			got := jsonbClean([]byte(tc.input))
+			if string(got) != tc.want || !json.Valid(got) {
+				t.Fatalf("cleaned=%s want=%s", got, tc.want)
+			}
+			if again := jsonbClean(got); string(again) != string(got) {
+				t.Fatalf("cleaning was not idempotent: %s", again)
+			}
+		})
+	}
+}

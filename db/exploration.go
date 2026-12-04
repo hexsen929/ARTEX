@@ -61,35 +61,60 @@ func utf8Clean(s string) string {
 	return strings.ToValidUTF8(s, "�")
 }
 
-// jsonbClean makes marshaled JSON safe for a PostgreSQL jsonb column. json.Marshal
-// faithfully encodes a NUL byte (U+0000) as the 6-byte escape sequence \u0000; the
-// json type stores it, but jsonb rejects it with "unsupported Unicode escape
-// sequence" (SQLSTATE 22P05). Captured HTTP/tool bytes can carry NULs, so drop the
-// escape — this also covers NULs nested inside json.RawMessage fields, which are
-// copied verbatim into the output. Only a *real* escape is stripped: a \u0000 is
-// genuine when preceded by an even number of backslashes, so an escaped-backslash
-// run such as \\u0000 (the literal text u0000) is left intact.
+// jsonbClean makes marshaled JSON safe for PostgreSQL jsonb. NUL escapes are
+// dropped because PostgreSQL cannot store them (22P05). Unpaired UTF-16 surrogate
+// escapes are replaced with U+FFFD, matching encoding/json's string decoding:
+// json.Marshal accepts these inside RawMessage, but jsonb rejects them (22P02).
+// Scan escapes without decoding the entire document so valid surrogate pairs,
+// literal backslashes, large numbers and opaque provider JSON remain unchanged.
 func jsonbClean(b []byte) []byte {
-	if !bytes.Contains(b, []byte("\\u0000")) {
+	if !bytes.Contains(b, []byte(`\u`)) {
 		return b
 	}
-	out := make([]byte, 0, len(b))
-	bs := 0 // consecutive backslashes already emitted before position i
+	var out []byte // allocate only when an escape actually needs repair
+	start := 0
 	for i := 0; i < len(b); i++ {
-		if b[i] == '\\' && bs%2 == 0 && i+5 < len(b) &&
-			b[i+1] == 'u' && b[i+2] == '0' && b[i+3] == '0' && b[i+4] == '0' && b[i+5] == '0' {
-			i += 5 // skip the whole \u0000
-			bs = 0
+		if b[i] != '\\' || i+1 >= len(b) {
 			continue
 		}
-		if b[i] == '\\' {
-			bs++
-		} else {
-			bs = 0
+		if b[i+1] != 'u' {
+			i++ // consume the escaped byte, including an escaped backslash
+			continue
 		}
-		out = append(out, b[i])
+		code, ok := jsonUnicodeEscape(b, i)
+		if !ok {
+			continue // callers supply marshaled JSON; leave invalid input to its caller
+		}
+		if code >= 0xd800 && code <= 0xdbff {
+			if low, ok := jsonUnicodeEscape(b, i+6); ok && low >= 0xdc00 && low <= 0xdfff {
+				i += 11 // keep a complete surrogate pair byte-for-byte
+				continue
+			}
+		}
+		if code == 0 || code >= 0xd800 && code <= 0xdfff {
+			if out == nil {
+				out = make([]byte, 0, len(b))
+			}
+			out = append(out, b[start:i]...)
+			if code != 0 {
+				out = append(out, `\ufffd`...)
+			}
+			start = i + 6
+		}
+		i += 5
 	}
-	return out
+	if out == nil {
+		return b
+	}
+	return append(out, b[start:]...)
+}
+
+func jsonUnicodeEscape(b []byte, i int) (uint64, bool) {
+	if i+5 >= len(b) || b[i] != '\\' || b[i+1] != 'u' {
+		return 0, false
+	}
+	code, err := strconv.ParseUint(string(b[i+2:i+6]), 16, 16)
+	return code, err == nil
 }
 
 // Node is a typed reasoning node (= old task_nodes). kind ∈ goal|intent|finding|hint.
