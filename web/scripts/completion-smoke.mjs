@@ -56,6 +56,20 @@ const corpusDocument = { id: 1, title: "Synthetic corpus reference", path: "tgse
 const importReport = { imported: 1, existing_count: 2, invalid: 0, missing_content: 0, dry_run: true, errors: [] };
 let proxyConfig = { enabled: false, auto: false, mihomo_path: "", health_url: "https://health.example/synthetic", health_interval_seconds: 30, health_timeout_ms: 3000, rotate_seconds: 0, exhaustion: "fail_closed", pinned_id: "", subscriptions: [], nodes: [{ id: "fixture-a", name: "Synthetic node A", type: "http", server: "127.0.0.1", port: 18080, disabled: false, credentials_set: true }, { id: "fixture-b", name: "Synthetic node B", type: "socks5", server: "127.0.0.1", port: 11080, disabled: false, credentials_set: false }] };
 let proxyStatus = { requested_enabled: false, enabled: false, auto: false, state: "disabled", error: "", current_id: "", pinned_id: "", selected_at: "", checked_at: "", nodes: proxyConfig.nodes, health: [] };
+const readyDependencies = { ready: true, missing_tools: [], disabled_tools: [], unavailable_runtime_tools: [], unbound_tools: [], missing_skills: [], optional_unavailable_tools: [] };
+const expertTemplates = [
+  { key: "kb_curator", name: "Synthetic ready expert", description: "Synthetic ready template", prompt: "Synthetic expert prompt", tools: [], skills: [], dependencies: readyDependencies },
+  { key: "code_auditor", name: "Synthetic unavailable expert", description: "Synthetic missing dependency", prompt: "Synthetic expert prompt", tools: ["synthetic_missing"], skills: [], dependencies: { ...readyDependencies, ready: false, missing_tools: ["synthetic_missing"] } },
+  { key: "cloud", name: "Synthetic enabled unavailable expert", description: "Synthetic existing role with missing dependencies", prompt: "Synthetic expert prompt", tools: ["synthetic_missing"], skills: [], dependencies: { ...readyDependencies, ready: false, missing_tools: ["synthetic_missing"] } },
+  { key: "reverser", name: "Synthetic protected built-in", description: "A same-key built-in must remain protected", prompt: "Synthetic built-in prompt", tools: [], skills: [], dependencies: readyDependencies },
+];
+let expertAgents = [
+  { id: "101", key: "kb_curator", name: "Synthetic ready expert", role: "assistant", builtin: false, enabled: true },
+  { id: "102", key: "code_auditor", name: "Synthetic unavailable expert", role: "assistant", builtin: false, enabled: false },
+  { id: "103", key: "cloud", name: "Synthetic enabled unavailable expert", role: "assistant", builtin: false, enabled: true },
+  { id: "104", key: "reverser", name: "Synthetic protected built-in", role: "assistant", builtin: true, enabled: true },
+  { id: "105", key: "worker", name: "Worker", role: "worker", builtin: true, enabled: true },
+];
 
 await context.route("**/api/**", async (route) => {
   const request = route.request();
@@ -71,7 +85,20 @@ await context.route("**/api/**", async (route) => {
   else if (path === "/sidebar-status") data = sidebarStatus;
   else if (path === "/tasks") data = { tasks, active: "" };
   else if (path === "/companies") data = [];
-  else if (path === "/agents") data = { agents: [] };
+  else if (path === "/agents") data = { agents: expertAgents };
+  else if (path === "/expert-templates" && method === "GET") data = { items: expertTemplates };
+  else if (path === "/prompt-presets" && method === "GET") data = { items: [] };
+  else if (path === "/expert-templates/disable" && method === "POST") {
+    expertAgents = expertAgents.map((row) => !row.builtin && expertTemplates.some((template) => template.key === row.key) ? { ...row, enabled: false } : row);
+    data = { disabled: true };
+  }
+  else if (/^\/expert-templates\/[^/]+\/enabled$/.test(path) && method === "POST") {
+    const key = path.split("/")[2];
+    const role = expertAgents.find((row) => row.key === key);
+    const template = expertTemplates.find((row) => row.key === key);
+    if (!role || role.builtin || (input.enabled && !template?.dependencies.ready)) { status = 409; data = { error: "Synthetic expert cannot be enabled" }; }
+    else { expertAgents = expertAgents.map((row) => row.key === key ? { ...row, enabled: input.enabled } : row); data = { enabled: input.enabled }; }
+  }
   else if (path === "/settings") data = { notify_summary_max_runes: 300, notify_assets_max_shown: 3 };
   else if (path === "/notify/meta") data = { enabled: true, public_base_url: "", digest_interval_min: "5", kinds: [{ kind: "dingtalk", secret_keys: ["secret"], default_rate_per_min: 20 }], stats: { channels: channels.length, channels_on: channels.length, sent_today: 0, pending: 0, failed: 0, backlog_age_ms: 0 } };
   else if (path === "/notify/channels") data = { channels };
@@ -342,6 +369,41 @@ try {
     await page.screenshot({ path: resolve(artifacts, `completion-proxy-pool-${width}.png`), fullPage: true });
   }
   records.push("Proxy enablement changes only through the main switch; advanced settings save separately, imported credentials clear, and health/pin/unpin/rotation controls remain explicit");
+
+  await page.setViewportSize({ width: 1280, height: 960 });
+  const beforeExpertVisit = mutations.length;
+  await visit("/system/extensions/");
+  const readyExpert = page.getByTestId("expert-enabled-kb_curator");
+  const unavailableExpert = page.getByTestId("expert-enabled-code_auditor");
+  const enabledUnavailableExpert = page.getByTestId("expert-enabled-cloud");
+  await readyExpert.waitFor();
+  assert.equal(mutations.length, beforeExpertVisit, "opening expert templates never changes role enablement or prompts");
+  assert.equal(await readyExpert.getAttribute("aria-checked"), "true");
+  assert.equal(await unavailableExpert.getAttribute("aria-checked"), "false");
+  assert.equal(await unavailableExpert.isDisabled(), true, "an expert with missing dependencies cannot be enabled");
+  assert.equal(await enabledUnavailableExpert.isDisabled(), false, "an enabled expert can always be disabled despite missing dependencies");
+  assert.equal(await page.getByTestId("expert-enabled-reverser").count(), 0, "a same-key built-in is never exposed as an expert toggle");
+  await clickResponse(enabledUnavailableExpert, "/expert-templates/cloud/enabled");
+  await page.waitForFunction(() => document.querySelector('[data-testid="expert-enabled-cloud"]').getAttribute("aria-checked") === "false");
+  assert.deepEqual(changes("/expert-templates/cloud/enabled").at(-1).input, { enabled: false });
+  await clickResponse(readyExpert, "/expert-templates/kb_curator/enabled");
+  await page.waitForFunction(() => document.querySelector('[data-testid="expert-enabled-kb_curator"]').getAttribute("aria-checked") === "false");
+  await clickResponse(readyExpert, "/expert-templates/kb_curator/enabled");
+  await page.waitForFunction(() => document.querySelector('[data-testid="expert-enabled-kb_curator"]').getAttribute("aria-checked") === "true");
+  assert.deepEqual(changes("/expert-templates/kb_curator/enabled").map((row) => row.input), [{ enabled: false }, { enabled: true }]);
+  await clickResponse(page.getByTestId("expert-disable-all"), "/expert-templates/disable");
+  await page.waitForFunction(() => document.querySelector('[data-testid="expert-disable-all"]').disabled);
+  assert.ok(expertAgents.filter((row) => !row.builtin).every((row) => !row.enabled), "disable-all stops every installed custom expert");
+  assert.ok(expertAgents.filter((row) => row.builtin).every((row) => row.enabled), "disable-all preserves Worker and same-key built-ins");
+  assert.equal(mutations.filter((row) => row.path.startsWith("/prompt-presets")).length, 0, "expert toggles never apply or rewrite prompt presets");
+  await page.getByText("Disabling experts does not undo an applied prompt preset. Restore the role's earlier prompt version if needed.", { exact: false }).waitFor();
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 960 });
+    await withinViewport(page.getByTestId("expert-disable-all"), "disable-all expert action");
+    await withinViewport(readyExpert, "individual expert enablement switch");
+    await page.screenshot({ path: resolve(artifacts, `completion-experts-${width}.png`), fullPage: true });
+  }
+  records.push("Expert roles can be disabled individually or together without touching built-ins or prompts; missing dependencies block only enabling and controls fit mobile and desktop");
 
   assert.deepEqual(pageErrors, [], "no uncaught browser errors on completion pages");
   assert.equal(mutations.filter((row) => /\/test$|\/tasks\//.test(row.path)).length, 0, "UI checks never send a real notification or start a task");

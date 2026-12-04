@@ -26,15 +26,15 @@ jobs:
   source:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+      VERSION: ${{ inputs.version || '2.4.31' }}
     outputs:
       sha: ${{ steps.identity.outputs.sha }}
       tree: ${{ steps.identity.outputs.tree }}
       version: ${{ steps.identity.outputs.version }}
     steps:
       - name: Validate requested source identity
-        env:
-          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
-          VERSION: ${{ inputs.version || '2.4.31' }}
         run: |
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected an exact lowercase commit SHA'; exit 1; }
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a three-part release version'; exit 1; }
@@ -44,9 +44,6 @@ jobs:
           persist-credentials: false
       - name: Record immutable source and version
         id: identity
-        env:
-          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
-          VERSION: ${{ inputs.version || '2.4.30' }}
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test "$(git cat-file -t HEAD)" = commit

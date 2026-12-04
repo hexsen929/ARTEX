@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Agent } from "@/lib/types";
@@ -111,6 +112,8 @@ export default function Page() {
   React.useEffect(() => {
     void load().catch((err) => setError(String(err)));
   }, [load]);
+  const installedExperts = roles.filter((item) => !item.builtin && experts.some((expert) => expert.key === item.key));
+  const enabledExperts = installedExperts.filter((item) => item.enabled);
   return (
     <div className="space-y-4 p-4 lg:p-6">
       <h1 className="font-semibold text-2xl">{t("Expert roles and reusable prompts")}</h1>
@@ -129,50 +132,98 @@ export default function Page() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          {experts.map((row) => (
-            <div className="space-y-2 rounded-md border p-3" key={row.key}>
-              <div className="flex flex-wrap justify-between gap-2">
-                <div>
-                  <h3 className="font-medium">{row.name}</h3>
-                  <p className="text-muted-foreground text-sm">{row.description}</p>
-                </div>
-                <Button
-                  disabled={busy}
-                  variant="outline"
-                  onClick={() =>
-                    void action(async () => {
-                      const result = await send<ExpertInstallResult>(
-                        `/expert-templates/${row.key}/install`,
-                        "POST",
-                        {},
-                      );
-                      await load();
-                      if (result.enabled === false) {
-                        toast.warning(t("Role installed disabled; resolve its required dependencies before enabling it."));
-                      } else {
-                        toast.success(result.existing ? t("Existing role preserved") : t("Expert role installed"));
-                      }
-                      if (!result.dependencies && result.missing_tools?.length)
-                        setError(t("Some role tools are not available yet") + ": " + result.missing_tools.join(", "));
-                    })
+          <div className="space-y-2 rounded-md border p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm" data-testid="expert-enablement-status">
+                {t("{enabled} of {installed} installed expert roles enabled", { enabled: enabledExperts.length, installed: installedExperts.length })}
+              </p>
+              <Button
+                variant="outline"
+                disabled={busy || enabledExperts.length === 0}
+                data-testid="expert-disable-all"
+                onClick={() => void action(async () => {
+                  try {
+                    await send("/expert-templates/disable", "POST", {});
+                  } finally {
+                    await load();
                   }
-                >
-                  {roles.some((a) => a.key === row.key) ? t("Keep existing role") : t("Install role")}
-                </Button>
-              </div>
-              <ExpertDependencyStatus dependencies={row.dependencies} />
-              {roles.find((item) => item.key === row.key)?.enabled === false ? (
-                <p className="text-muted-foreground text-xs">{t("This role is disabled. Resolve dependencies and review its settings before enabling it.")}</p>
-              ) : null}
-              <details>
-                <summary className="cursor-pointer text-sm">{t("Template prompt and dependencies")}</summary>
-                <p className="my-2 text-xs">
-                  {row.tools.join(", ")} · {row.skills.join(", ")}
-                </p>
-                <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{row.prompt}</pre>
-              </details>
+                  toast.success(t("All expert roles disabled"));
+                })}
+              >
+                {t("Disable all expert roles")}
+              </Button>
             </div>
-          ))}
+            <p className="text-muted-foreground text-xs">
+              {t("Disabled experts do not run. Prompts, bindings and history are kept; the Planner and Worker continue normally.")}
+            </p>
+          </div>
+          {experts.map((row) => {
+            const installed = roles.find((item) => item.key === row.key);
+            return (
+              <div className="space-y-2 rounded-md border p-3" key={row.key}>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <div>
+                    <h3 className="font-medium">{row.name}</h3>
+                    <p className="text-muted-foreground text-sm">{row.description}</p>
+                  </div>
+                  <Button
+                    disabled={busy}
+                    variant="outline"
+                    onClick={() =>
+                      void action(async () => {
+                        const result = await send<ExpertInstallResult>(
+                          `/expert-templates/${row.key}/install`,
+                          "POST",
+                          {},
+                        );
+                        await load();
+                        if (result.enabled === false) {
+                          toast.warning(t("Role installed disabled; resolve its required dependencies before enabling it."));
+                        } else {
+                          toast.success(result.existing ? t("Existing role preserved") : t("Expert role installed"));
+                        }
+                        if (!result.dependencies && result.missing_tools?.length)
+                          setError(t("Some role tools are not available yet") + ": " + result.missing_tools.join(", "));
+                      })
+                    }
+                  >
+                    {roles.some((a) => a.key === row.key) ? t("Keep existing role") : t("Install role")}
+                  </Button>
+                </div>
+                {installed && !installed.builtin && (
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      id={`expert-enabled-${row.key}`}
+                      data-testid={`expert-enabled-${row.key}`}
+                      aria-label={t("Enable expert role: {name}", { name: row.name })}
+                      checked={installed.enabled}
+                      disabled={busy || (!installed.enabled && !row.dependencies?.ready)}
+                      onCheckedChange={(enabled) => void action(async () => {
+                        try {
+                          await send(`/expert-templates/${row.key}/enabled`, "POST", { enabled });
+                        } finally {
+                          await load();
+                        }
+                        toast.success(enabled ? t("Expert role enabled") : t("Expert role disabled"));
+                      })}
+                    />
+                    <Label htmlFor={`expert-enabled-${row.key}`}>{installed.enabled ? t("Enabled") : t("Disabled")}</Label>
+                  </div>
+                )}
+                <ExpertDependencyStatus dependencies={row.dependencies} />
+                {installed?.enabled === false ? (
+                  <p className="text-muted-foreground text-xs">{t("This role is disabled. Resolve dependencies and review its settings before enabling it.")}</p>
+                ) : null}
+                <details>
+                  <summary className="cursor-pointer text-sm">{t("Template prompt and dependencies")}</summary>
+                  <p className="my-2 text-xs">
+                    {row.tools.join(", ")} · {row.skills.join(", ")}
+                  </p>
+                  <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{row.prompt}</pre>
+                </details>
+              </div>
+            );
+          })}
         </CardContent>
       </Card>
       <Card>
@@ -182,6 +233,8 @@ export default function Page() {
             {t(
               "Applying a preset creates a native role prompt version. Review the current prompt before replacing or appending.",
             )}
+            {" "}
+            {t("Disabling experts does not undo an applied prompt preset. Restore the role's earlier prompt version if needed.")}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">

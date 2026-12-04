@@ -37,22 +37,37 @@ func (s *Server) registerExpertExtensions(mux *http.ServeMux) {
 			writeErr(w, 503, "Could not read role")
 			return
 		}
-		installed := make(map[string]bool, len(roles))
+		installed := make(map[string]*db.Agent, len(roles))
 		for _, role := range roles {
-			installed[role.Key] = true
+			installed[role.Key] = role
 		}
-		items := make([]expertTemplateItem, 0, len(rows))
+		items := make([]expertEnabledTemplateItem, 0, len(rows))
+		installedCount, enabledCount := 0, 0
 		for _, row := range rows {
-			status, err := s.expertTemplateStatus(row, installed[row.Key])
+			role := installed[row.Key]
+			status, err := s.expertTemplateStatus(row, role != nil)
 			if err != nil {
 				writeErr(w, 503, "Could not inspect template dependencies")
 				return
 			}
-			items = append(items, expertTemplateItem{expertTemplate: row, Dependencies: status})
+			item := expertEnabledTemplateItem{expertTemplateItem: expertTemplateItem{expertTemplate: row, Dependencies: status}, Installed: role != nil}
+			if role != nil {
+				item.Enabled = role.Enabled
+				item.Manageable = !role.Builtin
+				if item.Manageable {
+					installedCount++
+					if role.Enabled {
+						enabledCount++
+					}
+				}
+			}
+			items = append(items, item)
 		}
-		writeJSON(w, 200, map[string]any{"items": items})
+		writeJSON(w, 200, map[string]any{"items": items, "enabled": enabledCount > 0, "installed_count": installedCount, "enabled_count": enabledCount})
 	})
 	mux.HandleFunc("POST /api/expert-templates/{key}/install", s.installExpertTemplate)
+	mux.HandleFunc("POST /api/expert-templates/disable", s.disableExpertTemplates)
+	mux.HandleFunc("POST /api/expert-templates/{key}/enabled", s.setExpertTemplateEnabled)
 	mux.HandleFunc("GET /api/prompt-presets", s.listPromptPresets)
 	mux.HandleFunc("POST /api/prompt-presets", s.savePromptPreset)
 	mux.HandleFunc("PUT /api/prompt-presets/{id}", s.savePromptPreset)

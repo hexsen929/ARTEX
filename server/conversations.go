@@ -104,6 +104,10 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "agent not found")
 		return
 	}
+	if !s.expertRoleAvailable(req.AgentKey) {
+		writeErr(w, 409, "Expert role is disabled")
+		return
+	}
 	if req.TaskID < 0 {
 		writeErr(w, 400, "task_id must be a positive task ID")
 		return
@@ -442,6 +446,10 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	if !s.expertRoleAvailable(c.AgentKey) {
+		writeErr(w, 409, "Expert role is disabled")
+		return
+	}
 	var req struct {
 		Message     string           `json:"message"`
 		Attachments []chatAttachment `json:"attachments,omitempty"` // files uploaded via method 1 (paths relative to the conversation working dir)
@@ -553,6 +561,11 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 		delete(s.chatCancel, busyKey)
 		s.chatMu.Unlock()
 	}()
+	// Check after cancellation registration as well as at the HTTP/queue entry:
+	// a role can be disabled while an accepted turn is waiting to start.
+	if !s.expertRoleAvailable(c.AgentKey) {
+		return
+	}
 	// Only the first turn executes a historical retest. Follow-up conversation
 	// turns may explain the sealed result; the result tool refuses to overwrite it.
 	finishStatus, finishReason := "failed", "conversation failed to start"
@@ -713,6 +726,9 @@ func (s *Server) readTriggerBehavior(agentKey string) triggerBehavior {
 // conversation up to trigger_max_parallel. Distinct agents always run concurrently.
 func (s *Server) StartTriggeredRun(agentKey, title, message string, taskID int64, mergeable bool, taskDesc, taskGoal string) {
 	if s.m.pg == nil || s.chatAgentRef() == nil {
+		return
+	}
+	if !s.expertRoleAvailable(agentKey) {
 		return
 	}
 	cfg := s.readTriggerBehavior(agentKey) // DB read BEFORE the lock (never under queueMu)
@@ -929,6 +945,9 @@ func (s *Server) runTriggeredRun(item triggeredRun) {
 			log.Printf("[trigger] run for %s panicked: %v", item.agentKey, r)
 		}
 	}()
+	if !s.expertRoleAvailable(item.agentKey) {
+		return
+	}
 	pg := s.m.pg
 	c, err := pg.CreateConversationGated(item.agentKey, firstLine(item.title, 60), nil, item.targetGate)
 	if err != nil {
