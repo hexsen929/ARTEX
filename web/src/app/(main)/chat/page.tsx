@@ -183,7 +183,7 @@ function Composer({
               title={a.path}
             >
               <PaperclipIcon className="size-3 shrink-0 text-primary" />
-              <span className="max-w-[160px] truncate">{agentDisplayName(a)}</span>
+              <span className="max-w-[160px] truncate">{a.name}</span>
               <span className="text-muted-foreground">{formatBytes(a.size)}</span>
               {onRemoveAttachment && (
                 <button
