@@ -32,8 +32,10 @@ func expertEnablementFixtureRole(t *testing.T, s *Server, key string) *db.Agent 
 func expertEnablementPreservation(t *testing.T, s *Server) string {
 	t.Helper()
 	var snapshot string
+	// trg_agents_upd refreshes updated_at on every role update. Compare all
+	// configuration fields while excluding that timestamp and the intended flag.
 	err := s.m.pg.QueryRow(`SELECT jsonb_build_object(
- 'roles',COALESCE((SELECT jsonb_agg(to_jsonb(a)-'enabled' ORDER BY id) FROM agents a),'[]'::jsonb),
+ 'roles',COALESCE((SELECT jsonb_agg(to_jsonb(a)-'enabled'-'updated_at' ORDER BY id) FROM agents a),'[]'::jsonb),
  'builtins',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'enabled',enabled) ORDER BY id) FROM agents WHERE builtin),'[]'::jsonb),
  'prompts',COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM agent_prompts p),'[]'::jsonb),
  'tools',COALESCE((SELECT jsonb_agg(to_jsonb(t) ORDER BY key) FROM tools t),'[]'::jsonb),
