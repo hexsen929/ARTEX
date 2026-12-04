@@ -48,14 +48,15 @@ type Task struct {
 	// QueuedAt is an internal Unix-nanosecond ordering key. It is deliberately
 	// finer than CreatedAt so several tasks enqueued in the same second retain
 	// their real FIFO order.
-	QueuedAt           int64   `json:"queued_at,omitempty"`
-	QueueMode          string  `json:"queue_mode,omitempty"`
-	ParentRef          string  `json:"parent_ref,omitempty"`     // parent task id (orchestration spawn record)
-	LLMProfileID       *int64  `json:"llm_profile_id,omitempty"` // LLM profile to run this task's planner/worker; nil = use the globally active profile
-	LLMProfileIDs      []int64 `json:"llm_profile_ids,omitempty"`
-	ActiveLLMProfileID *int64  `json:"active_llm_profile_id,omitempty"`
-	LLMChainRevision   int64   `json:"-"`
-	LLMFailoverState   string  `json:"llm_failover_state,omitempty"`
+	QueuedAt           int64                     `json:"queued_at,omitempty"`
+	QueueMode          string                    `json:"queue_mode,omitempty"`
+	ParentRef          string                    `json:"parent_ref,omitempty"`     // parent task id (orchestration spawn record)
+	LLMProfileID       *int64                    `json:"llm_profile_id,omitempty"` // LLM profile to run this task's planner/worker; nil = use the globally active profile
+	LLMProfileIDs      []int64                   `json:"llm_profile_ids,omitempty"`
+	AgentLLMProfiles   pgdb.TaskAgentLLMProfiles `json:"agent_llm_profiles"`
+	ActiveLLMProfileID *int64                    `json:"active_llm_profile_id,omitempty"`
+	LLMChainRevision   int64                     `json:"-"`
+	LLMFailoverState   string                    `json:"llm_failover_state,omitempty"`
 	// LLMRotate (#85): per-intent round-robin over the task's LLM chain heads.
 	LLMRotate         bool `json:"llm_rotate,omitempty"`
 	rotateMu          sync.Mutex
@@ -165,6 +166,7 @@ func (t *Task) updateLifecycle(update func(*taskLifecycleState)) {
 }
 
 type taskLLMState struct {
+	AgentProfiles  pgdb.TaskAgentLLMProfiles
 	Rotate         bool
 	ProfileID      *int64
 	ProfileIDs     []int64
@@ -186,6 +188,7 @@ func (t *Task) llmStateSnapshot() taskLLMState {
 	t.llmMu.RLock()
 	defer t.llmMu.RUnlock()
 	return taskLLMState{
+		AgentProfiles:  t.AgentLLMProfiles.Clone(),
 		Rotate:         t.LLMRotate,
 		ProfileID:      cloneInt64Ptr(t.LLMProfileID),
 		ProfileIDs:     append(make([]int64, 0, len(t.LLMProfileIDs)), t.LLMProfileIDs...),
@@ -217,6 +220,20 @@ func (t *Task) nextRotatedProfile() (int64, bool) {
 func (t *Task) setLLMState(profileID, activeID *int64, profileIDs []int64, revision int64, state, reason string, rotate ...bool) bool {
 	t.llmMu.Lock()
 	defer t.llmMu.Unlock()
+	return t.setLLMStateLocked(profileID, activeID, profileIDs, revision, state, reason, rotate...)
+}
+
+func (t *Task) setLLMStateFromPG(pt *pgdb.Task) bool {
+	t.llmMu.Lock()
+	defer t.llmMu.Unlock()
+	if !t.setLLMStateLocked(pt.LLMProfileID, pt.ActiveLLMProfileID, pt.LLMProfileIDs, pt.LLMChainRevision, pt.LLMFailoverState, pt.LLMFailoverReason, pt.LLMRotate) {
+		return false
+	}
+	t.AgentLLMProfiles = pt.AgentLLMProfiles.Clone()
+	return true
+}
+
+func (t *Task) setLLMStateLocked(profileID, activeID *int64, profileIDs []int64, revision int64, state, reason string, rotate ...bool) bool {
 	if revision < t.LLMChainRevision {
 		return false
 	}
@@ -1098,6 +1115,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		LLMProfileID:  pt.LLMProfileID,
 		LLMProfileIDs: append([]int64(nil), pt.LLMProfileIDs...), ActiveLLMProfileID: pt.ActiveLLMProfileID, LLMRotate: pt.LLMRotate,
 		LLMChainRevision: pt.LLMChainRevision,
+		AgentLLMProfiles: pt.AgentLLMProfiles.Clone(),
 		LLMFailoverState: pt.LLMFailoverState, LLMFailoverReason: pt.LLMFailoverReason,
 		SourceTaskIDs:  append([]int64(nil), pt.SourceTaskIDs...),
 		CompanyIDs:     append([]int64(nil), pt.CompanyIDs...),
@@ -1359,11 +1377,19 @@ func (m *Manager) DeleteCompanyWithAssets(id int64, deleteAssets bool) (int64, e
 // committed state onto the live task handle. Terminal tasks are editable too —
 // their main-agent conversation keeps running on the chain after the task finishes.
 func (m *Manager) ReplaceTaskLLMProfiles(id string, profileIDs []int64, activeProfileID int64, rotate ...*bool) (int64, error) {
+	var rotation *bool
+	if len(rotate) > 0 {
+		rotation = rotate[0]
+	}
+	return m.ReplaceTaskLLMSettings(id, profileIDs, activeProfileID, rotation, nil)
+}
+
+func (m *Manager) ReplaceTaskLLMSettings(id string, profileIDs []int64, activeProfileID int64, rotate *bool, roles *pgdb.TaskAgentLLMProfiles) (int64, error) {
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return 0, err
 	}
-	if err := m.pg.ReplaceTaskLLMProfiles(n, profileIDs, activeProfileID, rotate...); err != nil {
+	if err := m.pg.ReplaceTaskLLMSettings(n, profileIDs, activeProfileID, rotate, roles); err != nil {
 		return 0, err
 	}
 	pt, err := m.pg.GetTask(n)
@@ -1372,7 +1398,7 @@ func (m *Manager) ReplaceTaskLLMProfiles(id string, profileIDs []int64, activePr
 	}
 	m.mu.Lock()
 	if task := m.tasks[id]; task != nil {
-		task.setLLMState(pt.LLMProfileID, pt.ActiveLLMProfileID, pt.LLMProfileIDs, pt.LLMChainRevision, pt.LLMFailoverState, pt.LLMFailoverReason, pt.LLMRotate)
+		task.setLLMStateFromPG(pt)
 	}
 	m.mu.Unlock()
 	// Terminal tasks do not reopen budget-blocked intents: no worker is running for

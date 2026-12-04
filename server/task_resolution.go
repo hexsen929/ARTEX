@@ -49,11 +49,20 @@ func (s *Server) resolveTaskRoleLLM(t *Task, agentKey string) (taskLLMResolution
 	if s == nil || s.m == nil || s.m.pg == nil {
 		return taskLLMResolution{}, fmt.Errorf("database unavailable")
 	}
+	state := t.llmStateSnapshot()
+	id, overridden := state.AgentProfiles[agentKey]
+	if overridden && id > 0 {
+		p, err := s.m.pg.ProfileByID(id)
+		if err != nil {
+			return taskLLMResolution{}, fmt.Errorf("load task role LLM profile: %w", err)
+		}
+		return s.resolutionFromProfile(p, "task_role"), nil
+	}
 	a, err := s.m.pg.GetAgentByKey(agentKey)
 	if err != nil {
 		return taskLLMResolution{}, fmt.Errorf("load agent %q: %w", agentKey, err)
 	}
-	if a != nil && a.LLMProfileID != nil {
+	if !overridden && a != nil && a.LLMProfileID != nil {
 		p, err := s.m.pg.ProfileByID(*a.LLMProfileID)
 		if err != nil {
 			return taskLLMResolution{}, fmt.Errorf("load agent LLM profile: %w", err)
@@ -65,7 +74,6 @@ func (s *Server) resolveTaskRoleLLM(t *Task, agentKey string) (taskLLMResolution
 			}
 		}
 	}
-	state := t.llmStateSnapshot()
 	if len(state.ProfileIDs) > 0 {
 		if state.ActiveID == nil {
 			return taskLLMResolution{Source: "task_chain", Reason: "task LLM profile chain quota exhausted"}, nil

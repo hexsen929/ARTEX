@@ -147,7 +147,7 @@ func TestTaskArchiveDatabaseRoundTrip(t *testing.T) {
 	}
 	exhaustedAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 	chainCreatedAt := exhaustedAt.Add(-time.Hour)
-	if _, err := d.Exec(`UPDATE tasks SET company_id=$2,llm_profile_id=$3,active_llm_profile_id=$3 WHERE id=$1`, task.ID, companyID, llmProfileID); err != nil {
+	if _, err := d.Exec(`UPDATE tasks SET company_id=$2,llm_profile_id=$3,active_llm_profile_id=$3,agent_llm_profiles=jsonb_build_object('worker',$3::bigint,'planner',0) WHERE id=$1`, task.ID, companyID, llmProfileID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Exec(`INSERT INTO task_llm_profiles(task_id,profile_id,position,status,last_error,exhausted_at,created_at,updated_at)
@@ -334,6 +334,13 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	}
 	if restoredRawRequest != strings.Repeat("request", 1024) || restoredRawResponse != strings.Repeat("response", 1024) {
 		t.Fatal("restored streamed LLM record body was truncated")
+	}
+	restoredTask, err := d.GetTask(task.ID)
+	if err != nil || restoredTask.AgentLLMProfiles["worker"] != llmProfileID {
+		t.Fatalf("restored task role settings: %+v %v", restoredTask, err)
+	}
+	if id, ok := restoredTask.AgentLLMProfiles["planner"]; !ok || id != 0 {
+		t.Fatal("archive lost explicit task-chain selection")
 	}
 	var restoredCompanyID *int64
 	var restoredStatus, restoredError string

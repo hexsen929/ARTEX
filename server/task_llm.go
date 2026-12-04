@@ -194,7 +194,7 @@ func healthIDFor(prov llm.Provider, profileID int64) int64 {
 }
 
 // currentFor resolves the provider this role runs on, by precedence:
-// Agent binding → task LLM profile chain → global/environment configuration,
+// Task role override → Agent binding → task chain → global/environment configuration,
 // honoring a per-run profile pin set by the engine for per-intent rotation (#85).
 // Binding wins over the task chain: a role explicitly assigned a model keeps running
 // on that model; only when the binding is missing or fails to build does it fall back
@@ -220,7 +220,10 @@ func (r *taskLLMRuntime) currentFor(ctx context.Context) (taskLLMSelection, erro
 	r.s.syncTaskLLMState(pt)
 	t, _ := r.s.m.Task(r.taskID)
 	sel := taskLLMSelection{task: t, revision: pt.LLMChainRevision}
-	if prov, cfg, id, ok := r.s.agentBindingProvider(r.agentKey); ok {
+	if prov, cfg, id, bound := r.s.taskAgentBindingProvider(pt.AgentLLMProfiles, r.agentKey); bound {
+		if prov == nil {
+			return sel, fmt.Errorf("LLM profile #%d for task role %s is missing or invalid", id, r.agentKey)
+		}
 		sel.provider, sel.retry = prov, cfg.Retry
 		sel.healthProfileID = healthIDFor(prov, id)
 		return sel, nil
@@ -256,7 +259,7 @@ func (r *taskLLMRuntime) currentFor(ctx context.Context) (taskLLMSelection, erro
 }
 
 // activeCfg resolves the task's currently-active LLM config, mirroring current()'s
-// source precedence (agent binding → active chain profile → global). Read-only and
+// source precedence (task override → agent binding → active chain → global). Read-only and
 // best-effort: ok=false when nothing resolves, leaving the per-setting fallback to
 // the caller. If failover switches profiles, the change takes effect on the next
 // agent run (a fresh Session is built per run in captureRun).
@@ -269,8 +272,8 @@ func (r *taskLLMRuntime) activeCfg() (agent.Config, bool) {
 	if err != nil || pt == nil {
 		return agent.Config{}, false
 	}
-	if _, cfg, _, ok := r.s.agentBindingProvider(r.agentKey); ok {
-		return cfg, true
+	if prov, cfg, _, bound := r.s.taskAgentBindingProvider(pt.AgentLLMProfiles, r.agentKey); bound {
+		return cfg, prov != nil
 	}
 	if len(pt.LLMProfileIDs) > 0 && pt.ActiveLLMProfileID != nil {
 		if _, cfg, ok := r.s.providerForProfile(*pt.ActiveLLMProfileID); ok {
@@ -677,26 +680,29 @@ func isRetryableStreamError(err error) bool {
 // CompactionWindow mirrors current()'s precedence so the context window always
 // matches the provider the role will actually stream on.
 func (r *taskLLMRuntime) CompactionWindow() int {
-	if _, cfg, _, ok := r.s.agentBindingProvider(r.agentKey); ok {
-		return cfg.CompactionWindow()
-	}
 	taskNum, err := parseTaskID(r.taskID)
 	if err != nil {
 		return (agent.Config{}).CompactionWindow()
 	}
-	chain, err := r.s.m.pg.TaskLLMProfiles(taskNum)
-	if err != nil {
+	pt, err := r.s.m.pg.GetTask(taskNum)
+	if err != nil || pt == nil {
 		return (agent.Config{}).CompactionWindow()
 	}
-	if len(chain) == 0 {
+	if prov, cfg, _, bound := r.s.taskAgentBindingProvider(pt.AgentLLMProfiles, r.agentKey); bound {
+		if prov != nil {
+			return cfg.CompactionWindow()
+		}
+		return (agent.Config{}).CompactionWindow()
+	}
+	if len(pt.LLMProfileIDs) == 0 {
 		if _, cfg, ok := r.s.globalProvider(); ok {
 			return cfg.CompactionWindow()
 		}
 		return (agent.Config{}).CompactionWindow()
 	}
 	minimum := 0
-	for _, entry := range chain {
-		if cfg, ok := r.s.loadProfileConfig(entry.ProfileID); ok {
+	for _, id := range pt.LLMProfileIDs {
+		if cfg, ok := r.s.loadProfileConfig(id); ok {
 			window := cfg.CompactionWindow()
 			if minimum == 0 || window < minimum {
 				minimum = window
@@ -709,8 +715,25 @@ func (r *taskLLMRuntime) CompactionWindow() int {
 	return minimum
 }
 
+// taskAgentBindingProvider applies task-only role selection before Agent defaults.
+// A zero override bypasses the Agent binding. A missing explicit profile remains
+// bound (with a nil provider), so all runtime/readiness/config paths fail closed.
+func (s *Server) taskAgentBindingProvider(profiles db.TaskAgentLLMProfiles, key string) (llm.Provider, agent.Config, int64, bool) {
+	if id, overridden := profiles[key]; overridden {
+		if id == 0 {
+			return nil, agent.Config{}, 0, false
+		}
+		prov, cfg, ok := s.providerForProfile(id)
+		if !ok {
+			return nil, agent.Config{}, id, true
+		}
+		return s.poolForBinding(id, prov, cfg), cfg, id, true
+	}
+	return s.agentBindingProvider(key)
+}
+
 // agentBindingProvider resolves the profile a role is explicitly bound to
-// (agents.llm_profile_id) — the highest-precedence level for task agents. ok=false
+// (agents.llm_profile_id), when no task-only override is present. ok=false
 // when the role has no binding or the bound profile no longer builds, so callers
 // fall through to the task chain. A bound profile stays exclusive unless
 // llm_pool_bind_fallback is on, which is what poolForBinding encodes. The
@@ -771,7 +794,10 @@ func (s *Server) taskRuntimeAvailable(t *Task, agentKeys ...string) bool {
 		_, _, unboundReady = s.globalProvider()
 	}
 	for _, key := range agentKeys {
-		if _, _, _, ok := s.agentBindingProvider(key); ok {
+		if prov, _, _, bound := s.taskAgentBindingProvider(state.AgentProfiles, key); bound {
+			if prov == nil {
+				return false
+			}
 			continue
 		}
 		if !unboundReady {
@@ -859,7 +885,7 @@ func (s *Server) syncTaskLLMState(pt *db.Task) {
 	id := fmt.Sprintf("%d", pt.ID)
 	s.m.mu.Lock()
 	if task := s.m.tasks[id]; task != nil {
-		task.setLLMState(pt.LLMProfileID, pt.ActiveLLMProfileID, pt.LLMProfileIDs, pt.LLMChainRevision, pt.LLMFailoverState, pt.LLMFailoverReason, pt.LLMRotate)
+		task.setLLMStateFromPG(pt)
 	}
 	s.m.mu.Unlock()
 }

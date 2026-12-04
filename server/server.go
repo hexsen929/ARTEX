@@ -2058,9 +2058,10 @@ func (s *Server) updateTaskLLMProfiles(w http.ResponseWriter, r *http.Request) {
 	// and not switching when the model is unavailable would lock interactions of finished tasks too.
 	before := t.llmStateSnapshot()
 	var req struct {
-		LLMProfileIDs      []int64 `json:"llm_profile_ids"`
-		ActiveLLMProfileID *int64  `json:"active_llm_profile_id"`
-		LLMRotate          *bool   `json:"llm_rotate"`
+		LLMProfileIDs      []int64                  `json:"llm_profile_ids"`
+		ActiveLLMProfileID *int64                   `json:"active_llm_profile_id"`
+		LLMRotate          *bool                    `json:"llm_rotate"`
+		AgentLLMProfiles   *db.TaskAgentLLMProfiles `json:"agent_llm_profiles"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, "bad json: "+err.Error())
@@ -2070,11 +2071,25 @@ func (s *Server) updateTaskLLMProfiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	if req.AgentLLMProfiles != nil {
+		if err := req.AgentLLMProfiles.Validate(); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		for _, id := range *req.AgentLLMProfiles {
+			if id > 0 {
+				if err := s.validateTaskProfileIDs([]int64{id}); err != nil {
+					writeErr(w, 400, err.Error())
+					return
+				}
+			}
+		}
+	}
 	active := int64(0)
 	if req.ActiveLLMProfileID != nil {
 		active = *req.ActiveLLMProfileID
 	}
-	reopened, err := s.m.ReplaceTaskLLMProfiles(t.ID, req.LLMProfileIDs, active, req.LLMRotate)
+	reopened, err := s.m.ReplaceTaskLLMSettings(t.ID, req.LLMProfileIDs, active, req.LLMRotate, req.AgentLLMProfiles)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -2089,6 +2104,7 @@ func (s *Server) updateTaskLLMProfiles(w http.ResponseWriter, r *http.Request) {
 	result := map[string]any{
 		"id": t.ID, "llm_profile_ids": llmState.ProfileIDs,
 		"llm_rotate":            llmState.Rotate,
+		"agent_llm_profiles":    llmState.AgentProfiles,
 		"active_llm_profile_id": llmState.ActiveID,
 		"llm_failover_state":    llmState.FailoverState, "reopened_intents": reopened,
 	}

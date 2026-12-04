@@ -24,6 +24,7 @@ import { api } from "@/lib/api";
 import type { LLMProfile } from "@/lib/types";
 
 interface TaskLLMProfileChainProps {
+  workerProfileOverride?: number;
   rotate?: boolean;
   onRotateChange?: (rotate: boolean) => void;
   profiles: LLMProfile[];
@@ -49,6 +50,7 @@ function ProfileRoleBadge({ index, currentIndex }: { index: number; currentIndex
 }
 
 export function TaskLLMProfileChain({
+  workerProfileOverride,
   rotate = false,
   onRotateChange,
   profiles,
@@ -126,14 +128,14 @@ export function TaskLLMProfileChain({
           {rotate && value.length < 2 && (
             <p className="text-amber-600 text-xs">{t("Select at least two profiles to distribute work across providers.")}</p>
           )}
-          {rotate && workerBinding != null && (
+          {rotate && (workerProfileOverride ?? workerBinding ?? 0) > 0 && (
             <p role="alert" className="text-amber-600 text-xs">
               {t(
-                "Worker has a fixed model binding, which overrides rotation. Set Worker’s model to follow the task in Agent settings to use these profiles.",
+                "Worker uses a fixed model, which overrides rotation. Select Use task LLM chain for Worker in this task to use these profiles.",
               )}
             </p>
           )}
-          {rotate && bindingCheckFailed && (
+          {rotate && workerProfileOverride == null && bindingCheckFailed && (
             <p className="text-amber-600 text-xs">
               {t("Worker binding could not be checked. A fixed Worker model overrides rotation; verify Agent settings.")}
             </p>

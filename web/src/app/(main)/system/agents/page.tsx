@@ -39,6 +39,7 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { AgentEditor } from "@/components/agent-editor";
 import { t } from "@/i18n";
+import { agentDisplayName, agentDisplayDescription } from "@/lib/agent-display";
 import { api, http } from "@/lib/api";
 import { AgentExpertControls, type ExpertRole, type AgentAction } from "@/components/agent-expert-controls";
 import type { Agent } from "@/lib/types";
@@ -63,7 +64,7 @@ function AgentGridCard({
   async function del() {
     try {
       await api.deleteAgent(agent.key);
-      toast.success(t('Agent "{name}" deleted', { name: agent.name }));
+      toast.success(t('Agent "{name}" deleted', { name: agentDisplayName(agent) }));
       onDeleted();
     } catch (e) {
       toast.error(t("Delete failed: {error}", { error: (e as Error).message }));
@@ -74,7 +75,7 @@ function AgentGridCard({
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-col gap-2 text-left">
         <div className="flex flex-wrap items-center gap-2">
           <Bot className="text-muted-foreground size-4" />
-          <span className="text-sm font-medium">{agent.name}</span>
+          <span className="text-sm font-medium">{agentDisplayName(agent)}</span>
           <span className="text-muted-foreground font-mono text-xs">{agent.key}</span>
           {agent.builtin ? (
             <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
@@ -92,7 +93,7 @@ function AgentGridCard({
           )}
         </div>
         <p className="text-muted-foreground line-clamp-2 min-h-8 text-xs">
-          {agent.description || t("(no description)")}
+          {agentDisplayDescription(agent) || t("(no description)")}
         </p>
         <div className="text-muted-foreground flex flex-wrap gap-1.5 text-[10px]">
           <span className="rounded border px-1.5 py-0.5">MCP {agent.mcp_count ?? 0}</span>
@@ -115,7 +116,7 @@ function AgentGridCard({
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>{t('Delete agent "{name}"?', { name: agent.name })}</AlertDialogTitle>
+              <AlertDialogTitle>{t('Delete agent "{name}"?', { name: agentDisplayName(agent) })}</AlertDialogTitle>
               <AlertDialogDescription>
                 {t("This also deletes its prompt, variables, visibility and tool bindings. This action cannot be undone.")}
               </AlertDialogDescription>
@@ -332,7 +333,7 @@ export default function AgentsPage() {
             <>
               <SheetHeader className="px-4">
                 <SheetTitle className="flex items-center gap-2">
-                  {editing.name}
+                  {agentDisplayName(editing)}
                   <span className="text-muted-foreground font-mono text-xs">{editing.key}</span>
                   {!editing.builtin && (
                     <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
@@ -341,7 +342,7 @@ export default function AgentsPage() {
                   )}
                 </SheetTitle>
                 <SheetDescription>
-                  {editing.description || t("Prompt, config, visible resources and tool bindings")}
+                  {agentDisplayDescription(editing) || t("Prompt, config, visible resources and tool bindings")}
                 </SheetDescription>
               </SheetHeader>
               <AgentEditor agentKey={editing.key} onSaved={reload} />

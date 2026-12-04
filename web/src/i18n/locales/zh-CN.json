@@ -3535,5 +3535,22 @@
   "Proxy files must be 4 MB or smaller.": "代理文件不能超过 4 MB。",
   "File loaded. Review the list and click Import nodes.": "文件已读取，请检查列表后点击“导入节点”。",
   "Could not read the proxy file.": "无法读取代理文件。",
-  "Import complete: {added} new nodes, {rejected} rejected.": "导入完成：新增 {added} 个节点，拒绝 {rejected} 条。"
+  "Import complete: {added} new nodes, {rejected} rejected.": "导入完成：新增 {added} 个节点，拒绝 {rejected} 条。",
+  "Goal Decomposer": "目标拆解器",
+  "Main": "主智能体",
+  "Main agent": "主智能体",
+  "Penetration Testing": "渗透测试",
+  "Models for this task": "本任务的角色模型",
+  "Choose a model for each role in this task. Agent settings remain the default for other tasks.": "为本任务的各个角色选择模型，其他任务仍沿用智能体设置。",
+  "Model for {role}": "{role}的模型",
+  "Follow Agent settings": "沿用智能体设置",
+  "Use task LLM chain": "使用任务配置链",
+  "Unavailable profile #{id}": "配置 #{id} 不可用",
+  "Worker uses a fixed model, which overrides rotation. Select Use task LLM chain for Worker in this task to use these profiles.": "执行器已选择固定模型，会覆盖轮换。请在本任务中将执行器设为“使用任务配置链”以使用这些配置。",
+  "Breaks a penetration testing task's goal into several independent, verifiable sub-goals.": "将渗透测试任务的目标拆分为多个独立、可验证的子目标。",
+  "Reads the posture, judges goals, and only adds exploration intents when there is a genuinely uncovered new direction (one planning loop per task).": "读取当前态势、判断目标，仅在发现尚未覆盖的新方向时添加探索意图；每个任务运行一个规划循环。",
+  "Human-machine interface: observes progress and turns human intent into hints or high-priority intents.": "人机交互入口：观察进度，将用户意图转化为提示或高优先级执行意图。",
+  "Picks up one intent and executes it, writes discovered facts/vulnerabilities back to the knowledge graph, then stops.": "领取并执行一个意图，将发现的事实和漏洞写回知识图谱，然后结束本次执行。",
+  "Platform operations assistant: manages tasks (create/view/pause/hint) and assets with tools, and can create/modify skills, custom tools, and MCP.": "平台操作助手：通过工具管理任务和资产，也能创建或修改技能、自定义工具和 MCP。",
+  "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.": "独立渗透测试智能体：自主完成从侦察、攻击面分析、深入利用、验证到收尾的全流程，并自行规划、执行和对抗验证。"
 }

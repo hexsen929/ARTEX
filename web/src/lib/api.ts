@@ -65,6 +65,7 @@ import type {
   JudgeUsage,
   LLMPoolStatus,
   LLMProfile,
+  TaskAgentLLMProfiles,
   LLMRecordDetail,
   LLMRecordItem,
   LLMRetryOverride,
@@ -514,11 +515,12 @@ export const api = {
     input: Partial<Pick<TaskTemplate, "name" | "description" | "goal" | "category_id" | "intercept_rules">>,
   ) => patch<TaskTemplate>(`/task-templates/${id}`, input),
   deleteTaskTemplate: (id: number) => del<{ deleted: number }>(`/task-templates/${id}`),
-  updateTaskLLMProfiles: (id: string, llmProfileIds: number[], activeLLMProfileId?: number, llmRotate?: boolean) =>
+  updateTaskLLMProfiles: (id: string, llmProfileIds: number[], activeLLMProfileId?: number, llmRotate?: boolean, agentLLMProfiles?: TaskAgentLLMProfiles) =>
     put<{
       id: string;
       llm_profile_ids: number[];
       llm_rotate: boolean;
+      agent_llm_profiles: TaskAgentLLMProfiles;
       active_llm_profile_id?: number;
       llm_failover_state: string;
       reopened_intents: number;
@@ -527,6 +529,7 @@ export const api = {
       llm_profile_ids: llmProfileIds,
       active_llm_profile_id: activeLLMProfileId ?? null,
       llm_rotate: llmRotate,
+      agent_llm_profiles: agentLLMProfiles,
     }),
   deleteTask: (id: string, options: DeleteTaskOptions) => del<DeleteTaskResult>(`/tasks/${id}`, options),
   controlTask: (id: string, action: "pause" | "resume") =>

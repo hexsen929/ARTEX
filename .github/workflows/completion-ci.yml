@@ -94,7 +94,7 @@ jobs:
           go build ./...
           go vet ./...
       - name: Expert capability and binding regressions
-        run: go test -count=1 -p 1 ./agent ./intercept ./server -run 'Expert|TaskChatContext|DomainToolsDeclareNoTarget|Trace.*Snapshot'
+        run: go test -count=1 -p 1 ./agent ./intercept ./server -run 'TaskAgentLLM|Expert|TaskChatContext|DomainToolsDeclareNoTarget|Trace.*Snapshot'
       - name: All backend regressions on a fresh database
         run: go test -count=1 -p 1 ./...
       - name: Race check task, knowledge, notification and proxy lifecycles
@@ -175,6 +175,7 @@ jobs:
         run: |
           node scripts/layout-smoke.mjs
           node scripts/completion-smoke.mjs
+          node scripts/task-role-llm-smoke.mjs
           node scripts/intranet-smoke.mjs
           node scripts/proxy-restoration-smoke.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

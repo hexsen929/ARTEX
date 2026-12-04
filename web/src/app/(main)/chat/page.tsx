@@ -66,6 +66,7 @@ import { isBtwCommand } from "@/lib/side-questions";
 import type { Activity, Agent, ChatAttachment, Conversation, LLMProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { intlLocale, t } from "@/i18n";
+import { agentDisplayName, agentDisplayDescription } from "@/lib/agent-display";
 
 // HISTORY_PAGE is how many steps one history page loads: the latest page on open,
 // then one more page each time the user scrolls to the top. Kept modest so a long
@@ -182,7 +183,7 @@ function Composer({
               title={a.path}
             >
               <PaperclipIcon className="size-3 shrink-0 text-primary" />
-              <span className="max-w-[160px] truncate">{a.name}</span>
+              <span className="max-w-[160px] truncate">{agentDisplayName(a)}</span>
               <span className="text-muted-foreground">{formatBytes(a.size)}</span>
               {onRemoveAttachment && (
                 <button
@@ -427,7 +428,7 @@ function DraftChat({
             <SelectItem key={a.key} value={a.key}>
               <span className="flex items-center gap-2">
                 <Bot className="size-3.5" />
-                {a.name}
+                {agentDisplayName(a)}
                 {!a.builtin && (
                   <Badge variant="outline" className="px-1 py-0 text-[9px]">
                     {t("Custom")}
@@ -451,7 +452,7 @@ function DraftChat({
         <div className="text-sm font-medium">
           {t('Start a conversation with "{name}"', { name: agent?.name ?? t("Agent") })}
         </div>
-        {agent?.description && <p className="text-muted-foreground max-w-md text-xs">{agent.description}</p>}
+        {agent?.description && <p className="text-muted-foreground max-w-md text-xs">{agentDisplayDescription(agent)}</p>}
       </div>
 
       <Composer
@@ -772,7 +773,7 @@ function ChatView({
           </Badge>
         )}
         {agent?.description && (
-          <span className="text-muted-foreground min-w-0 truncate text-xs">{agent.description}</span>
+          <span className="text-muted-foreground min-w-0 truncate text-xs">{agentDisplayDescription(agent)}</span>
         )}
         {running && <LiveBadge />}
         <SideQuestionButton side={side} />

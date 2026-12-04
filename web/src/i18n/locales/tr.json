@@ -3535,5 +3535,22 @@
   "Proxy files must be 4 MB or smaller.": "Proxy files must be 4 MB or smaller.",
   "File loaded. Review the list and click Import nodes.": "File loaded. Review the list and click Import nodes.",
   "Could not read the proxy file.": "Could not read the proxy file.",
-  "Import complete: {added} new nodes, {rejected} rejected.": "Import complete: {added} new nodes, {rejected} rejected."
+  "Import complete: {added} new nodes, {rejected} rejected.": "Import complete: {added} new nodes, {rejected} rejected.",
+  "Goal Decomposer": "Hedef Ayrıştırıcı",
+  "Main": "Ana Ajan",
+  "Main agent": "Ana ajan",
+  "Penetration Testing": "Sızma Testi",
+  "Models for this task": "Bu görev için modeller",
+  "Choose a model for each role in this task. Agent settings remain the default for other tasks.": "Bu görevdeki her rol için model seçin. Diğer görevler Ajan ayarlarını varsayılan olarak kullanır.",
+  "Model for {role}": "{role} modeli",
+  "Follow Agent settings": "Ajan ayarlarını izle",
+  "Use task LLM chain": "Görev LLM zincirini kullan",
+  "Unavailable profile #{id}": "Kullanılamayan profil #{id}",
+  "Worker uses a fixed model, which overrides rotation. Select Use task LLM chain for Worker in this task to use these profiles.": "Çalışanın sabit modeli dönüşümü geçersiz kılar. Bu profiller için bu görevde Çalışan için Görev LLM zincirini kullan seçeneğini seçin.",
+  "Breaks a penetration testing task's goal into several independent, verifiable sub-goals.": "Sızma testi hedefini bağımsız ve doğrulanabilir alt hedeflere ayırır.",
+  "Reads the posture, judges goals, and only adds exploration intents when there is a genuinely uncovered new direction (one planning loop per task).": "Durumu ve hedefleri değerlendirir; yalnızca kapsanmamış yeni yönler için keşif amaçları ekler (görev başına bir planlama döngüsü).",
+  "Human-machine interface: observes progress and turns human intent into hints or high-priority intents.": "İnsan-makine arayüzü: ilerlemeyi izler, kullanıcı niyetini ipuçlarına veya yüksek öncelikli amaçlara dönüştürür.",
+  "Picks up one intent and executes it, writes discovered facts/vulnerabilities back to the knowledge graph, then stops.": "Bir amacı alıp yürütür, keşfedilen bilgileri ve açıkları bilgi grafiğine yazar, ardından durur.",
+  "Platform operations assistant: manages tasks (create/view/pause/hint) and assets with tools, and can create/modify skills, custom tools, and MCP.": "Platform asistanı: araçlarla görevleri ve varlıkları yönetir; beceri, özel araç ve MCP oluşturabilir veya değiştirebilir.",
+  "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.": "Tek başına çalışan sızma testi ajanı: keşif, saldırı yüzeyi, derinlemesine istismar, doğrulama ve tamamlamayı kendi planlaması ve yürütmesiyle gerçekleştirir."
 }

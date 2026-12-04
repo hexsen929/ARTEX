@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -49,7 +50,7 @@ func (d *DB) hydrateTaskContext(t *Task) error {
 	// A nil cursor on a non-empty chain is a persisted end-of-chain marker. Do not
 	// repair it from an earlier ready entry: the user may have manually selected a
 	// profile in the middle and legitimately exhausted every candidate after it.
-	legacyProfileID, activeProfileID, revision, chain, err := d.taskLLMContext(t.ID)
+	legacyProfileID, activeProfileID, revision, chain, roles, err := d.taskLLMContext(t.ID)
 	if err != nil {
 		return err
 	}
@@ -57,6 +58,7 @@ func (d *DB) hydrateTaskContext(t *Task) error {
 	if err != nil {
 		return err
 	}
+	t.AgentLLMProfiles = roles
 	t.SourceTaskIDs = sources
 	companies, err := d.TaskCompanyIDs(t.ID)
 	if err != nil {
@@ -109,6 +111,7 @@ func applyTaskLLMContext(
 }
 
 type taskBatchContext struct {
+	agentProfiles   TaskAgentLLMProfiles
 	legacyProfileID *int64
 	activeProfileID *int64
 	revision        int64
@@ -141,7 +144,7 @@ func (d *DB) hydrateTasksContext(tasks []*Task) error {
 	}
 
 	rows, err := d.Query(`
-SELECT t.id, t.llm_profile_id, t.active_llm_profile_id, t.llm_chain_revision,
+SELECT t.id, t.llm_profile_id, t.active_llm_profile_id, t.llm_chain_revision, t.agent_llm_profiles,
        p.profile_id, p.position, p.status, COALESCE(p.last_error,''), p.exhausted_at
 FROM tasks t
 LEFT JOIN task_llm_profiles p ON p.task_id=t.id
@@ -155,8 +158,9 @@ ORDER BY t.id, p.position NULLS LAST`, ids)
 		var legacy, active, profileID, position sql.NullInt64
 		var status, lastError sql.NullString
 		var exhaustedAt sql.NullTime
+		var roleJSON []byte
 		if err := rows.Scan(
-			&taskID, &legacy, &active, &revision,
+			&taskID, &legacy, &active, &revision, &roleJSON,
 			&profileID, &position, &status, &lastError, &exhaustedAt,
 		); err != nil {
 			rows.Close()
@@ -165,6 +169,10 @@ ORDER BY t.id, p.position NULLS LAST`, ids)
 		context := contexts[taskID]
 		if context == nil {
 			continue
+		}
+		if err := json.Unmarshal(roleJSON, &context.agentProfiles); err != nil {
+			rows.Close()
+			return err
 		}
 		context.revision = revision
 		if legacy.Valid {
@@ -245,6 +253,7 @@ ORDER BY task_id, id`, ids)
 
 	for id, context := range contexts {
 		task := byID[id]
+		task.AgentLLMProfiles = context.agentProfiles
 		task.SourceTaskIDs = context.sourceIDs
 		task.CompanyIDs = context.companyIDs
 		applyTaskLLMContext(
@@ -262,16 +271,16 @@ ORDER BY task_id, id`, ids)
 // chain in one statement. Runtime chain edits commit atomically, and one SQL
 // statement gives hydration one matching snapshot instead of a transient mix of
 // an old task cursor and a newly replaced chain (or vice versa).
-func (d *DB) taskLLMContext(taskID int64) (*int64, *int64, int64, []TaskLLMProfile, error) {
+func (d *DB) taskLLMContext(taskID int64) (*int64, *int64, int64, []TaskLLMProfile, TaskAgentLLMProfiles, error) {
 	rows, err := d.Query(`
-SELECT t.llm_profile_id, t.active_llm_profile_id, t.llm_chain_revision,
+SELECT t.llm_profile_id, t.active_llm_profile_id, t.llm_chain_revision, t.agent_llm_profiles,
        p.profile_id, p.position, p.status, COALESCE(p.last_error,''), p.exhausted_at
 FROM tasks t
 LEFT JOIN task_llm_profiles p ON p.task_id=t.id
 WHERE t.id=$1
 ORDER BY p.position NULLS LAST`, taskID)
 	if err != nil {
-		return nil, nil, 0, nil, err
+		return nil, nil, 0, nil, nil, err
 	}
 	defer rows.Close()
 	var (
@@ -280,16 +289,21 @@ ORDER BY p.position NULLS LAST`, taskID)
 		revision        int64
 		chain           []TaskLLMProfile
 		found           bool
+		roles           TaskAgentLLMProfiles
 	)
 	for rows.Next() {
 		var legacy, active, profileID, position sql.NullInt64
 		var rowRevision int64
 		var status, lastError sql.NullString
 		var exhaustedAt sql.NullTime
-		if err := rows.Scan(&legacy, &active, &rowRevision, &profileID, &position, &status, &lastError, &exhaustedAt); err != nil {
-			return nil, nil, 0, nil, err
+		var roleJSON []byte
+		if err := rows.Scan(&legacy, &active, &rowRevision, &roleJSON, &profileID, &position, &status, &lastError, &exhaustedAt); err != nil {
+			return nil, nil, 0, nil, nil, err
 		}
 		if !found {
+			if err := json.Unmarshal(roleJSON, &roles); err != nil {
+				return nil, nil, 0, nil, nil, err
+			}
 			found = true
 			revision = rowRevision
 			if legacy.Valid {
@@ -317,12 +331,12 @@ ORDER BY p.position NULLS LAST`, taskID)
 		chain = append(chain, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, 0, nil, err
+		return nil, nil, 0, nil, nil, err
 	}
 	if !found {
-		return nil, nil, 0, nil, sql.ErrNoRows
+		return nil, nil, 0, nil, nil, sql.ErrNoRows
 	}
-	return legacyProfileID, activeProfileID, revision, chain, nil
+	return legacyProfileID, activeProfileID, revision, chain, roles, nil
 }
 
 func (d *DB) TaskSourceIDs(taskID int64) ([]int64, error) {
@@ -416,6 +430,27 @@ FROM task_llm_profiles WHERE task_id=$1 ORDER BY position`, taskID)
 // main agent conversation still uses this chain, so it must be replaceable when the
 // models on it become unavailable — otherwise a completed task could never be interacted with again.
 func (d *DB) ReplaceTaskLLMProfiles(taskID int64, profileIDs []int64, activeProfileID int64, rotate ...*bool) error {
+	var rotation *bool
+	if len(rotate) > 0 {
+		rotation = rotate[0]
+	}
+	return d.ReplaceTaskLLMSettings(taskID, profileIDs, activeProfileID, rotation, nil)
+}
+
+// ReplaceTaskLLMSettings commits the chain and optional role overrides together.
+// A nil roles argument preserves older clients' existing task-only settings.
+func (d *DB) ReplaceTaskLLMSettings(taskID int64, profileIDs []int64, activeProfileID int64, rotate *bool, roles *TaskAgentLLMProfiles) error {
+	var roleJSON any
+	if roles != nil {
+		if err := roles.Validate(); err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(roles.Clone())
+		if err != nil {
+			return err
+		}
+		roleJSON = string(encoded)
+	}
 	tx, err := d.Begin()
 	if err != nil {
 		return err
@@ -430,6 +465,17 @@ func (d *DB) ReplaceTaskLLMProfiles(taskID int64, profileIDs []int64, activeProf
 			return fmt.Errorf("task %d not found", taskID)
 		}
 		return err
+	}
+	if roles != nil {
+		for _, id := range *roles {
+			if id == 0 {
+				continue
+			}
+			var found int64
+			if err := tx.QueryRow(`SELECT id FROM llm_profiles WHERE id=$1 FOR KEY SHARE`, id).Scan(&found); err != nil {
+				return fmt.Errorf("LLM profile #%d unavailable: %w", id, err)
+			}
+		}
 	}
 	if _, err := tx.Exec(`DELETE FROM task_llm_profiles WHERE task_id=$1`, taskID); err != nil {
 		return err
@@ -456,13 +502,13 @@ func (d *DB) ReplaceTaskLLMProfiles(taskID int64, profileIDs []int64, activeProf
 		active = activeProfileID
 	}
 	var rotation any
-	if len(rotate) > 0 && rotate[0] != nil {
-		rotation = *rotate[0]
+	if rotate != nil {
+		rotation = *rotate
 	}
 	if _, err := tx.Exec(`UPDATE tasks
 SET active_llm_profile_id=$2, llm_profile_id=$2, llm_chain_revision=llm_chain_revision+1,
-llm_rotate=COALESCE($3::boolean,llm_rotate)
-WHERE id=$1`, taskID, active, rotation); err != nil {
+llm_rotate=COALESCE($3::boolean,llm_rotate), agent_llm_profiles=COALESCE($4::jsonb,agent_llm_profiles)
+WHERE id=$1`, taskID, active, rotation, roleJSON); err != nil {
 		return err
 	}
 	return tx.Commit()

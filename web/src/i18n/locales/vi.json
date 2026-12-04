@@ -3535,5 +3535,22 @@
   "Proxy files must be 4 MB or smaller.": "Proxy files must be 4 MB or smaller.",
   "File loaded. Review the list and click Import nodes.": "File loaded. Review the list and click Import nodes.",
   "Could not read the proxy file.": "Could not read the proxy file.",
-  "Import complete: {added} new nodes, {rejected} rejected.": "Import complete: {added} new nodes, {rejected} rejected."
+  "Import complete: {added} new nodes, {rejected} rejected.": "Import complete: {added} new nodes, {rejected} rejected.",
+  "Goal Decomposer": "Bộ phân tách mục tiêu",
+  "Main": "Tác tử chính",
+  "Main agent": "Tác tử chính",
+  "Penetration Testing": "Kiểm thử xâm nhập",
+  "Models for this task": "Mô hình cho tác vụ này",
+  "Choose a model for each role in this task. Agent settings remain the default for other tasks.": "Chọn mô hình cho từng vai trò trong tác vụ này. Các tác vụ khác vẫn dùng cài đặt tác tử mặc định.",
+  "Model for {role}": "Mô hình cho {role}",
+  "Follow Agent settings": "Theo cài đặt tác tử",
+  "Use task LLM chain": "Dùng chuỗi LLM của tác vụ",
+  "Unavailable profile #{id}": "Cấu hình #{id} không khả dụng",
+  "Worker uses a fixed model, which overrides rotation. Select Use task LLM chain for Worker in this task to use these profiles.": "Mô hình cố định của Worker ghi đè luân phiên. Chọn Dùng chuỗi LLM của tác vụ cho Worker trong tác vụ này để dùng các cấu hình này.",
+  "Breaks a penetration testing task's goal into several independent, verifiable sub-goals.": "Chia mục tiêu kiểm thử xâm nhập thành các mục tiêu con độc lập và có thể xác minh.",
+  "Reads the posture, judges goals, and only adds exploration intents when there is a genuinely uncovered new direction (one planning loop per task).": "Đọc trạng thái, đánh giá mục tiêu và chỉ thêm ý định khám phá khi có hướng mới chưa được bao phủ (mỗi tác vụ một vòng lập kế hoạch).",
+  "Human-machine interface: observes progress and turns human intent into hints or high-priority intents.": "Giao diện người-máy: theo dõi tiến độ và chuyển ý định của người dùng thành gợi ý hoặc ý định ưu tiên cao.",
+  "Picks up one intent and executes it, writes discovered facts/vulnerabilities back to the knowledge graph, then stops.": "Nhận và thực hiện một ý định, ghi sự kiện và lỗ hổng tìm được vào đồ thị tri thức rồi dừng.",
+  "Platform operations assistant: manages tasks (create/view/pause/hint) and assets with tools, and can create/modify skills, custom tools, and MCP.": "Trợ lý vận hành nền tảng: dùng công cụ quản lý tác vụ và tài sản; có thể tạo hoặc sửa kỹ năng, công cụ tùy chỉnh và MCP.",
+  "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.": "Tác tử kiểm thử xâm nhập độc lập: tự lập kế hoạch và thực hiện toàn bộ quy trình từ trinh sát, bề mặt tấn công, khai thác sâu, xác minh đến tổng kết."
 }

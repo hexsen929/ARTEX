@@ -12,6 +12,7 @@ import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
+import { TaskAgentLLMProfilesControl } from "@/components/task-agent-llm-profiles";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -40,7 +41,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { LLMProfile, Task } from "@/lib/types";
+import type { LLMProfile, Task, TaskAgentLLMProfiles } from "@/lib/types";
 
 import { AssetsTab } from "./_tabs/assets-tab";
 import { BroadcastTab } from "./_tabs/broadcast-tab";
@@ -80,6 +81,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   const [open, setOpen] = React.useState(false);
   const [profileIDs, setProfileIDs] = React.useState<string[]>(() => taskProfileIDs(task));
   const [llmRotate, setLLMRotate] = React.useState(task.llm_rotate ?? false);
+  const [agentProfiles, setAgentProfiles] = React.useState<TaskAgentLLMProfiles>(() => ({ ...task.agent_llm_profiles }));
   const [activeProfileID, setActiveProfileID] = React.useState(
     task.active_llm_profile_id ? String(task.active_llm_profile_id) : (taskProfileIDs(task)[0] ?? ""),
   );
@@ -119,6 +121,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   const syncDraft = React.useCallback(() => {
     const next = taskProfileIDs(task);
     setLLMRotate(task.llm_rotate ?? false);
+    setAgentProfiles({ ...task.agent_llm_profiles });
     setProfileIDs(next);
     setActiveProfileID(task.active_llm_profile_id ? String(task.active_llm_profile_id) : (next[0] ?? ""));
   }, [task]);
@@ -141,6 +144,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
         profileIDs.map(Number),
         activeProfileID ? Number(activeProfileID) : undefined,
         llmRotate,
+        agentProfiles,
       );
       if (result.switch_event) {
         toast.info(result.switch_event.summary, { id: `task-${task.id}-llm-${result.switch_event.seq}` });
@@ -174,7 +178,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
           {!task.llm_rotate && backupCount > 0 && <span className="hidden text-muted-foreground xl:inline">+{backupCount}</span>}
         </Button>
       </PopoverTrigger>
-      <PopoverContent ref={popoverContentRef} align="start" className="w-[min(28rem,calc(100vw-2rem))] gap-4 p-4">
+      <PopoverContent ref={popoverContentRef} align="start" className="max-h-[min(48rem,calc(100dvh-6rem))] w-[min(28rem,calc(100vw-2rem))] gap-4 overflow-y-auto p-4">
         <PopoverHeader>
           <PopoverTitle>
             {task.llm_rotate ? t("Task LLM config chain · Worker rotation on") : t("Task LLM config chain")}
@@ -194,6 +198,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
         )}
 
         <TaskLLMProfileChain
+          workerProfileOverride={agentProfiles.worker}
           profiles={profiles}
           value={profileIDs}
           rotate={llmRotate}
@@ -205,6 +210,8 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
           disabled={saving}
           portalContainer={popoverContentRef}
         />
+
+        <TaskAgentLLMProfilesControl profiles={profiles} value={agentProfiles} onChange={setAgentProfiles} disabled={saving} />
 
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>
