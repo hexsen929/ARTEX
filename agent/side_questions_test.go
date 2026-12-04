@@ -12,6 +12,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/sidequestion"
+	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -75,11 +76,23 @@ func TestSideActualChatCheckpointToolResultAndTranscriptIsolation(t *testing.T) 
 			var snapshots []sidequestion.Snapshot
 			var activities []db.Activity
 			ctx := sidequestion.WithPublisher(t.Context(), func(s sidequestion.Snapshot) { snapshots = append(snapshots, s) })
+			// Linked/expert conversations retain task attribution in their context.
+			// Their checkpoint parent must still match the conversation-only DB lane.
+			identity := RunInfo{TaskID: 123, ExplorationID: 456, IntentID: 789}
+			ctx = WithRunInfo(ctx, identity)
 			if _, err := chat.Chat(ctx, "mainagent", "conv-987654", "Read the local fixture", 5, time.Minute, false, func(a db.Activity) { activities = append(activities, a) }); err != nil {
 				t.Fatal(err)
 			}
 			if len(snapshots) < 3 {
 				t.Fatalf("actual Chat missed capture hooks: %d", len(snapshots))
+			}
+			for _, snapshot := range snapshots {
+				if snapshot.Parent != (sidequestion.Parent{ConversationID: 987654}) {
+					t.Fatalf("conversation checkpoint inherited task-run parent: %+v", snapshot.Parent)
+				}
+			}
+			if got := RunInfoFrom(ctx); got != identity {
+				t.Fatalf("checkpoint capture changed task attribution: %+v", got)
 			}
 			last := snapshots[len(snapshots)-1]
 			raw, _ := json.Marshal(last)
@@ -122,5 +135,50 @@ func TestSideActualChatCheckpointToolResultAndTranscriptIsolation(t *testing.T) 
 				t.Fatal("side request replaced main checkpoint")
 			}
 		})
+	}
+}
+
+func TestSideCaptureParentLanes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		info RunInfo
+		want sidequestion.Parent
+	}{
+		{name: "conversation", info: RunInfo{SessionID: "conv-19"}, want: sidequestion.Parent{ConversationID: 19}},
+		{name: "task_linked_conversation", info: RunInfo{SessionID: "conv-19", TaskID: 23, ExplorationID: 29, IntentID: 31}, want: sidequestion.Parent{ConversationID: 19}},
+		{name: "task_main", info: RunInfo{TaskID: 23, ExplorationID: 29}, want: sidequestion.Parent{TaskID: 23, ExplorationID: 29}},
+		{name: "task_worker", info: RunInfo{TaskID: 23, ExplorationID: 29, IntentID: 31}, want: sidequestion.Parent{TaskID: 23, ExplorationID: 29, IntentID: 31}},
+	} {
+		for _, streaming := range []bool{false, true} {
+			t.Run(tc.name+"/"+map[bool]string{true: "stream", false: "atomic"}[streaming], func(t *testing.T) {
+				provider := sidequestion.Bind(&sideAgentProvider{}, sidequestion.Model{Model: "parent-fixture", Streaming: streaming})
+				var snapshots []sidequestion.Snapshot
+				ctx := sidequestion.WithPublisher(t.Context(), func(s sidequestion.Snapshot) { snapshots = append(snapshots, s) })
+				ctx = WithRunInfo(ctx, tc.info)
+				opts := agentcore.Options{Provider: provider}
+				ctx = attachSideCapture(ctx, &opts)
+				request := llm.CompletionRequest{Messages: []llm.Message{llm.UserText("synthetic checkpoint")}}
+				if streaming {
+					for _, err := range opts.Deps.CallModel(ctx, request) {
+						if err != nil {
+							t.Fatal(err)
+						}
+					}
+				} else if _, _, _, err := opts.Deps.CallModelSync(ctx, request); err != nil {
+					t.Fatal(err)
+				}
+				if len(snapshots) < 2 {
+					t.Fatalf("missing provider checkpoint: %d", len(snapshots))
+				}
+				for _, snapshot := range snapshots {
+					if snapshot.Parent != tc.want || snapshot.Parent.Key() != tc.want.Key() {
+						t.Fatalf("checkpoint parent %+v; want %+v", snapshot.Parent, tc.want)
+					}
+				}
+				if got := RunInfoFrom(ctx); got != tc.info {
+					t.Fatalf("capture changed tool attribution: %+v; want %+v", got, tc.info)
+				}
+			})
+		}
 	}
 }
