@@ -1,4 +1,4 @@
-module github.com/Autumn-27/artex
+module github.com/hexsen929/openai
 
 go 1.26.11
 

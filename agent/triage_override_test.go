@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 )
 
 // dupTriageClient answers "the same defect" every time, so the suppression path

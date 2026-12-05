@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/Autumn-27/artex/c2"
+	"github.com/hexsen929/openai/c2"
 	"net"
 	"net/http"
 	"net/http/httptest"

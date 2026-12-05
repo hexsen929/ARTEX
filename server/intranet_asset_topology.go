@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 )
 
 // mergeObservedAssetTopology includes discovered hosts without sessions. Edges

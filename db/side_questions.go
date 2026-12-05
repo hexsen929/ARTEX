@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/google/uuid"
+	"github.com/hexsen929/openai/sidequestion"
 )
 
 var ErrSideBusy = errors.New("the current session already has a side question being answered")

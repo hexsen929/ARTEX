@@ -90,7 +90,7 @@ export default function ProxyPoolPage() {
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4" data-testid="proxy-pool-page">
       <div>
         <h1 className="text-2xl font-semibold">{t("HTTP / SOCKS proxy pool")}</h1>
-        <p className="text-muted-foreground mt-1 text-sm">{t("Import HTTP or SOCKS proxies, then turn on the pool when you want ARTEX to use them.")}</p>
+        <p className="text-muted-foreground mt-1 text-sm">{t("Import HTTP or SOCKS proxies, then turn on the pool when you want OpenAI to use them.")}</p>
         <Link href="/system/settings#global-proxy" className="mt-2 inline-block text-sm text-primary hover:underline">{t("Open single global proxy settings")}</Link>
       </div>
       {error && <div role="alert" className="border-destructive/50 text-destructive rounded-md border p-3 text-sm">{error}</div>}
@@ -114,7 +114,7 @@ export default function ProxyPoolPage() {
             <Button variant="outline" disabled={busy || !running || !!pool?.status.pinned_id} onClick={() => control("rotate")} data-testid="proxy-pool-rotate">{t("Rotate proxy")}</Button>
             <Button variant="outline" disabled={busy || !running} onClick={() => control(pool?.status.auto ? "auto_off" : "auto_on")}>{pool?.status.auto ? t("Pause automatic switching") : t("Enable automatic switching")}</Button>
           </div>}
-          <p className="text-muted-foreground text-xs">{pool?.config.enabled ? t("If all enabled nodes fail, requests stay on the pool and may be blocked.") : t("While the pool is off, ARTEX uses your global proxy settings.")}</p>
+          <p className="text-muted-foreground text-xs">{pool?.config.enabled ? t("If all enabled nodes fail, requests stay on the pool and may be blocked.") : t("While the pool is off, OpenAI uses your global proxy settings.")}</p>
         </CardContent>
       </Card>
 

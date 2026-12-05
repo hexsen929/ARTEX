@@ -21,7 +21,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/Autumn-27/artex/config"
+	"github.com/hexsen929/openai/config"
 )
 
 const (
@@ -67,12 +67,12 @@ func validatePassword(pw string) string {
 }
 
 // jwtLegacyBaseDir is the second legacy key location (the executable's directory,
-// where releases before ARTEX_JWT_KEY_DIR wrote the key). A var so tests can point it
+// where releases before OPENAI_JWT_KEY_DIR wrote the key). A var so tests can point it
 // at a temp dir.
 var jwtLegacyBaseDir = config.BaseDir
 
 // loadOrCreateJWTKey reads the 32-byte signing key from keyDir/jwt.key. keyDir is
-// ARTEX_JWT_KEY_DIR (the /app/keys volume in Docker) or the project base dir, NOT
+// OPENAI_JWT_KEY_DIR (the /app/keys volume in Docker) or the project base dir, NOT
 // the browsable workspace root (dataDir) — the signing key must never be
 // listable/downloadable via the file manager. When keyDir/jwt.key is missing, a key
 // at dataDir/jwt.key, then at BaseDir()/jwt.key, is migrated (key preserved, so
@@ -180,7 +180,7 @@ type sessionClaims struct {
 	jwt.RegisteredClaims
 }
 
-// signJWT issues a 7-day HS256 token for user ARTEX at password version 0.
+// signJWT issues a 7-day HS256 token for user OpenAI at password version 0.
 func signJWT(key []byte) (string, error) {
 	return signJWTVersion(key, 0)
 }
@@ -190,7 +190,7 @@ func signJWTVersion(key []byte, version int64) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
 		Pwd: version,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   "ARTEX",
+			Subject:   "OpenAI",
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
@@ -279,20 +279,20 @@ func extractToken(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return strings.TrimPrefix(h, "Bearer ")
 	}
-	if c, err := r.Cookie("artex_token"); err == nil && c.Value != "" {
+	if c, err := r.Cookie("openai_token"); err == nil && c.Value != "" {
 		return c.Value
 	}
 	return ""
 }
 
 // cookieAuthenticated reports whether extractToken takes the session from the
-// artex_token cookie. The browser attaches that cookie on its own, to requests
+// openai_token cookie. The browser attaches that cookie on its own, to requests
 // a foreign page makes as well; a bearer token is put there by the caller.
 func cookieAuthenticated(r *http.Request) bool {
 	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		return false
 	}
-	c, err := r.Cookie("artex_token")
+	c, err := r.Cookie("openai_token")
 	return err == nil && c.Value != ""
 }
 
@@ -677,7 +677,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		writeErr(w, 400, "Invalid request format")
 		return
 	}
-	if req.Username != "ARTEX" {
+	if req.Username != "OpenAI" {
 		writeErr(w, 401, "Incorrect username or password")
 		return
 	}

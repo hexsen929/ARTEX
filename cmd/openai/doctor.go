@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/server"
-	"github.com/Autumn-27/artex/tools"
+	"github.com/hexsen929/openai/config"
+	"github.com/hexsen929/openai/server"
+	"github.com/hexsen929/openai/tools"
 )
 
 // runEarlyCommand dispatches before bootstrap can replace files or touch keys.
@@ -33,7 +33,7 @@ func runEarlyCommand(args []string) (bool, int) {
 		return true, 0
 	}
 	// Validate argument shape without reading config or changing process state.
-	fs := flag.NewFlagSet("artex", flag.ContinueOnError)
+	fs := flag.NewFlagSet("openai", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.String("addr", "127.0.0.1:8787", "HTTP listen address")
 	fs.String("data", "", "runtime data directory")
@@ -50,7 +50,7 @@ func runEarlyCommand(args []string) (bool, int) {
 		return true, 2
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "unexpected positional arguments; use artex doctor or -help")
+		fmt.Fprintln(os.Stderr, "unexpected positional arguments; use openai doctor or -help")
 		return true, 2
 	}
 	return false, 0
@@ -98,7 +98,7 @@ func runDoctor(args []string, out, errOut io.Writer) int {
 	} else {
 		add("OK", "data", *data+" (metadata only; write permission not probed)")
 	}
-	skill := strings.TrimSpace(os.Getenv("ARTEX_SKILL_DIR"))
+	skill := strings.TrimSpace(os.Getenv("OPENAI_SKILL_DIR"))
 	if skill == "" {
 		skill = cfg.SkillDir
 	}
@@ -186,7 +186,7 @@ func runDoctor(args []string, out, errOut io.Writer) int {
 			return 1
 		}
 	} else {
-		fmt.Fprintln(out, "ARTEX doctor — read-only inspection; no service or tool is started")
+		fmt.Fprintln(out, "OpenAI doctor — read-only inspection; no service or tool is started")
 		for _, item := range items {
 			fmt.Fprintf(out, "[%s] %s: %s\n", item.Severity, item.Name, item.Note)
 		}

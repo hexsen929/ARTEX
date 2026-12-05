@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"strings"
 
-	"github.com/Autumn-27/artex/docrefs"
+	"github.com/hexsen929/openai/docrefs"
 )
 
 // This predicate follows the native archive queue's row lock and states. Failed

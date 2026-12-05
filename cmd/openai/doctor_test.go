@@ -14,8 +14,8 @@ func TestDoctorNeverCreatesRuntimeArtifacts(t *testing.T) {
 	if err := os.WriteFile(config, []byte(`{"skill_dir":"`+filepath.ToSlash(filepath.Join(root, "missing-skills"))+`"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ARTEX_CONFIG", config)
-	t.Setenv("ARTEX_TOOLS_MANIFEST", filepath.Join(root, "missing-manifest.json"))
+	t.Setenv("OPENAI_CONFIG", config)
+	t.Setenv("OPENAI_TOOLS_MANIFEST", filepath.Join(root, "missing-manifest.json"))
 	var out, errOut bytes.Buffer
 	if code := runDoctor([]string{"-data", filepath.Join(root, "missing-data"), "-json"}, &out, &errOut); code != 0 {
 		t.Fatalf("code=%d stderr=%s output=%s", code, &errOut, &out)

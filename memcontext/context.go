@@ -18,8 +18,8 @@ type Reference struct {
 }
 
 const (
-	blockStart = "<artex-memory-context>"
-	blockEnd   = "</artex-memory-context>"
+	blockStart = "<openai-memory-context>"
+	blockEnd   = "</openai-memory-context>"
 )
 
 type recallKey struct{}

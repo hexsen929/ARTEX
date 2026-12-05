@@ -340,7 +340,7 @@ func (s *Server) checkVPSHost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	out, err := s.runVPSCommand(r.Context(), id, "printf 'ARTEX_VPS_CHECK\\n'")
+	out, err := s.runVPSCommand(r.Context(), id, "printf 'OPENAI_VPS_CHECK\\n'")
 	if err != nil {
 		writeErr(w, 502, "Registered host check failed")
 		return

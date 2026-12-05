@@ -1,8 +1,8 @@
 {
-  "source": "operator-supplied ARTEX-private.zip",
+  "source": "operator-supplied OpenAI-private.zip",
   "source_archive_sha256": "ac5e82974f94ced971b7779e0bd4ba99df74e171653248dc4f46fc67921a9abd",
   "source_directory": "kbc-cdn-origin-tracing",
-  "adaptation": "Selected generic reference assets; line endings normalized. Historical engagement records, external corpus routers, and unreviewed tool scripts are omitted. SKILL.md is an ARTEX-native adapter. The network tracer is omitted: static review found broken domain normalization and redirect-following probes that can misattribute an origin. Markdown trailing spaces normalized; selected storage/path notes adapted to current native controls.",
+  "adaptation": "Selected generic reference assets; line endings normalized. Historical engagement records, external corpus routers, and unreviewed tool scripts are omitted. SKILL.md is an OpenAI-native adapter. The network tracer is omitted: static review found broken domain normalization and redirect-following probes that can misattribute an origin. Markdown trailing spaces normalized; selected storage/path notes adapted to current native controls.",
   "files": [
     {
       "path": "scripts/cdn_ranges.py",

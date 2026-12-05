@@ -1,8 +1,8 @@
 package sidequestion
 
 import (
-	"github.com/Autumn-27/artex/memcontext"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/hexsen929/openai/memcontext"
 	"strings"
 	"testing"
 )

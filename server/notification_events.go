@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/notify"
+	"github.com/hexsen929/openai/notify"
 )
 
 // lifecycleNotificationItem renders only durable identifiers and aggregate

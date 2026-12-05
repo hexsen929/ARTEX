@@ -12,14 +12,14 @@ import (
 	"time"
 )
 
-// The update check is opt-in: only ARTEX_UPDATE_CHECK=1 (or true/on/yes) lets
-// the backend ask the public GitHub releases API for the latest ARTEX tag.
+// The update check is opt-in: only OPENAI_UPDATE_CHECK=1 (or true/on/yes) lets
+// the backend ask the public GitHub releases API for the latest OpenAI tag.
 // Unset, it makes no request at all and the UI shows no banner.
-const updateCheckURL = "https://api.github.com/repos/BaaRai/ARTEX/releases/latest"
+const updateCheckURL = "https://api.github.com/repos/hexsen929/openai/releases/latest"
 const updateCheckInterval = 24 * time.Hour
 
 func updateCheckEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_UPDATE_CHECK"))) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("OPENAI_UPDATE_CHECK"))) {
 	case "1", "true", "on", "yes":
 		return true
 	}
@@ -66,7 +66,7 @@ func fetchLatestRelease(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "artex-update-check")
+	req.Header.Set("User-Agent", "openai-update-check")
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil {

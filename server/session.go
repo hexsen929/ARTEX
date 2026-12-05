@@ -18,11 +18,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/session"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/session"
 )
 
 // maxSessionToolOutput 是 session_exec/session_read 返回给模型的输出上限（64KB)。

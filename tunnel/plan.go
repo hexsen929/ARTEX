@@ -37,7 +37,7 @@ type Plan struct {
 	ServerArgs     []string `json:"server_args"` // chisel server 参数（不含 auth)
 	ServerPID      int      `json:"server_pid,omitempty"`
 	ServerLog      string   `json:"server_log"`
-	RemoteDir      string   `json:"remote_dir"` // 目标侧 /tmp/.artex-<rand>
+	RemoteDir      string   `json:"remote_dir"` // 目标侧 /tmp/.openai-<rand>
 	RemoteBin      string   `json:"remote_bin"`
 	RemoteLog      string   `json:"remote_log"`
 	RemotePID      int      `json:"remote_pid,omitempty"`
@@ -70,13 +70,13 @@ type PlanOpts struct {
 	DataDir      string              // 平台侧隧道工作目录（authfile/日志）
 }
 
-// newAuth 生成 auth 凭据：user 固定 "artex",pass 为 crypto/rand 16 字节 hex。
+// newAuth 生成 auth 凭据：user 固定 "openai",pass 为 crypto/rand 16 字节 hex。
 func newAuth() (user, pass string, err error) {
 	b := make([]byte, 16)
 	if _, err = rand.Read(b); err != nil {
 		return "", "", fmt.Errorf("auth token 生成失败: %w", err)
 	}
-	return "artex", hex.EncodeToString(b), nil
+	return "openai", hex.EncodeToString(b), nil
 }
 
 // randTag 生成 8 字符随机后缀（远端目录/文件名）。
@@ -122,9 +122,9 @@ func (o *PlanOpts) base(kind string) (*Plan, error) {
 		AuthPass:     pass,
 		AuthFile:     dir + "/chisel-" + tag + ".authfile",
 		ServerLog:    dir + "/chisel-" + tag + ".server.log",
-		RemoteDir:    "/tmp/.artex-" + tag,
-		RemoteBin:    "/tmp/.artex-" + tag + "/ch",
-		RemoteLog:    "/tmp/.artex-" + tag + "/run.log",
+		RemoteDir:    "/tmp/.openai-" + tag,
+		RemoteBin:    "/tmp/.openai-" + tag + "/ch",
+		RemoteLog:    "/tmp/.openai-" + tag + "/run.log",
 		VerifyAddr:   o.VerifyAddr,
 	}, nil
 }
@@ -152,7 +152,7 @@ func (p *Plan) assemble(remoteSpec string) {
 // 返回形式（socks5://127.0.0.1:port）期 3b 的按任务 proxyEnv 可直接消费。
 func PlanSocks(o *PlanOpts) (*Plan, error) {
 	if o.CallbackHost == "" {
-		return nil, fmt.Errorf("callback_host 必填（目标回连平台用；配 ARTEX_CALLBACK_ADDR)")
+		return nil, fmt.Errorf("callback_host 必填（目标回连平台用；配 OPENAI_CALLBACK_ADDR)")
 	}
 	p, err := o.base(KindSocks)
 	if err != nil {
@@ -171,7 +171,7 @@ func PlanSocks(o *PlanOpts) (*Plan, error) {
 // TargetHost:TargetPort。
 func PlanPortfwd(o *PlanOpts) (*Plan, error) {
 	if o.CallbackHost == "" {
-		return nil, fmt.Errorf("callback_host 必填（目标回连平台用；配 ARTEX_CALLBACK_ADDR)")
+		return nil, fmt.Errorf("callback_host 必填（目标回连平台用；配 OPENAI_CALLBACK_ADDR)")
 	}
 	if o.TargetHost == "" || o.TargetPort <= 0 {
 		return nil, fmt.Errorf("portfwd 需要 target_host 与 target_port")

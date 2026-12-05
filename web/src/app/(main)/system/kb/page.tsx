@@ -75,7 +75,7 @@ export default function POCLibraryPage() {
     finally { setBusy(false); }
   }
   async function downloadKnowledge(name?: string) {
-    const filename = name ?? "artex-knowledge.json";
+    const filename = name ?? "openai-knowledge.json";
     setDownload({ name: filename, received: 0, active: true });
     const progress = (received: number, total?: number) => setDownload({ name: filename, received, total, active: true });
     try {

@@ -79,7 +79,7 @@ func TestCallTimeoutEnvironmentValidation(t *testing.T) {
 		raw  string
 		want time.Duration
 	}{{"", 600 * time.Second}, {"0", 0}, {"17", 17 * time.Second}, {"-1", 600 * time.Second}, {"bad", 600 * time.Second}, {"9223372036854775807", 600 * time.Second}} {
-		t.Setenv("ARTEX_LLM_CALL_TIMEOUT", tc.raw)
+		t.Setenv("OPENAI_LLM_CALL_TIMEOUT", tc.raw)
 		if got := callTimeoutFromEnv(); got != tc.want {
 			t.Fatalf("%q: %s, want %s", tc.raw, got, tc.want)
 		}

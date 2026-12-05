@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/docrefs"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/docrefs"
 )
 
 func (s *Server) referenceEmbed(ctx context.Context, c docrefs.Config, texts []string) ([][]float32, error) {

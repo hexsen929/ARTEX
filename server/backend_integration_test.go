@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent"
+	"github.com/hexsen929/openai/agent"
 )
 
 func TestIntentChainCatalogUpgradePreservesSingleAndBatchOperatorFields(t *testing.T) {

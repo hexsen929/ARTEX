@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
 )
 
 var calendarPauseCause = agent.Causef("paused_by_calendar", "task paused outside its calendar window", "the calendar window is closed; only a calendar-owned pause may be resumed automatically")

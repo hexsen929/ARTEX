@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-const selectorName = "ARTEX-POOL"
+const selectorName = "OpenAI-POOL"
 
 func randomToken() (string, error) {
 	b := make([]byte, 24)
@@ -30,7 +30,7 @@ func randomToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-func nodeName(id string) string { return "artex-" + id }
+func nodeName(id string) string { return "openai-" + id }
 
 func nodeConfig(n Node, session string) map[string]any {
 	replace := strings.NewReplacer("{country}", n.Country, "{session}", session)
@@ -198,7 +198,7 @@ func (p *coreProcess) renewSession(ctx context.Context, c Config) error {
 	if err != nil {
 		return errors.New("cannot renew gateway session")
 	}
-	b, err := BuildMihomoConfig(c, p.mixedPort, p.controllerPort, p.secret, "artex", p.password, session)
+	b, err := BuildMihomoConfig(c, p.mixedPort, p.controllerPort, p.secret, "openai", p.password, session)
 	if err != nil {
 		return err
 	}
@@ -288,7 +288,7 @@ func launchCore(ctx context.Context, root string, c Config) (_ *coreProcess, err
 	if err != nil {
 		return nil, err
 	}
-	const user = "artex"
+	const user = "openai"
 	b, err := BuildMihomoConfig(c, port, controller, secret, user, password, session)
 	if err != nil {
 		return nil, err

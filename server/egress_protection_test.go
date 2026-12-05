@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/guard"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/guard"
 )
 
 func TestSecretVariantRegistrationKeepsOnlyFingerprints(t *testing.T) {
@@ -43,7 +43,7 @@ func TestStartupFingerprintRegistrationUsesResolvedDSNPasswordWithoutConnecting(
 	for _, key := range secretEnv {
 		t.Setenv(key, "")
 	}
-	t.Setenv("ARTEX_PG_DSN", `host=127.0.0.1 user=fixture dbname=fixture password='synthetic database password'`)
+	t.Setenv("OPENAI_PG_DSN", `host=127.0.0.1 user=fixture dbname=fixture password='synthetic database password'`)
 	t.Setenv("NVD_API_KEY", "synthetic-nvd-platform-key-2292")
 	eg := guard.NewEgressGuard()
 	m := &Manager{egress: eg}

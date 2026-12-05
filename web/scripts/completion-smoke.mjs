@@ -1,13 +1,13 @@
 // CI-only interaction checks against the production static export. The server
 // below serves only web/out and every API response is a synthetic fixture.
-// No ARTEX process, real webhook, proxy engine or production database is used.
+// No OpenAI process, real webhook, proxy engine or production database is used.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { extname, resolve } from "node:path";
 
-const require = createRequire(process.env.ARTEX_UI_PLAYWRIGHT ?? import.meta.url);
+const require = createRequire(process.env.OPENAI_UI_PLAYWRIGHT ?? import.meta.url);
 const { chromium } = require("playwright");
 const root = resolve("out");
 const artifacts = resolve("ui-artifacts");
@@ -29,8 +29,8 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ timezoneId: "Asia/Shanghai" });
 await context.addInitScript(() => {
-  localStorage.setItem("artex_token", "synthetic-completion-fixture");
-  localStorage.setItem("artex.locale", "en");
+  localStorage.setItem("openai_token", "synthetic-completion-fixture");
+  localStorage.setItem("openai.locale", "en");
 });
 await context.route("**/*", (route) => {
   const url = new URL(route.request().url());
@@ -144,8 +144,8 @@ await context.route("**/api/**", async (route) => {
   else if (path === "/offline/search") data = { items: [corpusDocument] };
   else if (path === "/offline/document") data = corpusDocument;
   else if (path === "/kb/export" && method === "GET") {
-    const body = JSON.stringify({ format: "artex-kb-v1", entries: [{ code: "synthetic-reference", title: "Synthetic preserved reference", content: "Synthetic export body" }] });
-    return route.fulfill({ status: 200, contentType: "application/json", headers: { "Content-Disposition": 'attachment; filename="artex-knowledge.json"', "Content-Length": String(Buffer.byteLength(body)) }, body });
+    const body = JSON.stringify({ format: "openai-kb-v1", entries: [{ code: "synthetic-reference", title: "Synthetic preserved reference", content: "Synthetic export body" }] });
+    return route.fulfill({ status: 200, contentType: "application/json", headers: { "Content-Disposition": 'attachment; filename="openai-knowledge.json"', "Content-Length": String(Buffer.byteLength(body)) }, body });
   }
   else if (path === "/kb/backups" && method === "POST") { backups = [{ name: "kb-synthetic-backup.json", size: 1024, modified: now.toISOString() }]; data = { name: backups[0].name }; status = 201; }
   else if (path === "/kb/backups") data = { items: backups };
@@ -238,7 +238,7 @@ try {
   const downloadEvent = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export knowledge JSON", exact: true }).click();
   const download = await downloadEvent;
-  assert.equal(download.suggestedFilename(), "artex-knowledge.json");
+  assert.equal(download.suggestedFilename(), "openai-knowledge.json");
   assert.equal(await download.failure(), null);
   await page.getByText("Knowledge download complete", { exact: true }).waitFor();
   assert.equal(await page.getByRole("progressbar", { name: "Knowledge download progress", exact: true }).evaluate((element) => element.value === element.max && element.max > 1), true, "known-length exports reach the actual byte total");

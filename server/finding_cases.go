@@ -3,7 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 	"net/http"
 	"strconv"
 	"strings"

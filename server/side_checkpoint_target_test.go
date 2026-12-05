@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/transcript"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
 )
 
 // A conversation can carry a task's execution/target attribution without being

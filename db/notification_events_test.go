@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/notify"
+	"github.com/hexsen929/openai/notify"
 )
 
 func notificationLifecycleTask(t *testing.T, d *DB) *Task {

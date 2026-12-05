@@ -1,4 +1,4 @@
-// Command artex runs the ARTEX backend: the dual PostgreSQL graph stores,
+// Command openai runs the OpenAI backend: the dual PostgreSQL graph stores,
 // the event-driven exploration engine, and the JSON HTTP API consumed by the
 // shadcn/ui frontend.
 package main
@@ -20,11 +20,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/egress"
-	"github.com/Autumn-27/artex/selfupdate"
-	"github.com/Autumn-27/artex/server"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/config"
+	"github.com/hexsen929/openai/egress"
+	"github.com/hexsen929/openai/selfupdate"
+	"github.com/hexsen929/openai/server"
 )
 
 // configSnapshot is the single startup log line describing the effective
@@ -127,14 +127,14 @@ func run() int {
 		execGID = flag.Int("exec-gid", server.DefaultExecGID, "gid that agent processes run as")
 		// Opt-in shared Chromium for live view and operator take-over in the web UI.
 		// Disabled by default so each agent run keeps its own private headless browser.
-		sharedBrowser            = flag.Bool("shared-browser", envBool("ARTEX_SHARED_BROWSER", false), "opt-in: run a shared browser with live view and operator take-over in the web UI; default false gives each agent run a private headless browser (env ARTEX_SHARED_BROWSER)")
-		sharedBrowserLockTimeout = flag.Duration("shared-browser-lock-timeout", envDuration("ARTEX_SHARED_BROWSER_LOCK_TIMEOUT", server.DefaultSharedBrowserLockTimeout), "how long an idle operator take-over or ask_operator hold keeps the shared browser before automatically expiring (env ARTEX_SHARED_BROWSER_LOCK_TIMEOUT)")
+		sharedBrowser            = flag.Bool("shared-browser", envBool("OPENAI_SHARED_BROWSER", false), "opt-in: run a shared browser with live view and operator take-over in the web UI; default false gives each agent run a private headless browser (env OPENAI_SHARED_BROWSER)")
+		sharedBrowserLockTimeout = flag.Duration("shared-browser-lock-timeout", envDuration("OPENAI_SHARED_BROWSER_LOCK_TIMEOUT", server.DefaultSharedBrowserLockTimeout), "how long an idle operator take-over or ask_operator hold keeps the shared browser before automatically expiring (env OPENAI_SHARED_BROWSER_LOCK_TIMEOUT)")
 		// Development escape of the isolation self-test, off by default.
 		devNoIsolation = flag.Bool(server.DevNoIsolationFlag, false, "DEVELOPMENT ONLY: on Linux as root, start even when the agent isolation self-test fails; agent processes and file tools may then read the server's keys, config and database credentials")
 	)
 	flag.Parse()
 	if flag.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "unexpected positional arguments; use artex doctor or -help")
+		fmt.Fprintln(os.Stderr, "unexpected positional arguments; use openai doctor or -help")
 		return 2
 	}
 
@@ -170,9 +170,9 @@ func run() int {
 	// JWT signing key directory (also holds secret.key, see server.NewManager).
 	keyDir := config.KeyDir()
 	// Proxies whose X-Forwarded-For the login rate limit reads; empty trusts none.
-	trusted, err := server.ParseTrustedProxies(os.Getenv("ARTEX_TRUSTED_PROXIES"))
+	trusted, err := server.ParseTrustedProxies(os.Getenv("OPENAI_TRUSTED_PROXIES"))
 	if err != nil {
-		slog.Error("[config] invalid ARTEX_TRUSTED_PROXIES", "err", err)
+		slog.Error("[config] invalid OPENAI_TRUSTED_PROXIES", "err", err)
 		return 1
 	}
 	trustedAddrs := make([]string, 0, len(trusted))
@@ -254,7 +254,7 @@ func run() int {
 	}
 
 	go func() {
-		slog.Info("ARTEX backend listening", "version", version, "addr", *addr, "data", *dataDir, "workers", mgr.Workers())
+		slog.Info("OpenAI backend listening", "version", version, "addr", *addr, "data", *dataDir, "workers", mgr.Workers())
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("serve: %v", err)
 		}

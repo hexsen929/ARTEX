@@ -52,7 +52,7 @@ func (s *Server) ensureFOFABinding(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	// Serialize concurrent bootstrap attempts for this exact agent/MCP pair.
 	// The subsequent predicate also respects every pre-existing scoped row.
-	lockKey := "artex-fofa-binding:" + strconv.FormatInt(serverID, 10) + ":" + strconv.FormatInt(agentID, 10)
+	lockKey := "openai-fofa-binding:" + strconv.FormatInt(serverID, 10) + ":" + strconv.FormatInt(agentID, 10)
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, lockKey); err != nil {
 		writeErr(w, http.StatusInternalServerError, "FOFA binding transaction failed")
 		return

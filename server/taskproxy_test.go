@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/traffic"
-	"github.com/Autumn-27/artex/tunnel"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/traffic"
+	"github.com/hexsen929/openai/tunnel"
 )
 
 func taskTunnelRecord(id int64, kind, adapter, state string, plan tunnel.Plan) *db.TunnelRecord {
@@ -132,7 +132,7 @@ func TestSuo5TunnelProjectionKeepsCredentialsAndPayloadURLPrivate(t *testing.T) 
 	plan := &tunnel.Plan{
 		Adapter: tunnel.AdapterSuo5, SocksPort: 21080,
 		AuthUser: "fixture-user", AuthPass: "fixture-secret",
-		PayloadURL: "https://shell.invalid/.artex-fixture.php",
+		PayloadURL: "https://shell.invalid/.openai-fixture.php",
 	}
 	projection := tunnelSocksProjection(plan)
 	raw, err := json.Marshal(projection)

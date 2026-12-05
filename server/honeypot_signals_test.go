@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/honeydetect"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/honeydetect"
 )
 
 func TestHoneypotSignalRoutesAreReadOnlyAuthenticatedAndTaskScoped(t *testing.T) {

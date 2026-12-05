@@ -3,7 +3,7 @@ package agent
 import (
 	"testing"
 
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/hexsen929/openai/intercept"
 )
 
 // The domain tools read and write the platform's own records (the exploration

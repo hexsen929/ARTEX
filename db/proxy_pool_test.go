@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/proxypool"
+	"github.com/hexsen929/openai/proxypool"
 )
 
 func TestProxyPoolConfigSealsAllCredentialsAndPreservesDefaultOff(t *testing.T) {

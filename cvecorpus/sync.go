@@ -103,7 +103,7 @@ func syncWith(ctx context.Context, path string, o SyncOptions, cfg syncConfig) (
 	from := to.AddDate(0, 0, -days)
 	if days == 0 {
 		var checkpoint string
-		e := d.QueryRowContext(ctx, `SELECT value FROM artex_cve_sync WHERE key='last_success'`).Scan(&checkpoint)
+		e := d.QueryRowContext(ctx, `SELECT value FROM openai_cve_sync WHERE key='last_success'`).Scan(&checkpoint)
 		if e != nil && e != sql.ErrNoRows {
 			return result, e
 		}
@@ -144,7 +144,7 @@ func syncWith(ctx context.Context, path string, o SyncOptions, cfg syncConfig) (
 			if e != nil {
 				return result, e
 			}
-			req.Header.Set("User-Agent", "ARTEX-cve-sync/2")
+			req.Header.Set("User-Agent", "OpenAI-cve-sync/2")
 			if o.APIKey != "" {
 				req.Header.Set("apiKey", o.APIKey)
 			}
@@ -219,7 +219,7 @@ func syncWith(ctx context.Context, path string, o SyncOptions, cfg syncConfig) (
 			break
 		}
 	}
-	_, err = d.ExecContext(ctx, `INSERT INTO artex_cve_sync(key,value) VALUES('last_success',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, to.Format(time.RFC3339Nano))
+	_, err = d.ExecContext(ctx, `INSERT INTO openai_cve_sync(key,value) VALUES('last_success',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, to.Format(time.RFC3339Nano))
 	return result, err
 }
 func waitFor(ctx context.Context, d time.Duration) error {

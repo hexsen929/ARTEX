@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/notify"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/notify"
 )
 
 func TestLifecycleNotificationItemsAreBoundedReferences(t *testing.T) {

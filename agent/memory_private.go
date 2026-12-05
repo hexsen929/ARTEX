@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/llmguard"
-	"github.com/Autumn-27/artex/memcontext"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/hexsen929/openai/llmguard"
+	"github.com/hexsen929/openai/memcontext"
 )
 
 // memoryPrivateProvider belongs outside the concrete SDK/Responses/timeout

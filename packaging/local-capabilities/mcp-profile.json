@@ -7,8 +7,8 @@
     "BROWSER_CLOAK_PLAYWRIGHT_MCP_EXECUTABLE_PATH": "Configure PLAYWRIGHT_MCP_EXECUTABLE_PATH locally for browser-cloak",
     "NODE_EXECUTABLE": "Node executable for the target host",
     "SCOPESENTRY_X_API_KEY": "Configure X-API-Key locally for ScopeSentry",
-    "ARTEX_DATA_DIR": "ARTEX data directory; prepare browser JSON configuration locally",
-    "ARTEX_REPO_DIR": "Checkout root containing the shipped guard script",
+    "OPENAI_DATA_DIR": "OpenAI data directory; prepare browser JSON configuration locally",
+    "OPENAI_REPO_DIR": "Checkout root containing the shipped guard script",
     "JSHOOK_RUNTIME_DIR": "Directory with installed @jshookmcp/jshook 0.4.2 runtime dependencies",
     "SCOPESENTRY_URL": "Explicit HTTP MCP endpoint configured by the operator",
     "FOFA_EMAIL": "FOFA account email; configure locally, secret-free placeholder is not accepted",
@@ -24,7 +24,7 @@
         "@playwright/mcp",
         "--headless",
         "--config",
-        "${ARTEX_DATA_DIR}/browser-mcp-cloak.json",
+        "${OPENAI_DATA_DIR}/browser-mcp-cloak.json",
         "--isolated"
       ],
       "env": {
@@ -54,7 +54,7 @@
       "args": [
         "--max-old-space-size=512",
         "--import",
-        "${ARTEX_REPO_DIR}/packaging/local-capabilities/jshook-guard.mjs",
+        "${OPENAI_REPO_DIR}/packaging/local-capabilities/jshook-guard.mjs",
         "${JSHOOK_RUNTIME_DIR}/node_modules/@jshookmcp/jshook/dist/index.mjs"
       ],
       "env": {
@@ -82,7 +82,7 @@
       "transport": "stdio",
       "command": "python3",
       "args": [
-        "${ARTEX_REPO_DIR}/packaging/local-capabilities/fofa/fofa_mcp.py"
+        "${OPENAI_REPO_DIR}/packaging/local-capabilities/fofa/fofa_mcp.py"
       ],
       "env": {
         "FOFA_EMAIL": "${FOFA_EMAIL}",

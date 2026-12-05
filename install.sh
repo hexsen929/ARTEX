@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ARTEX install script: 1) all-Docker  2) local build & run
+# OpenAI install script: 1) all-Docker  2) local build & run
 set -euo pipefail
 cd "$(cd "$(dirname "$0")" && pwd)"
 
@@ -28,18 +28,18 @@ set_env(){
 }
 
 # stamp_version records the commit the image or binary is built from. Without it
-# docker-compose.yml passes ARTEX_VERSION=dev and every local install reports the
+# docker-compose.yml passes OPENAI_VERSION=dev and every local install reports the
 # same meaningless version in the UI and the startup banner.
 stamp_version(){
   if ! command -v git >/dev/null 2>&1 || ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    warn "not a git working copy: leaving ARTEX_VERSION in .env unchanged"
+    warn "not a git working copy: leaving OPENAI_VERSION in .env unchanged"
     return 0
   fi
   BUILD_VERSION="$(git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD)"
   BUILD_REVISION="$(git rev-parse HEAD 2>/dev/null || true)"
   if [ -f .env ]; then
-    set_env ARTEX_VERSION "$BUILD_VERSION"
-    [ -n "$BUILD_REVISION" ] && set_env ARTEX_REVISION "$BUILD_REVISION"
+    set_env OPENAI_VERSION "$BUILD_VERSION"
+    [ -n "$BUILD_REVISION" ] && set_env OPENAI_REVISION "$BUILD_REVISION"
   fi
   ok "Build identity: ${BUILD_VERSION}${BUILD_REVISION:+ (${BUILD_REVISION:0:12})}"
 }
@@ -159,7 +159,7 @@ install_docker(){
   info "building the image from this checkout and starting..."
   docker compose up -d --build
   ok "started → http://localhost:8787"
-  info "view logs: docker compose logs -f artex"
+  info "view logs: docker compose logs -f openai"
 }
 
 # ── 2) Local build & run ──────────────────────────────
@@ -171,16 +171,16 @@ install_local(){
     2)
       ensure_docker
       local pw; pw="$(ask 'Postgres password (press Enter for random)' "$(rand)")"
-      docker run -d --name artex-pg -p 127.0.0.1:5432:5432 \
-        -e POSTGRES_USER=artex -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=artex \
-        -v artex-pg:/var/lib/postgresql/data postgres:16-alpine
-      DB_HOST=127.0.0.1 DB_PORT=5432 DB_USER=artex DB_PASS="$pw" DB_NAME=artex DB_SSL=disable ;;
+      docker run -d --name openai-pg -p 127.0.0.1:5432:5432 \
+        -e POSTGRES_USER=openai -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=openai \
+        -v openai-pg:/var/lib/postgresql/data postgres:16-alpine
+      DB_HOST=127.0.0.1 DB_PORT=5432 DB_USER=openai DB_PASS="$pw" DB_NAME=openai DB_SSL=disable ;;
     *)
       DB_HOST="$(ask 'Database host' 127.0.0.1)"
       DB_PORT="$(ask 'Port' 5432)"
-      DB_USER="$(ask 'User' artex)"
+      DB_USER="$(ask 'User' openai)"
       DB_PASS="$(ask 'Password' '')"
-      DB_NAME="$(ask 'Database name' artex)"
+      DB_NAME="$(ask 'Database name' openai)"
       DB_SSL="$(ask 'sslmode (disable/require)' disable)" ;;
   esac
 
@@ -213,19 +213,19 @@ JSON
     ( cd web && npm ci --ignore-scripts && npm run build:static )
     rm -rf server/webui/dist && mkdir -p server/webui && cp -r web/out server/webui/dist
     info "compiling embedded single binary..."
-    CGO_ENABLED=0 go build -tags embedui -trimpath -ldflags "${LDFLAGS}" -o artex ./cmd/artex
+    CGO_ENABLED=0 go build -tags embedui -trimpath -ldflags "${LDFLAGS}" -o openai ./cmd/openai
   else
     warn "npm not detected: building a backend WITHOUT the embedded frontend (run npm run dev separately for the frontend)"
-    CGO_ENABLED=0 go build -ldflags "${LDFLAGS}" -o artex ./cmd/artex
+    CGO_ENABLED=0 go build -ldflags "${LDFLAGS}" -o openai ./cmd/openai
   fi
-  ok "build complete → ./artex"
+  ok "build complete → ./openai"
 
   info "starting... (Ctrl-C to exit)"
-  ./artex
+  ./openai
 }
 
 echo "=============================="
-echo "  ARTEX Install"
+echo "  OpenAI Install"
 echo "  1) All-Docker install"
 echo "  2) Run locally (go build)"
 echo "=============================="

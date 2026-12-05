@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/docrefs"
+	"github.com/hexsen929/openai/docrefs"
 )
 
 func (d *DB) ReferenceConfig(ctx context.Context) (docrefs.Config, error) {

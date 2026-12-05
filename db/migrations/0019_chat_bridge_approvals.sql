@@ -6,7 +6,7 @@
 -- never stored, so reading this table does not give a usable button press. A
 -- press counts once, only from the chat and message it was sent to, and only
 -- before expires_at. closed_at records when the buttons stopped working, and
--- closed_by why: the user who pressed, "decided" when ARTEX decided first,
+-- closed_by why: the user who pressed, "decided" when OpenAI decided first,
 -- "expired", or "send-failed".
 CREATE TABLE IF NOT EXISTS chat_bridge_approvals (
     id           BIGSERIAL PRIMARY KEY,

@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
+	"github.com/hexsen929/openai/agent"
 )
 
 type expertEnabledTemplateItem struct {

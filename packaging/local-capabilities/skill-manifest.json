@@ -8,14 +8,14 @@
     "patch-diff/SKILL.md": "51f822cee68a4b754a36bd3634e210f957d5f84796ce4aae5ae7af5da37b4330",
     "php2shell/SKILL.md": "279eacb33f104c7bbc471710c97a1e5a7ecd2c66abcd9c0a7a2c9e35d73bb08d",
     "codeaudit/SKILL.md": "c604e9cc998c4fa928c4f043367cd6b5a50b65b81f34fe869ec1cad373863406",
-    "edr-bypass-re/SKILL.md": "5f316750c47982ca2bda711cd497d1c7fde258065de776f9c0c3afe86ed5b382",
+    "edr-bypass-re/SKILL.md": "0af5bc4ebd3e38fb2cc0a1bf4f24a11f7857217ab8008070d3e15fd27393113a",
     "api-recon/reference.md": "5c3d13e68a3934fc295d61c151ff9e47cf8fdcbff942facf1552b6781f668981",
     "api-recon/SKILL.md": "02aff1cb40bd77cfa2a8ea18dbf8202db024396e8914d55b6a8f6ef90e998251",
     "scopesentry/SKILL.md": "fe4a2f8184dcb096948240142389bfe4ace4e06559b1765649e5acbe9b2710cf",
     "api-security/SKILL.md": "39e9fa78a592e1e3eb8154a053dce9bffb2372f0f4bf4b9788e624b48ca864a3",
     "third-party-code-review/SKILL.md": "b8065c9b0435c855a2e4ee7749c178b5fdf8308f68bcfdd00250a30261a08507",
-    "bbot-recon/SKILL.md": "3f9a044456195486fe753cabb8ae4fad4a06907880f7c609108b4566c0433b2d",
-    "api-recon/wordlists/api.txt": "b8bf94999fa45e0894201b1ca67a3c9ceb839034af1969513ce45925bb6b74aa",
+    "bbot-recon/SKILL.md": "9aa054a36e009bbb446adfa3a18c535ac56bdfd6467a8267363e76256cbb4371",
+    "api-recon/wordlists/api.txt": "2ad9e1e3623562e202b80b6340ad9d2fe776d8ef62c44b9a1854114489d46a6a",
     "api-recon/scripts/preload.js": "ea67aa042c1af9868eaa5d185d022c93b0aca1ced69253ba2623739643a8b135",
     "api-recon/scripts/extract_route_map.py": "a96fce4cdf77ebdc0b099ba2259e2613c68be639c271250121761bd7c3a594ad",
     "api-recon/scripts/runtime_harvest.js": "bc36d5d0a64cc5570b185b62a57172e08fcdc701e6616a46698259ba61972602",
@@ -47,7 +47,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "34923ab496665715f03d83bb99efe4762167407431a387ca658e681b21fc4616",
+          "sha256": "afcc50d8768e94c8c7468cc58715b673be6d5b95153e2a568ac8952c2aca2be9",
           "source_sha256": "f377b58e4b28a0bf4c041c8d0776b0cdfad2ebd3e9ed8d54f11bd422d0ba9ef8"
         },
         {
@@ -69,7 +69,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "22831a3589df670e18022e687291358bcab8277d91f7592d34b77c66e41afae2",
+          "sha256": "3ba08beb0edb1719ca06e9da3b01a96bfa124172e67296e1be78eae73c1d8e1b",
           "source_sha256": "2889879128415f28fe111385574e5f44cee74f8f77f21dd0748e594fd762ee72"
         },
         {
@@ -80,7 +80,7 @@
       ]
     },
     {
-      "name": "artex-intent-cleanup",
+      "name": "openai-intent-cleanup",
       "status": "keep_existing_adaptation",
       "suggested_agents": [],
       "files": []
@@ -97,7 +97,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "851a7add9c0465dd1595012fe94d347aa56773bc44ecc51d99036c2f99eb714a",
+          "sha256": "639ad8564aa17f56c2d5422feea40868ccc23dacece7e646dc1cc247715e1b1e",
           "source_sha256": "df752a19bad006aeebedadaa78098730d6aa666bf42a8bce422cfd7ad11c8e10"
         },
         {
@@ -119,7 +119,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "31b8c248aebaad3eb65c174b41cade8efd9ef707cf44c9dad0174e7ac56a6782",
+          "sha256": "a875762980f38d0b6050e6c3304d2fcc9b4c91de00cc8a6ea9b5d916ee45de15",
           "source_sha256": "ed9c1c4207da2a254589d4068a00f888b7f3c43c15be4e8a02a0a95f388af21f"
         }
       ]
@@ -136,7 +136,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "f4046d56926ff6a36f41ff9bf829d7b7bac78c65ac78d6b2fa4cf5fa501078b8",
+          "sha256": "3e3a32610cd82b657671e106affe49d1508caf492c968874a1840668e9eb5f3e",
           "source_sha256": "3d8874c7348b3ca0643339eb17c97266edd9ebab04b70c7323992b02ab920c77"
         },
         {
@@ -158,7 +158,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "9bc76971641a6a2a66d3289256dc2069a6d0159a76501d45ad6b0fcd6f857fa6",
+          "sha256": "22dd41ca4273b2516dfdd2de71dbed22855d9c9be4f10aa13734ff36373898b4",
           "source_sha256": "0fddf279c48faf9749ecd665ef9f8c91618f5330c613b6291ed8bae51452580f"
         },
         {
@@ -225,7 +225,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "afd822f7f7f29202ce9535ea56d643df58df23ffd6d40a6dbb88aeba02b9cdde",
+          "sha256": "4f5db1eaaf3e21ed3ee66a673fd4059aa725165a5f38b3395d487a99782aee9a",
           "source_sha256": "6097344b2965940addac8f4b2f9f96b7eca6bdabe8bf40f7ff46ff7aa4ad1b91"
         },
         {
@@ -235,7 +235,7 @@
         },
         {
           "path": "refs/app-cs-capture.md",
-          "sha256": "5f28d28c027691f246c981c6ba2b465995b32af163d877ba30778cf63b9366af",
+          "sha256": "9567e99e8b50aacdbc66eaa461b3b8f3918ad8d4c36ad066865cc3d9da652292",
           "source_sha256": "604c7b840bf2d48bb5274c73fbc51105088f895eaa9f37da8972bb05b1a4b635"
         },
         {
@@ -276,7 +276,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "7392e1026788eb5636bbfb86787f2135333cc5065fd2d1431bb9ea6ebe4fb7da",
+          "sha256": "e70cfae0a7eb0536bd62c3a8ac97f325fa74ea26774f48861a8242ab9b85a44a",
           "source_sha256": "45df32aa965d3bd7a17dbb4d60b0d0582e25263735fd752cbe4c2265e806a15d"
         },
         {
@@ -323,7 +323,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "54ad3f27c74040077223ff74a4aaf81371672e8ee9416c58ef81d84b92b7c6ce",
+          "sha256": "dafd2cea049c420f28d911f5102a590035fc4326207c511b7519d6164444111d",
           "source_sha256": "e8676144590b787836e7a657c8f27c761974d4e65d0e72aecee33c168eba1dcb"
         },
         {
@@ -365,7 +365,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "dc67286e8403884c69083c952aa96ce920f7a312e6535e317db365c82289602e",
+          "sha256": "d1a4d1837c5a7329bf87203779166df0f90e1f408284b120758c7a1e8466d971",
           "source_sha256": "bd5f904b1780516b7d7e4763dad539b7d43040aad62b39a28384c35eb5eec3c9"
         },
         {
@@ -417,7 +417,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "a7908eb56ca0ae451d503e4b5a0e3c8c223d702af07cc480dad8ae7aa2fe4c3d",
+          "sha256": "4a4aabeea5bc3c652e8d721570f5fed93be65337ea0b80e59f83c1f20d267fcd",
           "source_sha256": "fb21f789c62010b798cf93eec38a8281c37ee1e43ce68b481fa961cdd6c990b8"
         },
         {
@@ -449,7 +449,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "6f39e6290f56468aeb3cf400a570dce7a52e8526f5daabbc7b50b0a847a0ebc1",
+          "sha256": "dd76e739d2292537c8262f223dbb62073573becce2d4e04389a9a59473060b62",
           "source_sha256": "7183380e9abe6df3c2da1949ba0a40fd72443d7f2d10f7085736e016d2580084"
         },
         {
@@ -501,7 +501,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "a9f14e9732fc4300b346df1041c7aad4ed0c71f788bf9505472c8a9ebebd0220",
+          "sha256": "ff6f4a956046c7a7d387cd0c9d67629e5dfcf4c1202187ca396ab11307f079a8",
           "source_sha256": "84cbdea5dee0d734b0be9f52c0ecc2d64cc6f18decf8d66958e5da7bb1e71042"
         },
         {
@@ -538,7 +538,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "1f4bc22a58cffc355d2b23874c1197690aa60b484b2b778e7d992aafe085a494",
+          "sha256": "19b9b4ea0b82702740b372bc7cdc0469d535b5f1738f11486feda5641de09721",
           "source_sha256": "7dda208740967cf304faf825b03daaad0c81579430547e376eefea254fa47d20"
         },
         {
@@ -620,7 +620,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "160662fe9bd500c92c2d1db07d39ada18d576db7ff8e3e8938039fda30191aad",
+          "sha256": "abebb4bac7bfdb8baaf8c236713c74e111a4af4139089380d4f35edca766e48a",
           "source_sha256": "d1b4472b45b588ef6f153155ca9470c69648a6eea957cb8c3439040a4e568f3c"
         },
         {
@@ -642,7 +642,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "ed7d476491b39b11a58b6e7a91fcb24063cc0e953742ffa0d2d74311a0b75588",
+          "sha256": "56b746f42843a60bd37a55a220bb45d68063d758eabde846dea33dc86d8b3a41",
           "source_sha256": "3b160bcf16331d69a9357ac8cb29f17f09fac161026a39a19558d9a4d2050062"
         },
         {
@@ -664,7 +664,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "b571d63cf33bea8862a69aab46b330b4beb7678aad50f03c34c1eb36c0d61415",
+          "sha256": "e3541de9c721277cb69bc4933cf405307f06fffaf3b3acccb21ecd9caa859d30",
           "source_sha256": "975d7a102be69713064d576cfc0004629b45ac14df695108b5c4e1d38bab7065"
         },
         {
@@ -686,7 +686,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "7d048320d97c49b6879505430c09644e15d1e49bb4fa457a23d8e5dad2826bb0",
+          "sha256": "b9daf05d9f1c622a3e4bff37fe4aa8b37324462b1c2ac19163183e0e9c732177",
           "source_sha256": "a9d0c49959ae41e133c667e7ef18cfd436962d52320c47ea94574781190f2ec4"
         },
         {
@@ -708,7 +708,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "47a9fa3305ca97d37df3abb0c2ea30a2da551760cf3cec1485a121ac012ee4f4",
+          "sha256": "6cd339a1b23270e1730ea7c0c1b37a70d297a4ce574281d6cd6a8a5b74e3c098",
           "source_sha256": "898ce45990b92d274e4e1eb556a739979df4c9d737a5a90df33f296a6a5f0e35"
         },
         {
@@ -735,7 +735,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "b312f99b9ed98486b5fb615f3cba0d2f41fd04cb680af6a563889c319ae8a46d",
+          "sha256": "cf529deea601a82bd3954797e7a46cb1ac6d7bce770f6f41dd1e2566306e73a8",
           "source_sha256": "d9f26a487d8098ec22ac35a08b1d849c177696a76e27cc7279709ac326fbf234"
         }
       ]
@@ -752,7 +752,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "750da8d917093327210b96c09ea9abc51d65e1dbe4beb77daad3850c57d287a1",
+          "sha256": "cef58354d844a4ead331b72cc7e3b3c207abf40abf3f032b543b518ef37e32fd",
           "source_sha256": "60b41efb14ee14df90b042b165816755a3642d537daf3f436a72f3405b163dca"
         },
         {
@@ -784,7 +784,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "be74c1cae709717f02b76e6385094ad96cc0115aac10ead1874f5778e321234d",
+          "sha256": "1cd243b5f669603ec5e6fe921d80527baf9ce01e0287a1256529070da88d7994",
           "source_sha256": "8a35c316cd4ad5d797359ef86506f2b454a862df4ae4fb1c5bddf27643e12eb8"
         },
         {
@@ -926,7 +926,7 @@
         },
         {
           "path": "SKILL.md",
-          "sha256": "36dd1fae0e557f9fdba5d21feba09b626901a1aaef701cafb2ba085d3dea4e9c",
+          "sha256": "eabd0fc9d6ca6bd6cac0feb429915bc35a18c17cfdb7902edef41ab4dd3436f1",
           "source_sha256": "1ce5a503c6fdf0cb3fe9b68f78060ae06e10344f19f456f48cd9c9b53c8ebc8d"
         },
         {
@@ -936,7 +936,7 @@
         },
         {
           "path": "scripts/cve.js",
-          "sha256": "a8140d72441858801c62470491bc5e3a75ecf3bbeb5fce7b87efb9979ead726a",
+          "sha256": "26fdc8317555ead6f6c199e30bee969f2139ed1379528d067884b547004207c9",
           "source_sha256": "4f71652b90226cb67bbdf2617a174e2392f1ab204ff67e6164ce8cd6c2c4aae7"
         }
       ]
@@ -953,7 +953,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "3aea9ffbb2200fdf48c906a56706e28f04b06a8a32bad4fdedc7f615b1d448ca",
+          "sha256": "c52582567d7d5147f00f2a290d7db7296272f63861bf094b708f5311ecc351a7",
           "source_sha256": "adb0a870b6aa25ff102909f5fa8f3bcffbd87ac820de93c8347c30f7ab2aa8c0"
         },
         {
@@ -975,7 +975,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "9ffa9f4e4084fac6653e42a9f128e963ffa3787a088a4168c69a3870eff58fd4",
+          "sha256": "109294daf787ca22bc162cfbcbf4233bee7e358363c6489eee0bae97eb83dba9",
           "source_sha256": "1e49fb47314bc71349a77bec688a595d990af80eea0b5a9622062c1193045182"
         },
         {
@@ -1002,7 +1002,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "0420dbcf6090617fcb62940dcdf15175af8344c6cd97fe25ee46092d69bca3c1",
+          "sha256": "79a738f41982d0c3b52533e228791855e3f79ebc76b061133751aebed7f44fac",
           "source_sha256": "f99ab2e4ed4955c4b60d52fce181dbae1c98ba59b02a9356ad3ea340279401b6"
         }
       ]
@@ -1019,7 +1019,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "c89ff78d9f1e8801fe52b11d2829272377f11a7a9bdd0e2c515e965c1f246261",
+          "sha256": "bf09e0a2dfdca91e2b5884046f2b7ce07128f6d87926509d6511ab465f3b1ab1",
           "source_sha256": "1caa131c82706842733cf4cb1c6269bbc3dc590b5c1ddc1f814740012562d0d7"
         },
         {
@@ -1041,7 +1041,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "ea472f6c9723f4bcbdecc7fe72bb353c36946bffa53488a04e061a23e8487e6c",
+          "sha256": "fa5ac7ace91172cd33b045dc7c62ca0fcde242c42d14cb7958919d6c3151de28",
           "source_sha256": "11f6561573f0a2dcb150e0d2b43a9d84451d26e76910c999757991c7614cbf3e"
         },
         {
@@ -1063,7 +1063,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "e82df6321fc274d50d6a85f2918849adc2c41ae3fe6a3798c4ed6657e2190ef2",
+          "sha256": "a4bd1db811058d4a108ff602b6935f3e78da006a7c39e808f632b548cd0ece43",
           "source_sha256": "f4cd63ddb32362f2aa7610e862df19c0d4c63bdae4469fdac1565174c0a704b0"
         },
         {
@@ -1085,12 +1085,12 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "d324d3fd675bf13cc5c0a4e0874027c7c6d449a86c3eaf09b6f61f3d68ea5f16",
+          "sha256": "3ec92c86bf32f2d1ef5e8577617a32393f0f7b082b6416d891e3463a7e9606fe",
           "source_sha256": "b84c5dd2a23f0f0fd3d582037723e86650a1773cddd1f17597486be1f7030f3e"
         },
         {
           "path": "refs/original-root.md",
-          "sha256": "b84c5dd2a23f0f0fd3d582037723e86650a1773cddd1f17597486be1f7030f3e",
+          "sha256": "608dd26bdd3f0a0fa4ce80188ceeafa67f03f49daf93a9db9cbe4486f357e7df",
           "source_sha256": "116c89bdb63981a5a42ccbab3e181958124c28364eef6a009cd36a483e8e380c"
         },
         {
@@ -1112,7 +1112,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "0e8400dee29933c601c8440a78cb4cd5b3895598ddeb6d47890b337df1a4437e",
+          "sha256": "915d85c1ad403da5fe3c1a0fa673c72f0c1d21e77c64cc92b7fcf512700545e8",
           "source_sha256": "aab249b5fd73d0bb317d224a3787370703fc3770778b58a8ca53d3702f436d86"
         }
       ]
@@ -1129,7 +1129,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "36add4f3c9c2ecd557297157351e2a9ecf52609fe0c96463abc506be5b89dcac",
+          "sha256": "4ace6e034f1b2ec491884766af74f74b886f47bb43d063cd18491377324f967c",
           "source_sha256": "055098c327dc72b74fed1ce57472bc03f2eaf23c9ac052237cb74061ff0ca60a"
         },
         {
@@ -1151,7 +1151,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "3d92d4fd60aad844f4ff086320998698773b53b8551d8362347668d6ab3711ae",
+          "sha256": "270f8836fac1d09c0c01a3665b77c993795f5d05e0eb2a710a4a779d47323f2f",
           "source_sha256": "5480c623e392943ba985cb64d367a00c466398460b30902042c98fbbe51ed41a"
         },
         {
@@ -1173,7 +1173,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "1221fa0c355eb61f99d897801b95cf5bd8e84f29583860e8c88659a802953868",
+          "sha256": "81f8b32b24cb61fb2a9900ef970c2a25901fa8bbba08cc15f46c7cb31f24f464",
           "source_sha256": "88b99249caefaaec0b9057eafc4126197fa5829ac700070ddad9b501b59cf1a8"
         },
         {
@@ -1195,7 +1195,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "d3412121de6a23c227c23f3b0dd4bb509225e8096b5a2a9d264df60b412ee649",
+          "sha256": "f320422e0bafb653f58b5f9c015496b579d97f12a7303a3ea045b9ad38808660",
           "source_sha256": "392759d7df11b628b206830c9225e71dde26afa7947e758bba5eae8ccbad9a78"
         },
         {
@@ -1217,7 +1217,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "d5830374e927a95190ef96218ac83a36923516c9e16095508daed488292e6869",
+          "sha256": "47d65ce0c6cdc19c284437695a792cab8c176d0dd07460c989b8bb7a802e05e5",
           "source_sha256": "1a1f84c70a9318b095e02bd467f0cc26f3ab0fe95543ee7097834aaf2c099578"
         },
         {
@@ -1239,7 +1239,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "08cfa21fb1dfbbd5eaff93bafed4ef39a094401db3bc70aadef45c36f5e3b3c3",
+          "sha256": "eed3190db1d9bd9c6efb115aee6e7773ed5509d529c7be7eb5e53bbc4871983d",
           "source_sha256": "08884ac11bc9cdb0f9d305b03ab7eab476b5145f6331b9a6aae5e8adfbe84b1c"
         },
         {
@@ -1261,7 +1261,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "6d4a11231c165bba4325c9770df0d6170d4b4e5c8d46f1dbf805315e6a0bf4cd",
+          "sha256": "2c1314e1af13e16670f1d72770626f6d8cda9d840f1eb154a4ae2a4beb428406",
           "source_sha256": "5cbf4caf79cd02b6bbb8f648e2050abdbab95fc994bd9d1726c26b4ec364d5db"
         },
         {
@@ -1283,7 +1283,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "be8e051b0cf2fbb4a326c57df0d8f136883a7345434e5b25d2ccde0a14f74cb3",
+          "sha256": "0bcd3ab504a16cffb68db2eb388881c5b5dabba957389683d833d2dbc2fd590b",
           "source_sha256": "09c2a67acdaa08c9c3c0648440ec46d6cdd2888691f5f7210b90406f93610043"
         },
         {
@@ -1305,7 +1305,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "6dd5506110faaa197c44a5cff5db276c1d091891d4e978ac33703a2478e91b66",
+          "sha256": "3b777d7346f85f61559ffb1053500173eec851855b10b2d615b8427845205d01",
           "source_sha256": "34ab23e6e4c15cc751eb71ab727d76b15027a82598c96c505eb774f5ebdabec9"
         },
         {
@@ -1327,7 +1327,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "c7acd26260058d8c4fd13170703fe8959bd18cda6eedfeaea2bd6f333e52e4eb",
+          "sha256": "9189de4789a7bf5dba63aac0891e27eff21544f439776cb94d17da4050d7d64d",
           "source_sha256": "13040c835afabae227a3b4c26d09c14b1e36e41a4bfa31fe92e47f7f13e67772"
         },
         {
@@ -1349,12 +1349,12 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "5149ada81e917a1499e4c849057fe6c1c72ffd4338c6f3b115e2e16070845dcb",
+          "sha256": "55ec6d830e654ae3253edc2ed3db306e32f5a78126044317e89d3886f0af3891",
           "source_sha256": "5cc8ac3445ded9418c57a8c611c1757cafdb94a11c792b4c8ce656c3214056d0"
         },
         {
           "path": "refs/original-windows-notes.md",
-          "sha256": "54a88cb2a2cf81bea543f17a8395cd57d04e3f336e48cb73ac3cf48feae2a4c3",
+          "sha256": "2638b260e15794f28367cc59f855c8de06a0c7e9d340e6380b1b633281c805a0",
           "source_sha256": "75de7efa352963e6a38e52bd3a70f1fb29b6d7e0f2f20f8f1a60d34d389012a8"
         }
       ]
@@ -1371,7 +1371,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "141c1bc1ad35e8f7c278043834e65185c8649d1428df481ecd65e4a62b5c6a96",
+          "sha256": "d476fdcd64473eb5a83d7e68e3a47bff115f99cb3db2270b70e2f921be548da8",
           "source_sha256": "3c8718e0de8b563ee85fa516d4af9dafe79e4d94d6e7857573bbc3169977d959"
         },
         {
@@ -1446,7 +1446,7 @@
         },
         {
           "path": "refs/gogo-scan.md",
-          "sha256": "b84c5dd2a23f0f0fd3d582037723e86650a1773cddd1f17597486be1f7030f3e",
+          "sha256": "608dd26bdd3f0a0fa4ce80188ceeafa67f03f49daf93a9db9cbe4486f357e7df",
           "source_sha256": "116c89bdb63981a5a42ccbab3e181958124c28364eef6a009cd36a483e8e380c"
         },
         {
@@ -1557,7 +1557,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "b2407fa9aec9628c313583cfd61e4a35eda66d77fdd93ee0c6d4de8973477456",
+          "sha256": "5ea7125c9104abf53f5f54a9d60ae503a83d56dc0146bef8dbc4171d07cc1c5d",
           "source_sha256": "5bdb04a9a2b3ab259199c91ca6f78068597244a255ce31c934e96f180da6099a"
         },
         {
@@ -1579,7 +1579,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "6df4369aa9b1973da5d16d88a7eff99afcb2c8fc08eb1b95a9cd03ccc46797e1",
+          "sha256": "9165841d73527b85551aff111168bdf2226282b39128170299575cd8d70cbbda",
           "source_sha256": "692b4d933851b5e935d2b7cc1da1407cb2ce5989f02dec959c555b03d8691271"
         },
         {
@@ -1601,7 +1601,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "c82b0c3aaf531beb5863d097e188014697d904e0e4217bed70e1aafc09d8427e",
+          "sha256": "a2c415166fdc614a8c02ae38a0e2fe158e92e22098790f5031697ce772ece963",
           "source_sha256": "cd71ac273c05ac0ee4bf93eae5953dba5e276e7a665137e111ca9cac6e48d9f9"
         },
         {
@@ -1623,7 +1623,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "774b7260c210213de4a45e679ed54c074f3ad87cb7928090a4ed1dcf3ceaf707",
+          "sha256": "aeb26bf0f0db67bfea0f3cf7665b4d990da94b09ea685b34abb6f2be6ff8ffbb",
           "source_sha256": "247b394438ae30cd787a37fc3e24bfc7da13a1228ff493ba374a1d21eee60272"
         },
         {
@@ -1645,7 +1645,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "e7dccd99ea5272ff637a2c40eabb9c3e316c600df58ba4148cc8e1e560dc58c6",
+          "sha256": "eb8f9ad7aacc972be83df57674e35490f6f2beac3e37583117c50743c92ade6a",
           "source_sha256": "795a0c9ed1e6cb3e3149a16381fac72c80c3d1c7c8d1199cb7ef7a559ea5333f"
         },
         {
@@ -1667,7 +1667,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "1925df27a19940e1517922dbd9e9ad607a1cda70652392594cf46c3fc96c7c4c",
+          "sha256": "a4ca484c4449a756a6ebb9678fae92519542464b583860522e2e85eb0e606835",
           "source_sha256": "5c994f82da45f7686140961fa6fb53fde58c1b5718d8fe4f3fb0e7d9176adb6c"
         },
         {
@@ -1689,7 +1689,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "4819712d624d7299153cb7d1b1b5ad4b1e0b440a8e7cbb9d9f7b71c0358b1bb0",
+          "sha256": "57b57d7efd3bc97d7c054943dbb7815d7ad186476aec0b8f7a343cad87526c84",
           "source_sha256": "86eb2036534882cd86fbc6cfbc07973b7cd698934bf1f058d044a496dadc7f7d"
         },
         {
@@ -1711,7 +1711,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "7808fd320f2a905427f7dc9160c1eaed30734bf94a8592afb9b38f37261b2993",
+          "sha256": "7d3dbe89effd2131afd36225440cc71fe8681d0a2d6019ccc9c5e4d277ea8bee",
           "source_sha256": "5d2bb755b654a5992a9ee10e44690e23871d37af934f8bf16aa837fd69273a86"
         },
         {
@@ -1733,7 +1733,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "85cde724438cd5a8154938057f6545818abc3376bf2c1dfc753904132d071711",
+          "sha256": "d1be37da4e57edaec833d2c6a92762d26ad89b87325bc9d38e76d67c17e6f4b2",
           "source_sha256": "4e080cfaa218d9eb8c712718a38514a7d7284a0cc5f6b107237245aad181d75a"
         },
         {
@@ -1755,7 +1755,7 @@
       "files": [
         {
           "path": "SKILL.md",
-          "sha256": "ff0213ba0d251d44da3048dbc553f2c91f006860c7f74ccf8a0c70586c270e74",
+          "sha256": "276f8610fb27ed0aac18d2806df8b8e650c3df3b9d91d8fc69ecb80ca3e70471",
           "source_sha256": "c4e96b0006075050148e8127e2e492e4836a8bb1e8284bd19c54d62b38b3ca93"
         },
         {

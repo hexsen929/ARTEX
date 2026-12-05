@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/session/internal/ldpreload"
+	"github.com/hexsen929/openai/session/internal/ldpreload"
 )
 
 // ldpreloadSO is deterministically constructed from source. The existing probe
@@ -37,7 +37,7 @@ var ldpreloadSO = ldpreload.Build()
 const (
 	// ldpreloadMagic 定位 .so 内的路径槽:magic 后紧跟 ldpreloadPathLen 字节的
 	// C 字符串槽(构造器 open 的目标路径,投递前改写为探活标记文件路径)。
-	ldpreloadMagic   = "ARTEXLDPATHv1\x00\x00\x00"
+	ldpreloadMagic   = "OPENAILDPATHv1\x00\x00"
 	ldpreloadPathLen = 128
 	// bypassTriggerTimeout 是 mail() 触发探针的超时(sendmail 派生可能慢)。
 	bypassTriggerTimeout = 30 * time.Second

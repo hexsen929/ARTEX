@@ -15,13 +15,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/guard"
-	"github.com/Autumn-27/artex/stage"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/config"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/guard"
+	"github.com/hexsen929/openai/stage"
 )
 
 // 受管文件投递(F13;stage 包语义见 stage/stage.go 头注释)。本文件做三件事:

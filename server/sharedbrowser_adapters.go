@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 )
 
 type sharedBrowserAdapter string
@@ -151,7 +151,7 @@ func sharedBrowserRunOptions(servers []*db.MCPServer) (sharedBrowserLaunchOption
 	return out, nil
 }
 
-// Browser profiles, debug transport and capture TLS are owned by ARTEX. Retain
+// Browser profiles, debug transport and capture TLS are owned by OpenAI. Retain
 // the configured engine's other flags without allowing a second debug listener
 // or a different user-data-dir to bypass the shared browser's scope.
 func sharedBrowserExtraArgs(args []string) []string {
@@ -184,8 +184,8 @@ func sharedBrowserAdapterConfig(m *db.MCPServer, endpoint, executable string) (*
 		if env == nil {
 			env = map[string]string{}
 		}
-		env["ARTEX_SHARED_BROWSER_CDP_ENDPOINT"] = endpoint
-		env["ARTEX_SHARED_BROWSER_ADAPTER"] = string(browserMCPAdapter(m))
+		env["OPENAI_SHARED_BROWSER_CDP_ENDPOINT"] = endpoint
+		env["OPENAI_SHARED_BROWSER_ADAPTER"] = string(browserMCPAdapter(m))
 		preload := "--import=data:text/javascript;base64," + base64.StdEncoding.EncodeToString([]byte(sharedBrowserNodeBridge))
 		env["NODE_OPTIONS"] = strings.TrimSpace(env["NODE_OPTIONS"] + " " + preload)
 		if browserMCPAdapter(m) == sharedBrowserJSReverse {

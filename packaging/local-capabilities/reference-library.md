@@ -24,7 +24,7 @@ change task instructions.
 Keyword retrieval is always available without an embedding service. Optional
 semantic retrieval uses the explicitly configured OpenAI-compatible embedding
 endpoint, validated by BaaRai's native model URL and socket guards, including
-`ARTEX_LLM_PRIVATE_ENDPOINTS`. Redirects and implicit proxies are not used.
+`OPENAI_LLM_PRIVATE_ENDPOINTS`. Redirects and implicit proxies are not used.
 API keys use the existing `secret.key` encryption and rotation registry. A
 changed endpoint requires a replacement key or explicit clearing; configuration
 responses expose only `has_key`.

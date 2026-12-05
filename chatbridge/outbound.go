@@ -15,7 +15,7 @@ import (
 //
 //   - Code is dropped: fenced blocks (``` and ~~~) and indented blocks.
 //     Agents put requests, responses, tool output and payloads there, which is
-//     exactly the evidence that stays in ARTEX.
+//     exactly the evidence that stays in OpenAI.
 //   - Known secrets passed by the caller (the task's stored credentials) are
 //     replaced wherever they appear.
 //   - Common credential shapes are masked: private key blocks, credentials in
@@ -24,13 +24,13 @@ import (
 //     names a password, secret, token or key, quoted values included.
 //
 // Pattern masking cannot know every shape a credential takes. That is why
-// excerpts are an opt-in and the full text stays in ARTEX.
+// excerpts are an opt-in and the full text stays in OpenAI.
 
 // Redacted replaces a masked value.
 const Redacted = "[redacted]"
 
 // CodeOmitted replaces a dropped code block.
-const CodeOmitted = "[code block omitted, open ARTEX to see it]"
+const CodeOmitted = "[code block omitted, open OpenAI to see it]"
 
 const secretKey = `[a-z0-9_.-]*(?:password|passwd|passphrase|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret|credential|sessid|session[_-]?id|auth)[a-z0-9_.-]*`
 

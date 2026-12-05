@@ -1,5 +1,5 @@
 ---
-name: artex-intent-cleanup
+name: openai-intent-cleanup
 description: 只读预览明确指定的本地任务目录和既有临时目录元数据，保护证据与续跑材料。不读取文件正文，不删除、不初始化目录、不自动触发任务。
 ---
 
@@ -24,7 +24,7 @@ python3 "$SKILL_DIR/scripts/preview_metadata.py" "$RUN_DIR"
 可用 `--limit 100` 限制每层展示条目，范围为 1–1000，默认 200。脚本只枚举：
 
 - 指定目录的第一层条目；
-- 若已有真实目录 `.artex-disposable/`，再枚举其第一层条目。
+- 若已有真实目录 `.openai-disposable/`，再枚举其第一层条目。
 
 脚本使用标准库读取真实的目录项与 `stat` 元数据。不会读取文件正文、递归进入
 其它子目录、访问网络或执行子进程，不会创建、修改、压缩或删除任何文件。
@@ -50,14 +50,14 @@ python3 "$SKILL_DIR/scripts/preview_metadata.py" "$RUN_DIR"
 
 原始请求与响应、证据、报告、截图、复现材料、下载原件、源代码、配置、密钥、
 数据库及 WAL、会话状态、任务归档和后续任务要读取的文件均应保留。
-`.artex-disposable/` 外部内容不会获得任何清理资格；`cmd-output/` 可能是活动
+`.openai-disposable/` 外部内容不会获得任何清理资格；`cmd-output/` 可能是活动
 记录只显示摘要时唯一的全文，不递归进入或删改。
 
 本技能不为维护而恢复、派发、暂停或终止任务，也不检查无关目录或系统凭据。
 
 ## 合成测试
 
-测试只构造临时目录与普通文件，不访问 ARTEX 数据库、真实任务或网络：
+测试只构造临时目录与普通文件，不访问 OpenAI 数据库、真实任务或网络：
 
 ```bash
 python3 -B -m unittest discover -s "$SKILL_DIR/scripts" -p 'test_preview_metadata.py' -v

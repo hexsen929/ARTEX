@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 )
 
 func browserAuthProxyFixture(t *testing.T, count *atomic.Int32) string {

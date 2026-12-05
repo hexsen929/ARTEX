@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
 )
 
 func adapterFixture(name, command string, args ...string) *db.MCPServer {
@@ -65,7 +65,7 @@ func TestSharedBrowserAdapterConfigIsEphemeral(t *testing.T) {
 			}
 			continue
 		}
-		if env["ARTEX_SHARED_BROWSER_CDP_ENDPOINT"] != endpoint || env["FIXTURE_SETTING"] != "retained" || !strings.HasPrefix(env["NODE_OPTIONS"], "--max-old-space-size=512 --import=data:text/javascript;base64,") {
+		if env["OPENAI_SHARED_BROWSER_CDP_ENDPOINT"] != endpoint || env["FIXTURE_SETTING"] != "retained" || !strings.HasPrefix(env["NODE_OPTIONS"], "--max-old-space-size=512 --import=data:text/javascript;base64,") {
 			t.Fatalf("missing per-run bridge or lost configured env: %v", env)
 		}
 		if m.Name == "js-reverse" {
@@ -112,7 +112,7 @@ func TestSharedBrowserAdapterAcceptsNullEnvironment(t *testing.T) {
 		m := adapterFixture("js-reverse", "npx", "js-reverse-mcp")
 		m.Env = raw
 		got, err := sharedBrowserAdapterConfig(m, "ws://127.0.0.1:9222/cdp/0123456789abcdef/devtools/browser", "")
-		if err != nil || jsonStrMap(got.Env)["ARTEX_SHARED_BROWSER_ADAPTER"] != "js-reverse" {
+		if err != nil || jsonStrMap(got.Env)["OPENAI_SHARED_BROWSER_ADAPTER"] != "js-reverse" {
 			t.Fatalf("empty MCP environment was not initialized: %v", err)
 		}
 	}
@@ -185,7 +185,7 @@ func TestSharedBrowserNodeBridge(t *testing.T) {
 		t.Skip("Node.js is required for the synthetic MCP bridge fixtures")
 	}
 	cmd := exec.Command(node, "--test", "sharedbrowser_bridge_test.mjs")
-	cmd.Env = append(os.Environ(), "ARTEX_SHARED_BROWSER_CDP_ENDPOINT=", "ARTEX_SHARED_BROWSER_ADAPTER=")
+	cmd.Env = append(os.Environ(), "OPENAI_SHARED_BROWSER_CDP_ENDPOINT=", "OPENAI_SHARED_BROWSER_ADAPTER=")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("MCP bridge fixtures: %v\n%s", err, out)
 	}

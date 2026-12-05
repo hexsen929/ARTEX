@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/Autumn-27/artex/session"
-	"github.com/Autumn-27/artex/tools"
+	"github.com/hexsen929/openai/session"
+	"github.com/hexsen929/openai/tools"
 )
 
 type chiselClientBinary struct {
@@ -76,7 +76,7 @@ func (m *Manager) resolveChiselClient(platform string) (chiselClientBinary, erro
 		path = filepath.Join(m.chiselTargetsDir, parts[0]+"-"+parts[1], "chisel")
 	}
 	if err := validateChiselBinary(path, platform, false); err != nil {
-		return chiselClientBinary{}, fmt.Errorf("目标侧 chisel 预检失败: %w；请放到 tools/targets/%s-%s/chisel，或显式设置 ARTEX_CHISEL_TARGET_PATH（不会使用本机文件替代）", err, parts[0], parts[1])
+		return chiselClientBinary{}, fmt.Errorf("目标侧 chisel 预检失败: %w；请放到 tools/targets/%s-%s/chisel，或显式设置 OPENAI_CHISEL_TARGET_PATH（不会使用本机文件替代）", err, parts[0], parts[1])
 	}
 	sum, err := fileSHA256(path)
 	if err != nil {
@@ -101,7 +101,7 @@ func detectChiselTarget(ctx context.Context, sess session.Session) (string, erro
 	if err != nil {
 		return "", fmt.Errorf("目标平台探测标记生成失败: %w", err)
 	}
-	marker := "ARTEX_CHISEL_" + tag
+	marker := "OPENAI_CHISEL_" + tag
 	command := fmt.Sprintf("printf '\\n%s_OS='; uname -s; printf '%s_ARCH='; uname -m", marker, marker)
 	stdout, _, err := sess.Exec(ctx, command, probeTimeout)
 	if err != nil {

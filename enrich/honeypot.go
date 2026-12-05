@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/honeydetect"
+	"github.com/hexsen929/openai/honeydetect"
 )
 
 func observedServicePort(u *url.URL) int {

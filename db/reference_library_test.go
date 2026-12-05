@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/docrefs"
+	"github.com/hexsen929/openai/docrefs"
 )
 
 func TestReferenceScopeVersionsAndRetrieval(t *testing.T) {
@@ -88,7 +88,7 @@ func TestReferenceVectorPublicationRejectsStaleDocumentsAndSettings(t *testing.T
 		t.Fatal(err)
 	}
 	if !old.VectorAvailable {
-		if os.Getenv("ARTEX_REQUIRE_PGVECTOR") == "1" {
+		if os.Getenv("OPENAI_REQUIRE_PGVECTOR") == "1" {
 			t.Fatal("pgvector fixture was not initialized")
 		}
 		t.Skip("optional pgvector not installed")

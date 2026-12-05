@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/kb"
+	"github.com/hexsen929/openai/kb"
 )
 
 var ErrKBEditConflict = errors.New("knowledge entry changed; read kb_get again before applying an explicit update")

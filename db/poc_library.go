@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/Autumn-27/artex/kb"
+	"github.com/hexsen929/openai/kb"
 	"io"
 	_ "modernc.org/sqlite"
 	"net/url"

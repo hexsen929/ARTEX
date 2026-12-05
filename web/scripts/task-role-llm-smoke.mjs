@@ -1,13 +1,13 @@
 // CI-only interaction checks against the production static export. The server
 // below serves only web/out and every API response is a synthetic fixture.
-// No ARTEX process, real webhook, proxy engine or production database is used.
+// No OpenAI process, real webhook, proxy engine or production database is used.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { extname, resolve } from "node:path";
 
-const require = createRequire(process.env.ARTEX_UI_PLAYWRIGHT ?? import.meta.url);
+const require = createRequire(process.env.OPENAI_UI_PLAYWRIGHT ?? import.meta.url);
 const { chromium } = require("playwright");
 const root = resolve("out");
 const artifacts = resolve("ui-artifacts");
@@ -29,8 +29,8 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ timezoneId: "Asia/Shanghai", viewport: { width: 1280, height: 960 } });
 await context.addInitScript(() => {
-  localStorage.setItem("artex_token", "synthetic-role-llm-fixture");
-  localStorage.setItem("artex.locale", "zh-CN");
+  localStorage.setItem("openai_token", "synthetic-role-llm-fixture");
+  localStorage.setItem("openai.locale", "zh-CN");
 });
 await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
 const dictionary = JSON.parse(await readFile(resolve("src/i18n/locales/zh-CN.json"), "utf8"));

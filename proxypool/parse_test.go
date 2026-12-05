@@ -54,7 +54,7 @@ proxies:
 	}
 	c := DefaultConfig()
 	c.Nodes = r.Nodes
-	b, err := BuildMihomoConfig(c, 17897, 19097, "controller-fixture", "artex", "local-fixture", "session-fixture")
+	b, err := BuildMihomoConfig(c, 17897, 19097, "controller-fixture", "openai", "local-fixture", "session-fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ proxies:
 	proxies := config["proxies"].([]any)
 	for _, entry := range proxies {
 		name := entry.(map[string]any)["name"].(string)
-		if !strings.HasPrefix(name, "artex-") {
+		if !strings.HasPrefix(name, "openai-") {
 			t.Fatal("display name became a selector name")
 		}
 	}

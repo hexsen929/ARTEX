@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/guard"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/guard"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -62,7 +62,7 @@ func (m *Manager) registerStartupSecretFingerprints(jwtKey []byte) {
 	}
 	rejected := 0
 	rejected += registerProtectedValue(m.egress, "jwt_key", string(jwtKey))
-	for _, name := range []string{"ARTEX_SECRET_KEY", "ARTEX_PG_PASSWORD", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ARTEX_LLM_API_KEY", "NVD_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_SESSION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN", "ARTEX_ARCHIVE_S3_ACCESS_KEY_ID", "ARTEX_ARCHIVE_S3_SECRET_ACCESS_KEY", "ARTEX_ARCHIVE_S3_SESSION_TOKEN"} {
+	for _, name := range []string{"OPENAI_SECRET_KEY", "OPENAI_PG_PASSWORD", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_LLM_API_KEY", "NVD_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_SESSION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN", "OPENAI_ARCHIVE_S3_ACCESS_KEY_ID", "OPENAI_ARCHIVE_S3_SECRET_ACCESS_KEY", "OPENAI_ARCHIVE_S3_SESSION_TOKEN"} {
 		rejected += registerProtectedValue(m.egress, "startup_secret", os.Getenv(name))
 	}
 	if dsn, _, err := db.DSN(); err == nil {

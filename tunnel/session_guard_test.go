@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/session"
+	"github.com/hexsen929/openai/session"
 )
 
 type guardedPlanFixture struct {

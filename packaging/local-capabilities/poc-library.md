@@ -32,7 +32,7 @@ the page caps source files at 500 KB. It is atomic and does not overwrite
 existing codes. A transferred finding ID is retained as `origin_finding_id`,
 not attached to an unrelated finding with the same numeric ID in the new DB.
 
-For the existing standalone `knowledge.db`, configure `ARTEX_KB_DIR` in the
+For the existing standalone `knowledge.db`, configure `OPENAI_KB_DIR` in the
 chosen deployment, then explicitly invoke `/api/kb/import` or use the page.
 Import uses SQLite read-only mode, imports metadata and stored content, retains
 usage counters, and never follows or executes a POC path. Repeated imports

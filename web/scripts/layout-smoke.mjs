@@ -6,7 +6,7 @@ import { readFile, stat, mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve, extname } from "node:path";
 
-const require = createRequire(process.env.ARTEX_UI_PLAYWRIGHT ?? import.meta.url);
+const require = createRequire(process.env.OPENAI_UI_PLAYWRIGHT ?? import.meta.url);
 const { chromium } = require("playwright");
 const root = resolve("out");
 const artifacts = resolve("ui-artifacts");
@@ -28,8 +28,8 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ timezoneId: "Asia/Shanghai" });
 await context.addInitScript(() => {
-  localStorage.setItem("artex_token", "synthetic-layout-fixture");
-  localStorage.setItem("artex.locale", "en");
+  localStorage.setItem("openai_token", "synthetic-layout-fixture");
+  localStorage.setItem("openai.locale", "en");
 });
 const agent = { id: "1", key: "worker", name: "Worker", role: "worker", enabled: true, builtin: true, description: "Synthetic layout fixture" };
 const mcpName = "Synthetic MCP with a deliberately long integration name";

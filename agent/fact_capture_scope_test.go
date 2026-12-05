@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/traffic"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/traffic"
 )
 
 func TestRecordFactSharedCaptureDoesNotProveGoalPG(t *testing.T) {
@@ -119,7 +119,7 @@ func TestRecordFactSharedCaptureDoesNotProveGoalPG(t *testing.T) {
 	appendRow(a, intentA, "worker-a", "tool_result", foreignURL+"\n"+shared)
 	at := steps[0].CreatedAt
 	raw := fmt.Sprintf(`{"log":{"version":"1.2","entries":[{
-		"startedDateTime":%q,"_artexExchangeId":%q,"request":{"method":"GET","url":%q},
+		"startedDateTime":%q,"_openaiExchangeId":%q,"request":{"method":"GET","url":%q},
 		"response":{"status":200,"content":{"mimeType":"text/plain","text":%q}}
 	}]}}`, at.Format(time.RFC3339Nano), exchangeID, foreignURL, shared+"\n"+foreignBody)
 	imported, err := tr.ImportHAR([]byte(raw), traffic.HARImportOptions{})

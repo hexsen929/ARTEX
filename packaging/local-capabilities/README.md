@@ -1,7 +1,7 @@
 # Existing capability bundle on the BaaRai base
 
 The bundle includes 53 additional skill directories and preserves the existing
-`artex-intent-cleanup` adaptation. Together with the 11 unchanged BaaRai skills,
+`openai-intent-cleanup` adaptation. Together with the 11 unchanged BaaRai skills,
 the source tree has 65 skill entrypoints. `zz-probe` is excluded.
 
 This includes the previous exploitation, pivot, WebShell and fallback reference
@@ -21,7 +21,7 @@ python3 scripts/import_capabilities.py
 ```
 
 To inspect a **chosen test deployment**, supply its API origin and an access
-token using `ARTEX_TOKEN`. The token is never written to the bundle or printed.
+token using `OPENAI_TOKEN`. The token is never written to the bundle or printed.
 These commands are examples; they are not run during a build or on startup.
 
 ```sh
@@ -101,11 +101,11 @@ folder. Review the manifest before enabling the resulting resource root:
 
 ```sh
 python3 scripts/import_offline_resources.py \
-  /path/to/ARTEX-release.tar.gz /chosen/offline-resources \
+  /path/to/OpenAI-release.tar.gz /chosen/offline-resources \
   --sha256 <verified-archive-sha256>
 ```
 
-Set `ARTEX_RESOURCE_DIR` on the ARTEX service to the staged directory, or place it
+Set `OPENAI_RESOURCE_DIR` on the OpenAI service to the staged directory, or place it
 at `data/resources/offline`. The app exposes read-only corpus and CVE search. To
 merge knowledge records, open `/system/kb`, inspect the dry-run and explicitly
 confirm import; existing codes and local edits are preserved. Batch errors and

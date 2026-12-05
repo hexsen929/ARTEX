@@ -6,7 +6,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/Autumn-27/artex/tools"
+	"github.com/hexsen929/openai/tools"
 )
 
 // CheckToolsManifest is a bounded, advisory startup check. Call in a goroutine;

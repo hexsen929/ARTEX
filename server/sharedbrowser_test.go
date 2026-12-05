@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
 	"github.com/gorilla/websocket"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
 )
 
 func TestClassifyHumanCheck(t *testing.T) {
@@ -178,7 +178,7 @@ func TestSharedBrowserArgsHardening(t *testing.T) {
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "ARTEX Test Capture CA"},
+		Subject:               pkix.Name{CommonName: "OpenAI Test Capture CA"},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(time.Hour),
 		IsCA:                  true,

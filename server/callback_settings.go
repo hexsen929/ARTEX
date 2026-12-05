@@ -3,8 +3,8 @@ package server
 import (
 	"errors"
 
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/tunnel"
+	"github.com/hexsen929/openai/config"
+	"github.com/hexsen929/openai/tunnel"
 )
 
 // callbackAddress is read for each tunnel operation. Existing plans keep the

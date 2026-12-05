@@ -27,7 +27,7 @@ const (
 	AdapterChisel = "chisel"
 )
 
-// DefaultPortRange 是平台侧隧道端口池默认值（env ARTEX_TUNNEL_PORT_RANGE 可覆盖）。
+// DefaultPortRange 是平台侧隧道端口池默认值（env OPENAI_TUNNEL_PORT_RANGE 可覆盖）。
 const DefaultPortRange = "20000-21000"
 
 // ParsePortRange 解析 "min-max" 端口池。纯函数。

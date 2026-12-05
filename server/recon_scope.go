@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 )
 
 func reconNetwork(raw string) string {

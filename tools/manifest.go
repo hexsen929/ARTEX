@@ -4,7 +4,7 @@
 // （gogo/naabu/httpx/katana/fscan/impacket/…，通常放 data/tools/ 下，经 tools 表
 // shell 行告知模型可在 Bash 中直接调用）。清单（packaging/tools-manifest.json)
 // 记录每个工具的名称/用途/版本/平台/sha256/相对路径；sha256 为空串表示「未钉」
-// （尚不知道正确哈希，宁可留空也不编造）。启动与 `artex doctor` 共用这里的
+// （尚不知道正确哈希，宁可留空也不编造）。启动与 `openai doctor` 共用这里的
 // Load/Check：存在的二进制且清单里钉了哈希的才校验，不匹配只警告不阻断（用户
 // 可能自编译）；清单文件本身缺失（开发态）由调用方静默跳过。
 package tools
@@ -25,7 +25,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/Autumn-27/artex/config"
+	"github.com/hexsen929/openai/config"
 )
 
 // Entry 是清单里一个外部工具的记录。
@@ -36,7 +36,7 @@ type Entry struct {
 	Platform           string    `json:"platform"`                      // 适用平台（如 linux/amd64;any = 不限）
 	SHA256             string    `json:"sha256"`                        // 钉的 sha256；空串 = 未钉（不校验）
 	Path               string    `json:"path"`                          // 相对 data 目录的路径（文件或目录）
-	Env                string    `json:"env"`                           // 可选：覆盖路径的环境变量（如 ARTEX_SUO5_PATH)
+	Env                string    `json:"env"`                           // 可选：覆盖路径的环境变量（如 OPENAI_SUO5_PATH)
 	Category           string    `json:"category"`                      // tunnel（隧道） | arsenal（军火库）
 	Execution          string    `json:"execution,omitempty"`           // host | target | resource; empty preserves legacy target-payload inference
 	Variants           []Variant `json:"variants,omitempty"`            // platform-specific paths and hashes; never inherit another platform hash
@@ -62,21 +62,21 @@ type Manifest struct {
 
 // ManifestPath 解析清单文件路径：
 //
-//	env ARTEX_TOOLS_MANIFEST  >  BaseDir()/packaging/tools-manifest.json
+//	env OPENAI_TOOLS_MANIFEST  >  BaseDir()/packaging/tools-manifest.json
 //
 // 返回的路径可能不存在（开发态/裁剪部署）——调用方用 os.IsNotExist 判断后静默跳过。
 func ManifestPath() string {
-	if v := strings.TrimSpace(os.Getenv("ARTEX_TOOLS_MANIFEST")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("OPENAI_TOOLS_MANIFEST")); v != "" {
 		return v
 	}
 	return filepath.Join(config.BaseDir(), "packaging", "tools-manifest.json")
 }
 
 // ManifestPathForData prefers a verified deployment-local manifest while keeping
-// an explicit ARTEX_TOOLS_MANIFEST override and the source catalog fallback.
+// an explicit OPENAI_TOOLS_MANIFEST override and the source catalog fallback.
 // It only checks file metadata; it never generates or rewrites a manifest.
 func ManifestPathForData(dataDir string) string {
-	if v := strings.TrimSpace(os.Getenv("ARTEX_TOOLS_MANIFEST")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("OPENAI_TOOLS_MANIFEST")); v != "" {
 		return v
 	}
 	local := filepath.Join(dataDir, "tools", "tools-manifest.local.json")
@@ -149,7 +149,7 @@ func CheckContext(ctx context.Context, m *Manifest, dataDir string) []CheckResul
 			break
 		}
 		// Target resources belong to the target platform, not the machine running
-		// ARTEX. Check all declared variants without selecting by host OS.
+		// OpenAI. Check all declared variants without selecting by host OS.
 		if IsTargetArtifact(e) && len(e.Variants) > 0 {
 			for _, v := range e.Variants {
 				out = append(out, CheckEntryContext(ctx, applyVariant(e, v), dataDir))

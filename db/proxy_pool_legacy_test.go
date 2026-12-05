@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Autumn-27/artex/proxypool"
+	"github.com/hexsen929/openai/proxypool"
 )
 
 func legacyProxyFixtureDB(t *testing.T) *DB {

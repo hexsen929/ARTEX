@@ -13,13 +13,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/memcontext"
-	longmemory "github.com/Autumn-27/artex/memory"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 	"github.com/google/uuid"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/memcontext"
+	longmemory "github.com/hexsen929/openai/memory"
 )
 
 // registerMemoryRoutes stays behind the server's ordinary administrator JWT
@@ -577,7 +577,7 @@ func (s *Server) recallMemory(ctx context.Context, info agent.RunInfo, role stri
 	for _, segment := range req.System {
 		if start := strings.Index(segment, "field=lessons]]"); start >= 0 {
 			content := segment[start+len("field=lessons]]"):]
-			if end := strings.Index(content, "[[END_ARTEX_DATA "); end >= 0 {
+			if end := strings.Index(content, "[[END_OPENAI_DATA "); end >= 0 {
 				content = content[:end]
 			}
 			lessonBytes += len(content)

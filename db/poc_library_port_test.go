@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/kb"
+	"github.com/hexsen929/openai/kb"
 )
 
 func pocPortDB(t *testing.T) (*DB, string) {

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/kb"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/kb"
 )
 
 func pocTestServer(t *testing.T) (*Server, string, string) {
@@ -108,14 +108,14 @@ func TestPOCLibraryAPIAuthenticationCRUDAndImport(t *testing.T) {
 	id := share["item"].(map[string]any)["id"].(string)
 	shareToken := share["token"].(string)
 	read := httptest.NewRequest(http.MethodGet, "/api/kb/export", nil)
-	read.Header.Set("X-ARTEX-KB-Token", shareToken)
+	read.Header.Set("X-OpenAI-KB-Token", shareToken)
 	readResult := httptest.NewRecorder()
 	s.Handler().ServeHTTP(readResult, read)
 	if readResult.Code != http.StatusOK || !strings.Contains(readResult.Body.String(), "edited reference") {
 		t.Fatal("scoped share export", readResult.Code, readResult.Body.String())
 	}
 	readOther := httptest.NewRequest(http.MethodGet, "/api/kb/status", nil)
-	readOther.Header.Set("X-ARTEX-KB-Token", shareToken)
+	readOther.Header.Set("X-OpenAI-KB-Token", shareToken)
 	otherResult := httptest.NewRecorder()
 	s.Handler().ServeHTTP(otherResult, readOther)
 	if otherResult.Code != http.StatusUnauthorized {

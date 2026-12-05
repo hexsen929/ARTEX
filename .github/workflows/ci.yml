@@ -56,18 +56,18 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: artex
+          POSTGRES_USER: openai
           POSTGRES_PASSWORD: testpass
-          POSTGRES_DB: artextest
+          POSTGRES_DB: openaitest
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U artex"
+          --health-cmd "pg_isready -U openai"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      ARTEX_PG_DSN: postgres://artex:testpass@localhost:5432/artextest?sslmode=disable
+      OPENAI_PG_DSN: postgres://openai:testpass@localhost:5432/openaitest?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -92,13 +92,13 @@ jobs:
         run: go test -p 1 ./...
       - name: online index scripts
         # Apply and roll back scripts/sql on a database built here from
-        # db/schema.sql and db/migrations. The job-level artextest database
+        # db/schema.sql and db/migrations. The job-level openaitest database
         # never gets the schema (packages use suffixed databases), and cached
         # test results mean no test database is guaranteed to exist.
         env:
-          SQL_DSN: postgres://artex:testpass@localhost:5432/artextest_sqlscripts?sslmode=disable
+          SQL_DSN: postgres://openai:testpass@localhost:5432/openaitest_sqlscripts?sslmode=disable
         run: |
-          psql "$ARTEX_PG_DSN" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE artextest_sqlscripts'
+          psql "$OPENAI_PG_DSN" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE openaitest_sqlscripts'
           psql "$SQL_DSN" -X -q -v ON_ERROR_STOP=1 -f db/schema.sql
           for f in db/migrations/*.sql; do psql "$SQL_DSN" -X -q -v ON_ERROR_STOP=1 -f "$f"; done
           psql "$SQL_DSN" -X -v ON_ERROR_STOP=1 -f scripts/sql/20261115-task-query-indexes.sql
@@ -110,10 +110,10 @@ jobs:
         # Its own database: the plain run above leaves rows behind and the db tests
         # are not idempotent across runs (duplicate llm_profiles names).
         env:
-          ARTEX_PG_DSN: postgres://artex:testpass@localhost:5432/artextest_race?sslmode=disable
+          OPENAI_PG_DSN: postgres://openai:testpass@localhost:5432/openaitest_race?sslmode=disable
 
         run: >-
-          go test -race -p 1 ./agent ./archivestore ./cmd/artex ./config ./db ./evidence ./guard
+          go test -race -p 1 ./agent ./archivestore ./cmd/openai ./config ./db ./evidence ./guard
           ./intercept ./llmpool ./llmrec ./mcphttp ./notify ./server ./sidequestion
           ./traffic ./traffic/rewrite
 
@@ -137,18 +137,18 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: artex
+          POSTGRES_USER: openai
           POSTGRES_PASSWORD: testpass
-          POSTGRES_DB: artextest
+          POSTGRES_DB: openaitest
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U artex"
+          --health-cmd "pg_isready -U openai"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      ARTEX_PG_DSN: postgres://artex:testpass@localhost:5432/artextest?sslmode=disable
+      OPENAI_PG_DSN: postgres://openai:testpass@localhost:5432/openaitest?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0

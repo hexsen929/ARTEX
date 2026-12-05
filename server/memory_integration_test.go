@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/memcontext"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/memcontext"
 )
 
 type memoryHTTPFixture struct {
@@ -29,7 +29,7 @@ type memoryHTTPFixture struct {
 
 func newMemoryHTTPFixture(t *testing.T) *memoryHTTPFixture {
 	t.Helper()
-	dsn := os.Getenv("ARTEX_PG_DSN")
+	dsn := os.Getenv("OPENAI_PG_DSN")
 	if dsn == "" {
 		t.Skip("isolated PostgreSQL required")
 	}
@@ -222,13 +222,13 @@ func TestMemoryAPIAdmissionRolesExpiryAndRSIBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	duplicate := query
-	duplicate.System = []string{"host baseline field=lessons]]\nSynthetic compatibility method\n[[END_ARTEX_DATA nonce=fixture]]"}
+	duplicate.System = []string{"host baseline field=lessons]]\nSynthetic compatibility method\n[[END_OPENAI_DATA nonce=fixture]]"}
 	dedup, err := f.server.recallMemory(t.Context(), info, "worker", duplicate)
 	if err != nil || dedup.Block != "" {
 		t.Fatal("RSI duplicate injected", dedup, err)
 	}
 	full := query
-	full.System = []string{"field=lessons]]" + strings.Repeat("x", 2001) + "[[END_ARTEX_DATA nonce=fixture]]"}
+	full.System = []string{"field=lessons]]" + strings.Repeat("x", 2001) + "[[END_OPENAI_DATA nonce=fixture]]"}
 	budget, err := f.server.recallMemory(t.Context(), info, "worker", full)
 	if err != nil || budget.Block != "" {
 		t.Fatal("shared recall budget ignored", err)

@@ -1,9 +1,9 @@
 # Chat Bot (Inbound Chat Bridge)
 
-The chat bot lets an operator talk to ARTEX from a chat app instead of the web UI. Telegram is the
+The chat bot lets an operator talk to OpenAI from a chat app instead of the web UI. Telegram is the
 first transport. This page covers connecting a bot, who may use it, the task commands, the
 main-agent conversation and remote approvals
-([issue #5](https://github.com/BaaRai/ARTEX/issues/5)).
+([issue #5](https://api.github.com/repositories/1411526087/issues/5)).
 
 Outbound notifications (pushing findings to a chat) are a separate feature under
 **System → Notifications** and keep working without the bot.
@@ -12,7 +12,7 @@ Outbound notifications (pushing findings to a chat) are a separate feature under
 
 ## Setup
 
-1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token. Give ARTEX a bot of
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token. Give OpenAI a bot of
    its own: Telegram allows one consumer per token, so a token already used by another poller or by
    a webhook fails with a conflict error.
 2. Open **System → Chat bot**, paste the token, switch the bot on and save. **Test connection** asks
@@ -51,13 +51,13 @@ web message, and when the turn ends the chat is told that it answered, with a li
 answering, a new message is refused; send it again after the answer arrives. Pausing the task stops
 the turn in progress, and the chat is told so.
 
-Replies link back to ARTEX when **Link-back URL** is set under **System → Notifications**.
+Replies link back to OpenAI when **Link-back URL** is set under **System → Notifications**.
 
 ## Approvals
 
 When an interception rule or the target gate asks for a human decision on a task, the request is
 sent to every chat that selected the task with `/task`, with **Allow** and **Block** buttons. A
-press decides the request exactly as the buttons in ARTEX do, and the approval records name the
+press decides the request exactly as the buttons in OpenAI do, and the approval records name the
 chat user as the approver (`telegram:<user id>`). The message is then edited to show the outcome
 and the buttons are removed.
 
@@ -65,8 +65,8 @@ and the buttons are removed.
   the risk score. The request itself and the rule's reason are free-form, so they are shown only
   with **Send text excerpts** on, filtered.
 - The buttons work once, only in the chat and on the message they were sent with, and expire after
-  30 minutes. If the request is decided in ARTEX or elsewhere first, or the buttons expire, the
-  message is edited and the buttons are removed. After that, decide in ARTEX.
+  30 minutes. If the request is decided in OpenAI or elsewhere first, or the buttons expire, the
+  message is edited and the buttons are removed. After that, decide in OpenAI.
 - In a group, only allowed users can press; anyone else gets a notice with their user ID. A group
   with no allowed users gets no approval requests.
 - Requests are looked for every few seconds while the bot is on.
@@ -99,13 +99,13 @@ receive what agents write about the target.
   put requests, responses and tool output), the task's stored credentials are masked, and so are
   common secret shapes (credentials in URLs, authorization and cookie headers, bearer tokens, JWTs,
   well-known API key formats, `curl -u`, session cookies and `password=…`-style pairs, quoted values
-  included). The text is cut to 1500 characters, and the full answer stays in ARTEX. A filter cannot
+  included). The text is cut to 1500 characters, and the full answer stays in OpenAI. A filter cannot
   know every shape a credential takes, which is why excerpts are opt-in.
 - **One-time approval buttons.** Each approval message carries a random nonce in its button data.
   Only the SHA-256 of the nonce is stored, so reading the database does not give a working button.
   A press is checked against the chat, the message, the expiry and whether the nonce was used, and
   the nonce is spent in the same database statement, so a replayed or forwarded press, a second
-  press, or a press racing a decision in ARTEX cannot act twice. Presses go through the same access
+  press, or a press racing a decision in OpenAI cannot act twice. Presses go through the same access
   rules as messages.
 - **Late answers are re-checked.** An answer is dropped if, while the agent worked, the bridge was
   switched off, the chat was removed from the allowlist or, in a group, the user who asked was
@@ -116,12 +116,12 @@ receive what agents write about the target.
   only the scheme and host of the API address). Changing the API address requires entering the
   token again, so a stored token is never sent to a new host. The API address must use `https`:
   the token travels in the URL path, and the replies are the updates the bot acts on. Plain `http`
-  is accepted only with `ARTEX_NOTIFY_ALLOW_LOCAL=1`, for a local test server.
+  is accepted only with `OPENAI_NOTIFY_ALLOW_LOCAL=1`, for a local test server.
 - **Same network guard as notifications.** Calls refuse loopback and link-local addresses (including
-  cloud metadata) unless `ARTEX_NOTIFY_ALLOW_LOCAL=1`, and never follow a cross-host redirect.
+  cloud metadata) unless `OPENAI_NOTIFY_ALLOW_LOCAL=1`, and never follow a cross-host redirect.
 - **No replays.** The update cursor is committed before a batch is acted on, so a crash loses a
-  batch rather than running it twice. Messages older than two minutes when they reach ARTEX (for
-  example a backlog queued while ARTEX was down) are dropped and logged instead of executed.
+  batch rather than running it twice. Messages older than two minutes when they reach OpenAI (for
+  example a backlog queued while OpenAI was down) are dropped and logged instead of executed.
 - **Message text is not logged.** Logs (tag `[tgbot]`) record the chat, the sender and the decision,
   plus which user paused, resumed or messaged which task.
 

@@ -111,7 +111,7 @@ func (n *nativePool) delay(ctx context.Context, node Node, c Config) (int, error
 	if err != nil {
 		return 0, errors.New("invalid proxy health-check URL")
 	}
-	req.Header.Set("User-Agent", "ARTEX-ProxyPool/1.0")
+	req.Header.Set("User-Agent", "OpenAI-ProxyPool/1.0")
 	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {

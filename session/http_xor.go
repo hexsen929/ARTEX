@@ -86,7 +86,7 @@ func (s *HTTPShell) postCustomXOR(ctx context.Context, fields url.Values, timeou
 	}
 	req.Close = true
 	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (ARTEX)")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (OpenAI)")
 	res, err := s.client.Do(req)
 	if err != nil {
 		return "", nil, err

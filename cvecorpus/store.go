@@ -125,9 +125,9 @@ func initialize(ctx context.Context, path string) error {
 	// These extension tables only exist in the managed SQLite copy. Validate the
 	// FTS shape before installing triggers so unrelated imports fail closed.
 	_, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS cve(id TEXT PRIMARY KEY,year INTEGER NOT NULL,vendor TEXT NOT NULL DEFAULT '',products TEXT NOT NULL DEFAULT '',published TEXT NOT NULL DEFAULT '',desc TEXT NOT NULL DEFAULT '',refs TEXT NOT NULL DEFAULT '[]');
- CREATE UNIQUE INDEX IF NOT EXISTS artex_cve_id ON cve(id);
+ CREATE UNIQUE INDEX IF NOT EXISTS openai_cve_id ON cve(id);
  CREATE VIRTUAL TABLE IF NOT EXISTS cve_fts USING fts5(id,vendor,products,desc,content='cve',content_rowid='rowid');
- CREATE TABLE IF NOT EXISTS artex_cve_sync(key TEXT PRIMARY KEY,value TEXT NOT NULL);`)
+ CREATE TABLE IF NOT EXISTS openai_cve_sync(key TEXT PRIMARY KEY,value TEXT NOT NULL);`)
 	if err != nil {
 		return fmt.Errorf("initialize managed CVE corpus: %w", err)
 	}
@@ -139,9 +139,9 @@ func initialize(ctx context.Context, path string) error {
 		return err
 	}
 	if triggers == 0 {
-		_, err = tx.ExecContext(ctx, `CREATE TRIGGER artex_cve_ai AFTER INSERT ON cve BEGIN INSERT INTO cve_fts(rowid,id,vendor,products,desc) VALUES(new.rowid,new.id,new.vendor,new.products,new.desc); END;
- CREATE TRIGGER artex_cve_ad AFTER DELETE ON cve BEGIN INSERT INTO cve_fts(cve_fts,rowid,id,vendor,products,desc) VALUES('delete',old.rowid,old.id,old.vendor,old.products,old.desc); END;
- CREATE TRIGGER artex_cve_au AFTER UPDATE ON cve BEGIN INSERT INTO cve_fts(cve_fts,rowid,id,vendor,products,desc) VALUES('delete',old.rowid,old.id,old.vendor,old.products,old.desc); INSERT INTO cve_fts(rowid,id,vendor,products,desc) VALUES(new.rowid,new.id,new.vendor,new.products,new.desc); END;`)
+		_, err = tx.ExecContext(ctx, `CREATE TRIGGER openai_cve_ai AFTER INSERT ON cve BEGIN INSERT INTO cve_fts(rowid,id,vendor,products,desc) VALUES(new.rowid,new.id,new.vendor,new.products,new.desc); END;
+ CREATE TRIGGER openai_cve_ad AFTER DELETE ON cve BEGIN INSERT INTO cve_fts(cve_fts,rowid,id,vendor,products,desc) VALUES('delete',old.rowid,old.id,old.vendor,old.products,old.desc); END;
+ CREATE TRIGGER openai_cve_au AFTER UPDATE ON cve BEGIN INSERT INTO cve_fts(cve_fts,rowid,id,vendor,products,desc) VALUES('delete',old.rowid,old.id,old.vendor,old.products,old.desc); INSERT INTO cve_fts(rowid,id,vendor,products,desc) VALUES(new.rowid,new.id,new.vendor,new.products,new.desc); END;`)
 	}
 	if err != nil {
 		return err
@@ -258,6 +258,6 @@ func Stats(ctx context.Context, path string) (Statistics, error) {
 		return out, err
 	}
 	// A seed snapshot predates our optional synchronization metadata table.
-	_ = d.QueryRowContext(ctx, `SELECT value FROM artex_cve_sync WHERE key='last_success'`).Scan(&out.LastSuccess)
+	_ = d.QueryRowContext(ctx, `SELECT value FROM openai_cve_sync WHERE key='last_success'`).Scan(&out.LastSuccess)
 	return out, nil
 }

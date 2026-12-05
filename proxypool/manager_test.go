@@ -52,7 +52,7 @@ func TestProxyPoolCoreHelper(t *testing.T) {
 		defer mu.Unlock()
 		switch {
 		case r.URL.Path == "/version":
-			_ = json.NewEncoder(w).Encode(map[string]any{"version": "synthetic", "environment_clean": os.Getenv("ARTEX_PROXY_POOL_SENTINEL") == ""})
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": "synthetic", "environment_clean": os.Getenv("OPENAI_PROXY_POOL_SENTINEL") == ""})
 		case r.URL.Path == "/selection":
 			_ = json.NewEncoder(w).Encode(map[string]string{"name": selected})
 		case r.URL.Path == "/configs" && r.Method == http.MethodPut:
@@ -65,7 +65,7 @@ func TestProxyPoolCoreHelper(t *testing.T) {
 			}
 			selected = "REJECT"
 			w.WriteHeader(204)
-		case r.URL.Path == "/proxies/ARTEX-POOL" && r.Method == http.MethodPut:
+		case r.URL.Path == "/proxies/OpenAI-POOL" && r.Method == http.MethodPut:
 			var body struct {
 				Name string `json:"name"`
 			}
@@ -151,7 +151,7 @@ func syntheticConfig(t *testing.T) Config {
 }
 
 func TestManagedPoolLifecyclePinRotateAndRollback(t *testing.T) {
-	t.Setenv("ARTEX_PROXY_POOL_SENTINEL", "synthetic-parent-secret")
+	t.Setenv("OPENAI_PROXY_POOL_SENTINEL", "synthetic-parent-secret")
 	var endpoint string
 	var endpointMu sync.Mutex
 	failSave := false

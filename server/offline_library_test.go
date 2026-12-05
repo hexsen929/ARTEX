@@ -19,7 +19,7 @@ func offlineFixture(t *testing.T) *Server {
 	if err := os.MkdirAll(filepath.Join(root, "redteam"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ARTEX_RESOURCE_DIR", root)
+	t.Setenv("OPENAI_RESOURCE_DIR", root)
 	for _, fixture := range []struct{ file, schema string }{
 		{"catalog.db", `CREATE TABLE documents(id INTEGER PRIMARY KEY,path TEXT,title TEXT,content TEXT,sha256 TEXT);
 INSERT INTO documents VALUES(1,'fixture.md','中文注入 fixture','literal marker-8492 and SQL injection 参考','synthetic');
@@ -77,7 +77,7 @@ func TestOfflineCorpusAndCVEQueriesUseStagedReadOnlyIndexes(t *testing.T) {
 func TestOfflineDatabaseRejectsEscapingParentSymlink(t *testing.T) {
 	s := &Server{dataDir: t.TempDir()}
 	root, outside := t.TempDir(), t.TempDir()
-	t.Setenv("ARTEX_RESOURCE_DIR", root)
+	t.Setenv("OPENAI_RESOURCE_DIR", root)
 	if err := os.WriteFile(filepath.Join(outside, "cve.db"), []byte("fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}

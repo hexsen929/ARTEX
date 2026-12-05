@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/stage"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/stage"
 )
 
 func TestTaskTunnelBelongsToRejectsCrossTaskAndMissingRecords(t *testing.T) {

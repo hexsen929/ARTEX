@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/hexsen929/openai/intercept"
 )
 
 func fetchInput(url string) json.RawMessage {

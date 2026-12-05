@@ -3,7 +3,7 @@ package llmrec
 import (
 	"context"
 	"fmt"
-	"github.com/Autumn-27/artex/memcontext"
+	"github.com/hexsen929/openai/memcontext"
 	"io"
 	"strings"
 	"sync"

@@ -10,10 +10,10 @@ def sqlite_bytes(schema):
 
 def members():
  return {
-  'ARTEX/redteam/knowledge.db':sqlite_bytes('CREATE TABLE poc(code TEXT); INSERT INTO poc VALUES(\'fixture\');'),
-  'ARTEX/redteam/cve.db':sqlite_bytes('CREATE TABLE cve(id TEXT); INSERT INTO cve VALUES(\'CVE-FIXTURE\');'),
-  'ARTEX/redteam/kb-tgsec/domain/SKILL.md':b'# Fixture\nsearchable marker-8492\n',
-  'ARTEX/redteam/kb-tgsec/copy/SKILL.md':b'# Fixture\nsearchable marker-8492\n',
+  'OpenAI/redteam/knowledge.db':sqlite_bytes('CREATE TABLE poc(code TEXT); INSERT INTO poc VALUES(\'fixture\');'),
+  'OpenAI/redteam/cve.db':sqlite_bytes('CREATE TABLE cve(id TEXT); INSERT INTO cve VALUES(\'CVE-FIXTURE\');'),
+  'OpenAI/redteam/kb-tgsec/domain/SKILL.md':b'# Fixture\nsearchable marker-8492\n',
+  'OpenAI/redteam/kb-tgsec/copy/SKILL.md':b'# Fixture\nsearchable marker-8492\n',
  }
 class OfflineResourceTests(unittest.TestCase):
  def test_stages_zip_and_deduplicates_text(self):
@@ -41,15 +41,15 @@ class OfflineResourceTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);archive=root/'bad.tar.gz'
    with tarfile.open(archive,'w:gz') as tar:
-    body=b'x';info=tarfile.TarInfo('ARTEX/redteam/kb-tgsec/../outside.md');info.size=1;tar.addfile(info,io.BytesIO(body))
+    body=b'x';info=tarfile.TarInfo('OpenAI/redteam/kb-tgsec/../outside.md');info.size=1;tar.addfile(info,io.BytesIO(body))
    target=root/'out'
    with self.assertRaisesRegex(ValueError,'SHA-256'):m.stage(archive,target,'0'*64)
    with self.assertRaisesRegex(ValueError,'unsafe archive path'):m.stage(archive,target,'')
-   self.assertFalse(target.exists());self.assertEqual(list(root.glob('.artex-offline-*')),[])
+   self.assertFalse(target.exists());self.assertEqual(list(root.glob('.openai-offline-*')),[])
  def test_rejects_unexpected_filesystem_members(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);archive=root/'link.zip'
-   info=zipfile.ZipInfo('ARTEX/redteam/kb-tgsec/escape.md');info.create_system=3;info.external_attr=(0o120777<<16)
+   info=zipfile.ZipInfo('OpenAI/redteam/kb-tgsec/escape.md');info.create_system=3;info.external_attr=(0o120777<<16)
    with zipfile.ZipFile(archive,'w') as z:z.writestr(info,'link')
    with self.assertRaisesRegex(ValueError,'symlinks'):m.stage(archive,root/'out','')
  def test_rejects_tar_symlink_and_hardlink_members(self):
@@ -57,9 +57,9 @@ class OfflineResourceTests(unittest.TestCase):
    with self.subTest(kind=kind),tempfile.TemporaryDirectory() as d:
     root=Path(d);archive=root/'link.tar.gz'
     with tarfile.open(archive,'w:gz') as tar:
-     link=tarfile.TarInfo('ARTEX/redteam/kb-tgsec/escape.md');link.type=kind;link.linkname='/etc/passwd';tar.addfile(link)
+     link=tarfile.TarInfo('OpenAI/redteam/kb-tgsec/escape.md');link.type=kind;link.linkname='/etc/passwd';tar.addfile(link)
     with self.assertRaisesRegex(ValueError,'symlinks'):m.stage(archive,root/'out','')
-    self.assertFalse((root/'out').exists());self.assertEqual(list(root.glob('.artex-offline-*')),[])
+    self.assertFalse((root/'out').exists());self.assertEqual(list(root.glob('.openai-offline-*')),[])
  def test_refuses_a_dangling_symlink_destination(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);archive=root/'fixture.zip'

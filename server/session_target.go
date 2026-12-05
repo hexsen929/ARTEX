@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/guard"
-	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/artex/session"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/guard"
+	"github.com/hexsen929/openai/intercept"
+	"github.com/hexsen929/openai/session"
 )
 
 const sessionTargetWait = intercept.DefaultTargetWaitBound

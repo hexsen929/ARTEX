@@ -2,7 +2,7 @@ package server
 
 import "runtime/debug"
 
-// BuildCommit is the full source commit, injected from cmd/artex (which gets it
+// BuildCommit is the full source commit, injected from cmd/openai (which gets it
 // from -ldflags "-X main.revision=<sha>"). Empty when the build had no git
 // context; currentBuildInfo falls back to the VCS stamp Go embeds for local
 // builds.

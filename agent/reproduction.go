@@ -2,7 +2,7 @@ package agent
 
 import (
 	"encoding/json"
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 )
 
 func ReproductionSchema() map[string]any {

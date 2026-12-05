@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/traffic"
-	"github.com/Autumn-27/artex/tunnel"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/traffic"
+	"github.com/hexsen929/openai/tunnel"
 )
 
 type taskTunnelLister interface {

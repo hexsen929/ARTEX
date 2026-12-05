@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/kb"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/kb"
 )
 
 func TestKBRemoteURLValidation(t *testing.T) {
@@ -38,7 +38,7 @@ func TestKBTransferIsTolerantBoundedAndKeepsOriginalIssueIndices(t *testing.T) {
 		kb.Entry{Code: "bad-category", Title: "bad category", Category: "not-supported"},
 		kb.Entry{Code: "tail", Title: "last valid reference", Category: "protocol"},
 	)
-	raw, err := json.Marshal(map[string]any{"format": "artex-kb-v1", "entries": entries})
+	raw, err := json.Marshal(map[string]any{"format": "openai-kb-v1", "entries": entries})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestKBTransferArrayAndObjectHaveIdenticalBatchedResults(t *testing.T) {
 	if len(array) <= 16<<20 {
 		t.Fatal("fixture must exercise the large-file frontend route")
 	}
-	object, err := json.Marshal(map[string]any{"schema": "artex-kb-export", "version": 1, "entries": entries})
+	object, err := json.Marshal(map[string]any{"schema": "openai-kb-export", "version": 1, "entries": entries})
 	if err != nil {
 		t.Fatal(err)
 	}

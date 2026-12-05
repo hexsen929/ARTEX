@@ -46,7 +46,7 @@ const (
 // SessionSecretKey 由 master key(jwt.key 内容）派生会话加密密钥：
 // SHA-256 域分离，与 JWT 签名用途隔离。
 func SessionSecretKey(master []byte) []byte {
-	sum := sha256.Sum256(append([]byte("artex/sessions/v1\x00"), master...))
+	sum := sha256.Sum256(append([]byte("openai/sessions/v1\x00"), master...))
 	return sum[:]
 }
 
