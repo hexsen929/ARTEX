@@ -54,6 +54,7 @@ func TestTaskEgressUsesWorkerChainWithCaptureOnAndOff(t *testing.T) {
 			defer direct.Close()
 			proxyResponse := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				proxyHits.Add(1)
+				w.Header().Set("Connection", "close")
 				if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 					t.Error("echo request carried application authentication")
 				}
