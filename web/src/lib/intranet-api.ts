@@ -42,6 +42,24 @@ export type IntranetTopology = {
   nodes: { id: string; label: string; kind: string; ip: string; session_ids: number[]; status: string }[];
   edges: { source: string; target: string; kind: string; tunnel_id?: number; status: string }[];
 };
+export type TaskEgressRoute = {
+  mode: "direct" | "global" | "tunnel" | "blocked";
+  address?: string;
+  tunnel_id?: number;
+  pool_node_id?: string;
+  capture: boolean;
+  error?: string;
+};
+export type TaskEgressIPResult = { ok: boolean; ip?: string; error?: string; error_code?: string };
+export type TaskEgressReport = {
+  task_id: number;
+  route: TaskEgressRoute;
+  probe_url: string;
+  checked_at?: string;
+  task?: TaskEgressIPResult;
+  direct?: TaskEgressIPResult;
+  same_ip?: boolean;
+};
 export type SessionHandoffs = { session_id: number; owner_task_id: number; task_ids: number[] };
 export type ReconScopeSuggestion = { id: number; task_id: number; network: string; sample_ips: string[]; hits: number; status: string };
 export type SessionFile = { id: number; path: string; content: string; content_base64: string; truncated: boolean };
@@ -55,6 +73,8 @@ function mutate<T>(path: string, scope: IntranetScope, body?: unknown, method = 
   return http<T>(scoped(path, scope), { method, signal, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 }
 export const intranetAPI = {
+  egress: (scope: IntranetScope, signal?: AbortSignal) => http<TaskEgressReport>(scoped("/intranet/egress", scope), { signal, cache: "no-store" }),
+  probeEgress: (scope: IntranetScope, compareDirect: boolean, signal?: AbortSignal) => mutate<TaskEgressReport>("/intranet/egress", scope, { compare_direct: compareDirect }, "POST", signal),
   sessions: (scope: IntranetScope, signal?: AbortSignal) => http<{ sessions: ShellSession[] }>(scoped("/sessions", scope), { signal }).then((r) => r.sessions ?? []),
   tunnels: (scope: IntranetScope, signal?: AbortSignal) => http<{ tunnels: IntranetTunnel[] }>(scoped("/tunnels", scope), { signal }).then((r) => r.tunnels ?? []),
   credentials: (scope: IntranetScope, signal?: AbortSignal) => http<{ credentials: IntranetCredential[] }>(scoped("/intranet/credentials", scope), { signal }).then((r) => r.credentials ?? []),
