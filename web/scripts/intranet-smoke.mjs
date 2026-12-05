@@ -177,11 +177,12 @@ try {
   await egress.getByTestId("task-egress-ip").filter({ hasText: "Synthetic task proxy unavailable" }).waitFor();
   assert.equal((await egress.getByTestId("task-egress-ip").innerText()).includes("192.0.2.10"), false, "a successful direct comparison never replaces a failed task result");
   egressFailed = false; sameEgressIP = false;
+  const beforeWorkbench = mutations.length;
   const row = page.getByTestId("intranet-shell-session").filter({ hasText: "#101" });
   await row.getByRole("button", { name: "Open workbench", exact: true }).click();
   const workbench = page.getByTestId("intranet-session-workbench");
   await workbench.waitFor();
-  assert.equal(mutations.length, 0, "opening a Shell workbench is passive");
+  assert.equal(mutations.length, beforeWorkbench, "opening a Shell workbench is passive");
   await workbench.getByLabel("Command", { exact: true }).fill("echo synthetic");
   await clickReply(workbench.getByRole("button", { name: "Execute", exact: true }), "/sessions/101/exec");
   await page.getByTestId("intranet-terminal-output").filter({ hasText: "Synthetic command output" }).waitFor();
