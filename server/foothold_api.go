@@ -33,6 +33,8 @@ func (s *Server) registerFootholdRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/tunnels/{id}/teardown", s.footholdTeardownTunnel)
 	mux.HandleFunc("GET /api/intranet/topology", s.intranetWorkspaceTopology)
 	mux.HandleFunc("GET /api/intranet/credentials", s.intranetWorkspaceCredentials)
+	mux.HandleFunc("GET /api/intranet/egress", s.intranetTaskEgress)
+	mux.HandleFunc("POST /api/intranet/egress", s.intranetTaskEgress)
 	mux.HandleFunc("GET /api/stage", s.stageList)
 	mux.HandleFunc("POST /api/stage", s.stageCreate)
 	mux.HandleFunc("DELETE /api/stage/{token}", s.stageDelete)

@@ -13,6 +13,7 @@ import { intranetAPI, type IntranetScope, type IntranetTunnel, type IntranetTopo
 import { setVisibleInterval } from "@/lib/polling";
 
 import { SessionWorkbench } from "./session-workbench";
+import { TaskEgress } from "./task-egress";
 import { CredentialInventory } from "./credential-inventory";
 import { ScopeSuggestions } from "./scope-suggestions";
 import { SessionHandoff, type HandoffTaskChoice } from "./session-handoff";
@@ -131,6 +132,7 @@ export function ManagedWorkspace({ scope, tab, setTab, tasks }: { scope: Intrane
   function host(ids: number[]) { setHostSessions(ids); setTab("sessions"); }
 
   return <div className="space-y-4" data-testid="intranet-managed-resources">
+    <TaskEgress scope={scope} />
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap gap-2 text-sm"><Badge variant="outline">{t("Shell sessions")}: {sessions.value.length}</Badge><Badge variant="outline">{t("Tunnels")}: {tunnels.value.length}</Badge><Badge variant="outline">{t("Credentials")}: {credentials.value.length}</Badge></div>
       <label className="flex items-center gap-2 text-xs">{t("Recon target OS")}<select aria-label={t("Recon target OS")} className="rounded-md border bg-background px-2 py-1" value={reconOS} disabled={!!busy} onChange={(event) => setReconOS(event.target.value)}><option value="">{t("Auto")}</option><option value="linux">Linux</option><option value="darwin">macOS</option><option value="windows">Windows</option></select></label>
@@ -161,7 +163,7 @@ export function ManagedWorkspace({ scope, tab, setTab, tasks }: { scope: Intrane
       </TabsContent>
       <TabsContent value="credentials">
         <Card><CardHeader><CardTitle>{t("Task credentials")}</CardTitle><CardDescription>{t("Recorded task accounts are masked here. Manage accounts in task details.")}</CardDescription></CardHeader><CardContent><ResourceError error={credentials.error} loading={credentials.loading} />
-          {!credentials.loading && !credentials.error && !credentials.value.length ? <Empty>{t("No credentials recorded for this task.")}</Empty> : <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>{t("Domain")}</TableHead><TableHead>{t("Username")}</TableHead><TableHead>{t("Password")}</TableHead><TableHead>{t("Source")}</TableHead><TableHead>{t("Note")}</TableHead></TableRow></TableHeader><TableBody>{credentials.value.map((credential) => <TableRow key={credential.id}><TableCell>{credential.domain}</TableCell><TableCell className="font-mono">{credential.username}</TableCell><TableCell className="font-mono">{credential.password || "—"}</TableCell><TableCell>{credential.source}</TableCell><TableCell className="max-w-64 whitespace-normal break-all">{credential.note || "—"}</TableCell></TableRow>)}</TableBody></Table></div>}
+          {!credentials.loading && !credentials.error && !credentials.value.length ? <Empty>{t("No credentials recorded for this task.")}</Empty> : <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>{t("Domain")}</TableHead><TableHead>{t("Username")}</TableHead><TableHead>{t("Password")}</TableHead><TableHead>{t("Source")}</TableHead><TableHead>{t("Note")}</TableHead></TableRow></TableHeader><TableBody>{credentials.value.map((credential) => <TableRow key={credential.id}><TableCell>{credential.domain}</TableCell><TableCell className="font-mono">{credential.username}</TableCell><TableCell className="font-mono">{credential.password ? t("stored, hidden") : t("No password recorded")}</TableCell><TableCell>{credential.source}</TableCell><TableCell className="max-w-64 whitespace-normal break-all">{credential.note || "—"}</TableCell></TableRow>)}</TableBody></Table></div>}
         </CardContent></Card>
         <CredentialInventory key={`${scope.taskId}:${scope.companyId ?? ""}`} scope={scope} />
       </TabsContent>

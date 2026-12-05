@@ -49,6 +49,10 @@ let scopeRows = [{ id: 81, task_id: 12, network: "10.20.0.0/24", sample_ips: ["1
 let releaseCommand;
 let delayCommand = false;
 let failNextRead = false;
+let egressFailed = false;
+let sameEgressIP = false;
+let delayEgress = false;
+let releaseEgress;
 await context.route("**/api/**", async (route) => {
   const request = route.request();
   const url = new URL(request.url());
@@ -93,7 +97,24 @@ await context.route("**/api/**", async (route) => {
   else if (/^\/tasks\/\d+\/pending-scope$/.test(path)) data = { items: scopeRows.filter((row) => String(row.task_id) === path.split("/")[2]) };
   else if (/^\/tasks\/\d+\/pending-scope\/\d+\/decide$/.test(path)) { scopeRows = scopeRows.filter((row) => String(row.id) !== path.split("/")[4]); data = { ok: true }; }
   else if (/^\/tasks\/\d+\/honeypot-signals$/.test(path)) data = { items: [], unassessed_services: 0, caveat: "Synthetic observations only" };
-  else if (path === "/intranet/credentials") data = { credentials: [{ id: 8, task_id: Number(query.task_id), domain: "synthetic.example", username: "synthetic-account", password: "sy***", source: "user", note: "Synthetic masked account" }] };
+  else if (path === "/intranet/egress") {
+    const taskID = Number(query.task_id);
+    const routeSnapshot = { mode: taskID === 99 ? "direct" : "global", address: taskID === 99 ? undefined : "http://proxy.example:8080", capture: false };
+    if (method === "POST" && delayEgress) await new Promise((done) => { releaseEgress = done; });
+    data = { task_id: taskID, route: routeSnapshot, probe_url: "https://api.ipify.org?format=json" };
+    if (method === "POST") {
+      data.checked_at = now;
+      data.task = egressFailed ? { ok: false, error: "Synthetic task proxy unavailable", error_code: "network" } : { ok: true, ip: sameEgressIP ? "192.0.2.10" : "198.51.100.20" };
+      if (input.compare_direct) {
+        data.direct = { ok: true, ip: "192.0.2.10" };
+        if (!egressFailed) data.same_ip = sameEgressIP;
+      }
+    }
+  }
+  else if (path === "/intranet/credentials") data = { credentials: [
+    { id: 8, task_id: Number(query.task_id), domain: "synthetic.example", username: "synthetic-account", password: "__masked__", source: "user", note: "Synthetic masked account" },
+    { id: 9, task_id: Number(query.task_id), domain: "synthetic.example", username: "synthetic-otp-account", password: "", source: "agent", note: "Synthetic passwordless account" },
+  ] };
   else if (path === "/intranet/topology") data = { nodes: [{ id: "platform", label: "ARTEX", kind: "platform", ip: "", session_ids: [], status: "alive" }, { id: "host", label: `host-${query.task_id}.example`, kind: "host", ip: "10.20.0.5", session_ids: query.task_id === "12" ? [101] : [202], status: "alive" }], edges: [{ source: "platform", target: "host", kind: "tunnel", tunnel_id: 301, status: "alive" }] };
   else if (/^\/sessions\/\d+\/exec$/.test(path)) {
     if (delayCommand) await new Promise((done) => { releaseCommand = done; });
@@ -109,7 +130,7 @@ await context.route("**/api/**", async (route) => {
   else if (path === "/tunnels/301/teardown") { tunnels = tunnels.map((row) => ({ ...row, state: "stopped" })); data = { state: "stopped" }; }
   else if (["/agents", "/settings"].includes(path)) data = {};
   else { unexpected.push({ path, method }); status = 404; data = { error: "Unexpected synthetic API request" }; }
-  if (["/sessions", "/tunnels", "/intranet/credentials", "/intranet/topology"].includes(path) || /^\/(sessions|tunnels)\/\d+/.test(path) || path.startsWith("/credential-inventory")) {
+  if (["/sessions", "/tunnels", "/intranet/credentials", "/intranet/topology", "/intranet/egress"].includes(path) || /^\/(sessions|tunnels)\/\d+/.test(path) || path.startsWith("/credential-inventory")) {
     assert.ok(query.task_id, `every managed-resource request is task scoped: ${path}`);
   }
   await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) }).catch(() => {});
@@ -138,11 +159,30 @@ try {
   await page.getByTestId("intranet-shell-session").filter({ hasText: "#101" }).waitFor();
   await page.waitForURL((url) => url.searchParams.get("task") === "12");
   assert.equal(mutations.length, 0, "opening the workspace does not execute, probe or deploy anything");
+  const egress = page.getByTestId("task-egress");
+  await egress.getByText("Global proxy / proxy pool", { exact: true }).waitFor();
+  await clickReply(egress.getByRole("button", { name: "Check outbound IP", exact: true }), "/intranet/egress");
+  await egress.getByTestId("task-egress-ip").filter({ hasText: "198.51.100.20" }).waitFor();
+  assert.equal(mutations.at(-1).input.compare_direct, false, "the default probe does not make a direct comparison request");
+  assert.equal((await egress.innerText()).includes("192.0.2.10"), false);
+  await egress.getByRole("checkbox").check();
+  await clickReply(egress.getByRole("button", { name: "Check outbound IP", exact: true }), "/intranet/egress");
+  await egress.getByText("192.0.2.10", { exact: true }).waitFor();
+  assert.equal(mutations.at(-1).input.compare_direct, true);
+  sameEgressIP = true;
+  await clickReply(egress.getByRole("button", { name: "Check outbound IP", exact: true }), "/intranet/egress");
+  await egress.getByRole("alert").filter({ hasText: "This alone cannot confirm a proxy bypass" }).waitFor();
+  egressFailed = true;
+  await clickReply(egress.getByRole("button", { name: "Check outbound IP", exact: true }), "/intranet/egress");
+  await egress.getByTestId("task-egress-ip").filter({ hasText: "Synthetic task proxy unavailable" }).waitFor();
+  assert.equal((await egress.getByTestId("task-egress-ip").innerText()).includes("192.0.2.10"), false, "a successful direct comparison never replaces a failed task result");
+  egressFailed = false; sameEgressIP = false;
+  const beforeWorkbench = mutations.length;
   const row = page.getByTestId("intranet-shell-session").filter({ hasText: "#101" });
   await row.getByRole("button", { name: "Open workbench", exact: true }).click();
   const workbench = page.getByTestId("intranet-session-workbench");
   await workbench.waitFor();
-  assert.equal(mutations.length, 0, "opening a Shell workbench is passive");
+  assert.equal(mutations.length, beforeWorkbench, "opening a Shell workbench is passive");
   await workbench.getByLabel("Command", { exact: true }).fill("echo synthetic");
   await clickReply(workbench.getByRole("button", { name: "Execute", exact: true }), "/sessions/101/exec");
   await page.getByTestId("intranet-terminal-output").filter({ hasText: "Synthetic command output" }).waitFor();
@@ -178,7 +218,9 @@ try {
   page.once("dialog", (dialog) => dialog.accept());
   await clickReply(teardown, "/tunnels/301/teardown");
   await page.getByRole("tab", { name: "Credentials", exact: true }).click();
-  await page.getByText("sy***", { exact: true }).waitFor();
+  await page.getByText("stored, hidden", { exact: true }).waitFor();
+  await page.getByText("No password recorded", { exact: true }).waitFor();
+  assert.equal((await page.getByTestId("intranet-managed-resources").innerText()).includes("__masked__"), false, "the API mask sentinel is not displayed as a password");
   const inventory = page.getByTestId("credential-inventory");
   const inventoryEditor = page.getByTestId("credential-inventory-editor");
   const inventoryRow = page.getByTestId("credential-inventory-row");
@@ -200,7 +242,13 @@ try {
   assert.deepEqual(mutations.slice(beforePlan).map((item) => item.path), ["/credential-inventory/reuse-plan"], "review suggestions never connect to a host or submit a credential");
   await inventory.getByRole("button", { name: "Add inventory entry", exact: true }).click();
   await inventoryEditor.getByLabel("Secret value", { exact: true }).fill("UNSAVED PREVIOUS TASK SECRET");
+  delayEgress = true;
+  await egress.getByRole("button", { name: "Check outbound IP", exact: true }).click();
+  await waitUntil(() => typeof releaseEgress === "function", "old task egress measurement is in flight");
   await chooseTask("99");
+  releaseEgress(); delayEgress = false;
+  await page.getByTestId("task-egress").getByRole("alert").filter({ hasText: "configured for direct access" }).waitFor();
+  assert.equal((await page.getByTestId("task-egress-ip").innerText()).includes("198.51.100.20"), false, "late measurements from another task are discarded");
   assert.equal(await inventoryEditor.count(), 0, "switching task discards an unsaved sensitive form");
   assert.equal(await inventoryRow.count(), 0, "another task never sees the previous inventory");
   await chooseTask("12");
@@ -276,6 +324,7 @@ try {
   throw error;
 } finally {
   if (releaseCommand) releaseCommand();
+  if (releaseEgress) releaseEgress();
   await writeFile(resolve(artifacts, "intranet-results.json"), JSON.stringify({ errors, unexpected, apiRequests: requests.length, mutations }, null, 2) + "\n");
   await browser.close();
   await new Promise((done) => server.close(done));

@@ -93,6 +93,8 @@ jobs:
           if [ -n "$files" ]; then printf 'gofmt required:\n%s\n' "$files"; exit 1; fi
           go build ./...
           go vet ./...
+      - name: Task outbound IP and route regressions
+        run: go test -race -count=1 -v ./server -run '^TestTaskEgress' -timeout=3m
       - name: Expert capability and binding regressions
         run: go test -count=1 -p 1 ./agent ./intercept ./server -run 'TaskAgentLLM|Expert|TaskChatContext|DomainToolsDeclareNoTarget|Trace.*Snapshot'
       - name: JSONB Unicode and side-question checkpoint regressions
