@@ -250,7 +250,11 @@ func TestSinkStripsAndMarks(t *testing.T) {
 	}
 	conn := &mproxy.ClientConn{}
 	conn.Id[0] = 1
-	f = flow(http.MethodConnect, "Basic YXJ0ZXgtcGFjZTphcnRleC1wYWNl", conn) // openai-pace:openai-pace
+	markerURL, _ := url.Parse(egress.MarkProxyURL("http://proxy.example"))
+	markerPassword, _ := markerURL.User.Password()
+	markerRequest := &http.Request{Header: make(http.Header)}
+	markerRequest.SetBasicAuth(markerURL.User.Username(), markerPassword)
+	f = flow(http.MethodConnect, markerRequest.Header.Get("Authorization"), conn)
 	s.Requestheaders(f)
 	if f.Request.Header.Get("Proxy-Authorization") != "" || markedCount(s) != 1 {
 		t.Fatalf("marker on CONNECT: header %q, marks %d", f.Request.Header.Get("Proxy-Authorization"), markedCount(s))

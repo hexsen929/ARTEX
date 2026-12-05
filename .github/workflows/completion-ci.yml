@@ -93,6 +93,8 @@ jobs:
           if [ -n "$files" ]; then printf 'gofmt required:\n%s\n' "$files"; exit 1; fi
           go build ./...
           go vet ./...
+      - name: Capability bundle hashes and proxy marker regressions
+        run: go test -count=1 ./server ./traffic -run '^(TestCapabilityBundle|TestSinkStripsAndMarks)'
       - name: Task outbound IP and route regressions
         run: go test -race -count=1 -v ./server -run '^TestTaskEgress' -timeout=3m
       - name: Expert capability and binding regressions
