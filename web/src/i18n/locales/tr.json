@@ -3552,5 +3552,16 @@
   "Human-machine interface: observes progress and turns human intent into hints or high-priority intents.": "İnsan-makine arayüzü: ilerlemeyi izler, kullanıcı niyetini ipuçlarına veya yüksek öncelikli amaçlara dönüştürür.",
   "Picks up one intent and executes it, writes discovered facts/vulnerabilities back to the knowledge graph, then stops.": "Bir amacı alıp yürütür, keşfedilen bilgileri ve açıkları bilgi grafiğine yazar, ardından durur.",
   "Platform operations assistant: manages tasks (create/view/pause/hint) and assets with tools, and can create/modify skills, custom tools, and MCP.": "Platform asistanı: araçlarla görevleri ve varlıkları yönetir; beceri, özel araç ve MCP oluşturabilir veya değiştirebilir.",
-  "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.": "Tek başına çalışan sızma testi ajanı: keşif, saldırı yüzeyi, derinlemesine istismar, doğrulama ve tamamlamayı kendi planlaması ve yürütmesiyle gerçekleştirir."
+  "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.": "Tek başına çalışan sızma testi ajanı: keşif, saldırı yüzeyi, derinlemesine istismar, doğrulama ve tamamlamayı kendi planlaması ve yürütmesiyle gerçekleştirir.",
+  "Task models": "Görev modelleri",
+  "Shared LLM chain": "Paylaşılan LLM zinciri",
+  "Current effective models": "Şu anda geçerli modeller",
+  "Could not load effective models": "Geçerli modeller yüklenemedi",
+  "Loading effective models": "Geçerli modeller yükleniyor",
+  "Unavailable model": "Model kullanılamıyor",
+  "Saved selections are shown here. Save edits below to apply them to future calls.": "Burada kayıtlı seçimler gösterilir. Sonraki çağrılara uygulamak için aşağıdaki değişiklikleri kaydedin.",
+  "Changing models does not rerun exhausted or paused intents.": "Model değiştirmek, sınırına ulaşmış veya duraklatılmış niyetleri yeniden çalıştırmaz.",
+  "Task role override": "Göreve özel rol seçimi",
+  "Environment configuration": "Ortam yapılandırması",
+  "Global active profile": "Genel etkin profil"
 }

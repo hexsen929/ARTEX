@@ -148,6 +148,9 @@ func (c *Compactor) maintain(ts *db.ExplorationStore) (round int64, uncompressed
 // minor folds the not-yet-covered eligible-cold set into new digest segments
 // (tiered append, §5). Existing digests are untouched.
 func (c *Compactor) minor(ctx context.Context, ts *db.ExplorationStore) {
+	if ctx.Err() != nil {
+		return
+	}
 	round, err := ts.RoundNo()
 	if err != nil {
 		return
@@ -181,6 +184,9 @@ func (c *Compactor) minor(ctx context.Context, ts *db.ExplorationStore) {
 		return // this batch has no ≥2 connected/shared-parent block — nothing to fold (§7)
 	}
 	for _, b := range blocks {
+		if ctx.Err() != nil {
+			return
+		}
 		c.foldBlock(ctx, ts, g, b, nodeByID, cvers, c.generationFor(b, nil))
 	}
 	// A minor may have pushed the segment count over M → merge in the same run.
@@ -195,6 +201,9 @@ func (c *Compactor) minor(ctx context.Context, ts *db.ExplorationStore) {
 // new/changed blocks are compressed afresh. This is where tiered fragments of one
 // direction merge and where "later became connected" blocks unify (§5.2).
 func (c *Compactor) major(ctx context.Context, ts *db.ExplorationStore) {
+	if ctx.Err() != nil {
+		return
+	}
 	round, err := ts.RoundNo()
 	if err != nil {
 		return
@@ -247,6 +256,9 @@ func (c *Compactor) major(ctx context.Context, ts *db.ExplorationStore) {
 		slog.Warn("[compaction] supersede failed", "exp", ts.ID(), "err", err)
 	}
 	for _, b := range toCreate {
+		if ctx.Err() != nil {
+			return
+		}
 		c.foldBlock(ctx, ts, g, b, nodeByID, cvers, c.generationFor(b, active))
 	}
 }
@@ -558,19 +570,36 @@ func (c *Compactor) compress(ctx context.Context, g *coldGraph, b block, nodeByI
 		Messages:  []llm.Message{llm.UserText(buildCompressionInput(g, b, nodeByID))},
 		MaxTokens: 1500,
 	}
-	msg, _, _, err := c.prov.Complete(ctx, req)
-	if err != nil && isThinkingBetweenToolsError(err) {
-		req.Thinking = "between_tools"
-		msg, _, _, err = c.prov.Complete(ctx, req)
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		msg, stop, usage, err := c.prov.Complete(ctx, req)
+		if err != nil && ctx.Err() == nil && req.Thinking != "between_tools" && isThinkingBetweenToolsError(err) {
+			req.Thinking = "between_tools"
+			msg, stop, usage, err = c.prov.Complete(ctx, req)
+		}
+		if err != nil {
+			return "", err
+		}
+		if body := strings.TrimSpace(msg.Text()); body != "" {
+			return body, nil
+		}
+		// Reasoning shares the output limit on many models. A short summary
+		// budget can therefore buy only thinking and no usable digest body.
+		// Retry this read-only request once with headroom, never using thinking
+		// as a summary or replaying a provider/authentication failure.
+		thinkingOnly := false
+		for _, content := range msg.Content {
+			thinkingOnly = thinkingOnly || content.Type == llm.BlockThinking && content.Thinking != ""
+		}
+		limited := stop == "max_tokens" || stop == "length" || usage.OutputTokens >= req.MaxTokens
+		if attempt == 0 && !IsRefusalStop(stop) && !isToolCallStopReason(stop) && (thinkingOnly || limited) {
+			req.MaxTokens = 8192
+			continue
+		}
+		return "", fmt.Errorf("empty body from model (stop=%q, output_tokens=%d, limit=%d)", stop, usage.OutputTokens, req.MaxTokens)
 	}
-	if err != nil {
-		return "", err
-	}
-	body := strings.TrimSpace(msg.Text())
-	if body == "" {
-		return "", fmt.Errorf("empty body from model")
-	}
-	return body, nil
 }
 
 // compressionSystem is the compactor's full system prompt: the §4 body prompt plus

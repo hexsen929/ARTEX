@@ -110,6 +110,15 @@ const agents = [
 ];
 const originalAgents = structuredClone(agents);
 const mutations = [];
+let resolutionFails = false;
+function resolveRole(key) {
+  const override = task.agent_llm_profiles?.[key];
+  const bound = agents.find((agent) => agent.key === key)?.llm_profile_id;
+  const id = override > 0 ? override : override == null && bound ? bound : task.active_llm_profile_id ?? 1;
+  const profile = profiles.find((item) => Number(item.id) === id);
+  const source = override > 0 ? "task_role" : override == null && bound ? "agent_binding" : task.llm_profile_ids.length ? "task_chain" : "global_profile";
+  return { profile_id: id, name: profile.name, model: profile.model, format: profile.format, source, available: true };
+}
 await context.route("**/api/**", async (route) => {
   const request = route.request();
   const path = new URL(request.url()).pathname.replace(/^\/api/, "");
@@ -119,6 +128,10 @@ await context.route("**/api/**", async (route) => {
   if (path === "/health") data = { ok: true, version: "2.4.34-synthetic", isolation: { mode: "degraded", reason: "Synthetic fixture" } };
   else if (path === "/tasks") data = { tasks: [task], active: "" };
   else if (path === "/tasks/12") data = task;
+  else if (path === "/tasks/12/llm/resolution") {
+    if (resolutionFails) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Synthetic unavailable resolution" }) });
+    data = Object.fromEntries(["worker", "planner", "mainagent"].map((key) => [key, resolveRole(key)]));
+  }
   else if (path === "/tasks/12/llm" && method === "PUT") {
     task = { ...task, ...request.postDataJSON() };
     data = { ...task, reopened_intents: 0 };
@@ -159,10 +172,13 @@ try {
   await page.screenshot({ path: resolve(artifacts, "role-llm-agents-zh.png"), fullPage: true });
   await page.goto(origin + "/function/tasks/detail/?id=12&tab=credentials");
   await openModels();
+  await page.getByTestId("task-effective-model-worker").getByText("model-3", { exact: true }).waitFor();
+  await page.getByTestId("task-effective-model-planner").getByText("model-1", { exact: true }).waitFor();
   assert.equal(await page.locator("#task-agent-llm-mainagent").innerText(), "Synthetic profile 3 · model-3");
   await choose("worker", "Synthetic profile 2 · model-2");
   await choose("planner", tr("Use task LLM chain"));
   await choose("mainagent", "Synthetic profile 1 · model-1");
+  assert.ok((await page.getByTestId("task-effective-model-worker").innerText()).includes("model-3"), "unsaved edits never masquerade as effective selections");
   const saved = page.waitForResponse((r) => r.url().endsWith("/api/tasks/12/llm") && r.request().method() === "PUT");
   await page.getByRole("button", { name: tr("Save"), exact: true }).click();
   await saved;
@@ -170,6 +186,7 @@ try {
   assert.deepEqual(agents, originalAgents, "task changes preserve global Agent bindings");
   await page.reload();
   await openModels();
+  await page.getByTestId("task-effective-model-worker").getByText("model-2", { exact: true }).waitFor();
   assert.equal(await page.locator("#task-agent-llm-worker").innerText(), "Synthetic profile 2 · model-2");
   await choose("worker", tr("Use task LLM chain"));
   await page.getByText(tr("Worker uses a fixed model, which overrides rotation. Select Use task LLM chain for Worker in this task to use these profiles."), { exact: true }).waitFor({ state: "hidden" });
@@ -210,8 +227,24 @@ try {
   await reset;
   assert.deepEqual(mutations.at(-1).body.agent_llm_profiles, {});
   assert.equal(mutations.length, 2, "only explicit save actions write");
+  // Empty common chain plus fixed role models must not label the whole task
+  // as following a default model. The saved server resolution remains visible.
+  task = { ...task, llm_profile_ids: [], active_llm_profile_id: undefined, llm_rotate: false, agent_llm_profiles: { worker: 2, planner: 3, mainagent: 1 } };
+  await page.reload();
+  const modelsButton = page.getByRole("button", { name: tr("View or switch the task LLM config"), exact: true });
+  assert.ok((await modelsButton.innerText()).includes(tr("Task models")));
+  await openModels();
+  await page.getByTestId("task-effective-model-planner").getByText("model-3", { exact: true }).waitFor();
+  await page.getByText(tr("Changing models does not rerun exhausted or paused intents."), { exact: true }).waitFor();
+  await page.screenshot({ path: resolve(artifacts, "role-llm-effective-models.png"), fullPage: true });
+  resolutionFails = true;
+  await page.reload();
+  await openModels();
+  await page.getByText(tr("Could not load effective models"), { exact: true }).waitFor();
+  assert.equal(await page.getByTestId("task-effective-model-planner").count(), 0, "failed resolution does not show stale selections");
+  assert.equal(mutations.length, 2, "viewing effective models is read-only");
   assert.deepEqual(errors, []);
-  await writeFile(resolve(artifacts, "role-llm-verification.json"), JSON.stringify({ passed: true, checks: ["Chinese built-in labels and descriptions", "custom text preserved", "independent task role model save and reload", "Agent binding isolation", "task chain bypass and rotation warning", "cancel discards draft", "reset to Agent defaults", "360px and desktop layout"], mutations, page_errors: errors }, null, 2));
+  await writeFile(resolve(artifacts, "role-llm-verification.json"), JSON.stringify({ passed: true, checks: ["Chinese built-in labels and descriptions", "custom text preserved", "independent task role model save and reload", "Agent binding isolation", "task chain bypass and rotation warning", "cancel discards draft", "reset to Agent defaults", "360px and desktop layout", "saved effective role models with empty common chain", "unsaved draft isolation", "resolution failure clears stale models", "viewing resolution performs no writes"], mutations, page_errors: errors }, null, 2));
 } finally {
   await context.close();
   await browser.close();

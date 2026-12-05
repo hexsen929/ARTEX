@@ -3552,5 +3552,16 @@
   "Human-machine interface: observes progress and turns human intent into hints or high-priority intents.": "Giao diện người-máy: theo dõi tiến độ và chuyển ý định của người dùng thành gợi ý hoặc ý định ưu tiên cao.",
   "Picks up one intent and executes it, writes discovered facts/vulnerabilities back to the knowledge graph, then stops.": "Nhận và thực hiện một ý định, ghi sự kiện và lỗ hổng tìm được vào đồ thị tri thức rồi dừng.",
   "Platform operations assistant: manages tasks (create/view/pause/hint) and assets with tools, and can create/modify skills, custom tools, and MCP.": "Trợ lý vận hành nền tảng: dùng công cụ quản lý tác vụ và tài sản; có thể tạo hoặc sửa kỹ năng, công cụ tùy chỉnh và MCP.",
-  "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.": "Tác tử kiểm thử xâm nhập độc lập: tự lập kế hoạch và thực hiện toàn bộ quy trình từ trinh sát, bề mặt tấn công, khai thác sâu, xác minh đến tổng kết."
+  "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.": "Tác tử kiểm thử xâm nhập độc lập: tự lập kế hoạch và thực hiện toàn bộ quy trình từ trinh sát, bề mặt tấn công, khai thác sâu, xác minh đến tổng kết.",
+  "Task models": "Mô hình cho tác vụ",
+  "Shared LLM chain": "Chuỗi LLM dùng chung",
+  "Current effective models": "Các mô hình đang có hiệu lực",
+  "Could not load effective models": "Không thể tải các mô hình đang có hiệu lực",
+  "Loading effective models": "Đang tải các mô hình đang có hiệu lực",
+  "Unavailable model": "Mô hình không khả dụng",
+  "Saved selections are shown here. Save edits below to apply them to future calls.": "Các lựa chọn đã lưu được hiển thị ở đây. Lưu thay đổi bên dưới để áp dụng cho những lần gọi tiếp theo.",
+  "Changing models does not rerun exhausted or paused intents.": "Đổi mô hình không tự chạy lại các ý định đã hết lượt hoặc bị tạm dừng.",
+  "Task role override": "Cấu hình vai trò riêng cho tác vụ",
+  "Environment configuration": "Cấu hình môi trường",
+  "Global active profile": "Cấu hình đang hoạt động toàn cục"
 }

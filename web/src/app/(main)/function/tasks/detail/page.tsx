@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { StatusBadge } from "@/components/status-badge";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
 import { TaskAgentLLMProfilesControl } from "@/components/task-agent-llm-profiles";
+import { TaskEffectiveModels } from "@/components/task-effective-models";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -100,14 +101,14 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   if (exhausted) activeID = "";
   if (task.active_llm_profile_id) activeID = String(task.active_llm_profile_id);
   const activeProfile = profiles.find((profile) => profile.id === activeID);
-  const currentLabel = exhausted
+  const chainLabel = exhausted
     ? t("Configuration chain exhausted")
     : task.llm_rotate
       ? t("Worker rotation ({count})", { count: chain.length })
       : (activeProfile?.name ?? (activeID ? t("Config #{id}", { id: activeID }) : t("Follow default config")));
   const activeIndex = chain.indexOf(activeID);
   const backupCount = activeIndex >= 0 ? Math.max(0, chain.length - activeIndex - 1) : 0;
-  const currentTitle = [currentLabel, activeProfile?.model, backupCount > 0 ? t("{count} backups", { count: backupCount }) : ""]
+  const currentTitle = [t("Shared LLM chain"), chainLabel, activeProfile?.model, backupCount > 0 ? t("{count} backups", { count: backupCount }) : ""]
     .filter(Boolean)
     .join(" · ");
   let editorDescription = t(
@@ -174,17 +175,20 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
           title={currentTitle}
         >
           <BrainIcon data-icon="inline-start" />
-          <span className="hidden max-w-36 truncate lg:inline">{currentLabel}</span>
-          {!task.llm_rotate && backupCount > 0 && <span className="hidden text-muted-foreground xl:inline">+{backupCount}</span>}
+          <span className="hidden max-w-36 truncate lg:inline">{t("Task models")}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent ref={popoverContentRef} align="start" className="max-h-[min(48rem,calc(100dvh-6rem))] w-[min(28rem,calc(100vw-2rem))] gap-4 overflow-y-auto p-4">
         <PopoverHeader>
           <PopoverTitle>
-            {task.llm_rotate ? t("Task LLM config chain · Worker rotation on") : t("Task LLM config chain")}
+            {t("Task models")}
           </PopoverTitle>
           <PopoverDescription>{editorDescription}</PopoverDescription>
         </PopoverHeader>
+
+        {open && <TaskEffectiveModels taskId={task.id} />}
+
+        <p className="font-medium text-sm">{task.llm_rotate ? t("Task LLM config chain · Worker rotation on") : t("Shared LLM chain")}</p>
 
         {exhausted && (
           <Alert variant="destructive">
@@ -212,6 +216,8 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
         />
 
         <TaskAgentLLMProfilesControl profiles={profiles} value={agentProfiles} onChange={setAgentProfiles} disabled={saving} />
+
+        <p className="text-muted-foreground text-xs">{t("Changing models does not rerun exhausted or paused intents.")}</p>
 
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>

@@ -3552,5 +3552,16 @@
   "Human-machine interface: observes progress and turns human intent into hints or high-priority intents.": "人机交互入口：观察进度，将用户意图转化为提示或高优先级执行意图。",
   "Picks up one intent and executes it, writes discovered facts/vulnerabilities back to the knowledge graph, then stops.": "领取并执行一个意图，将发现的事实和漏洞写回知识图谱，然后结束本次执行。",
   "Platform operations assistant: manages tasks (create/view/pause/hint) and assets with tools, and can create/modify skills, custom tools, and MCP.": "平台操作助手：通过工具管理任务和资产，也能创建或修改技能、自定义工具和 MCP。",
-  "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.": "独立渗透测试智能体：自主完成从侦察、攻击面分析、深入利用、验证到收尾的全流程，并自行规划、执行和对抗验证。"
+  "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.": "独立渗透测试智能体：自主完成从侦察、攻击面分析、深入利用、验证到收尾的全流程，并自行规划、执行和对抗验证。",
+  "Task models": "任务模型",
+  "Shared LLM chain": "共用 LLM 配置链",
+  "Current effective models": "当前生效的模型",
+  "Could not load effective models": "无法读取当前生效的模型",
+  "Loading effective models": "正在读取当前生效的模型",
+  "Unavailable model": "模型不可用",
+  "Saved selections are shown here. Save edits below to apply them to future calls.": "此处显示已保存的配置。下方修改保存后用于后续调用。",
+  "Changing models does not rerun exhausted or paused intents.": "更换模型不会自动重跑已耗尽或暂停的执行意图。",
+  "Task role override": "本任务角色配置",
+  "Environment configuration": "环境配置",
+  "Global active profile": "全局当前配置"
 }
