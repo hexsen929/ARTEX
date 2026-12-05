@@ -12,19 +12,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
 )
 
 // Real packages and Chromium are installed only in the dedicated Actions job.
 // The ordinary suite uses the synthetic bridge fixtures and skips this test.
 func TestSharedBrowserMCPPackagesSmoke(t *testing.T) {
-	root := os.Getenv("ARTEX_BROWSER_MCP_SMOKE_DIR")
+	root := os.Getenv("OPENAI_BROWSER_MCP_SMOKE_DIR")
 	if root == "" {
-		t.Skip("set ARTEX_BROWSER_MCP_SMOKE_DIR in the browser MCP smoke Actions job")
+		t.Skip("set OPENAI_BROWSER_MCP_SMOKE_DIR in the browser MCP smoke Actions job")
 	}
-	executable := os.Getenv("ARTEX_BROWSER_EXECUTABLE")
+	executable := os.Getenv("OPENAI_BROWSER_EXECUTABLE")
 	if executable == "" {
 		t.Fatal("the smoke job must provide its disposable Chromium executable")
 	}
@@ -33,7 +33,7 @@ func TestSharedBrowserMCPPackagesSmoke(t *testing.T) {
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Logf("fixture HTTP request %s", r.URL.String())
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, "<!doctype html><title>ARTEX synthetic shared browser fixture</title><p id=fixture>Shared browser fixture</p>")
+		fmt.Fprint(w, "<!doctype html><title>OpenAI synthetic shared browser fixture</title><p id=fixture>Shared browser fixture</p>")
 	}))
 	defer page.Close()
 	config := filepath.Join(t.TempDir(), "cloak.json")

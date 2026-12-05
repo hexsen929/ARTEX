@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/Autumn-27/artex/session"
+	"github.com/hexsen929/openai/session"
 )
 
 func (m *Manager) preparePlanContext(ctx context.Context, p *Plan) (context.Context, error) {

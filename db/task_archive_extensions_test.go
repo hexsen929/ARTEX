@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/honeydetect"
+	"github.com/hexsen929/openai/honeydetect"
 )
 
 func TestTaskArchiveExtensionCompatibilityAndManifestValidation(t *testing.T) {

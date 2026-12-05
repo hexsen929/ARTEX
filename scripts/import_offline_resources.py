@@ -16,7 +16,7 @@ def stage(archive,output,expected):
     if expected and digest!=expected: raise ValueError('archive SHA-256 mismatch')
     output.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     if output.exists() or output.is_symlink(): raise ValueError('output directory already exists; refusing overwrite')
-    work=Path(tempfile.mkdtemp(prefix='.artex-offline-',dir=output.parent));work.chmod(0o700)
+    work=Path(tempfile.mkdtemp(prefix='.openai-offline-',dir=output.parent));work.chmod(0o700)
     try: _stage(archive,work,digest,output)
     except BaseException:
         shutil.rmtree(work,ignore_errors=True)

@@ -22,12 +22,12 @@ func TestLocalManifestPrecedenceAndHashChecks(t *testing.T) {
 	if err := os.WriteFile(local, []byte(`{"tools":[]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ARTEX_TOOLS_MANIFEST", "")
+	t.Setenv("OPENAI_TOOLS_MANIFEST", "")
 	if got := ManifestPathForData(data); got != local {
 		t.Fatal(got)
 	}
 	override := filepath.Join(data, "override.json")
-	t.Setenv("ARTEX_TOOLS_MANIFEST", override)
+	t.Setenv("OPENAI_TOOLS_MANIFEST", override)
 	if got := ManifestPathForData(data); got != override {
 		t.Fatal(got)
 	}

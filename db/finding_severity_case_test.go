@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/Autumn-27/artex/notify"
+	"github.com/hexsen929/openai/notify"
 )
 
 // A model can write the severity of report_finding as "High" or " critical ".

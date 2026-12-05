@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/references"
+	"github.com/hexsen929/openai/references"
 )
 
 func TestReferenceTextLiteralDocumentIsReadOnly(t *testing.T) {

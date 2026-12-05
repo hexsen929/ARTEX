@@ -69,7 +69,7 @@ func New(ctx context.Context, root string, apply func(string) error, store func(
 	m := &Manager{ctx: child, cancel: cancel, done: make(chan struct{}), root: root, config: DefaultConfig(), health: map[string]Health{}, apply: apply, store: store, denyEndpoint: "http://" + listener.Addr().String()}
 	m.deny = &http.Server{ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 3 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Connection", "close")
-		http.Error(w, "ARTEX proxy pool unavailable; outbound request blocked", http.StatusServiceUnavailable)
+		http.Error(w, "OpenAI proxy pool unavailable; outbound request blocked", http.StatusServiceUnavailable)
 	})}
 	go func() { _ = m.deny.Serve(listener) }()
 	go m.loop()

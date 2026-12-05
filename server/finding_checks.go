@@ -12,11 +12,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/agent/chainskel"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/agent/chainskel"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/intercept"
 )
 
 // settingFindingVerifyMode 是验证管线的 per-phase 开关:auto(默认,外网阶段

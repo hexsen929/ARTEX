@@ -82,7 +82,7 @@ function Topology({ data, onHost }: { data: IntranetTopology; onHost: (ids: numb
           return <g key={node.id} role="button" tabIndex={0} aria-label={t("View host {host}", { host: node.label })} onClick={activate} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } }} className="cursor-pointer outline-none focus-visible:opacity-70">
             <rect x={position.x - 90} y={position.y - 24} width={180} height={48} rx={8} className={selected === node.id ? "fill-primary/15 stroke-primary" : "fill-card stroke-border"} strokeWidth={selected === node.id ? 2 : 1} />
             <text x={position.x} y={position.y - 2} textAnchor="middle" className="fill-foreground text-[12px]">{node.label.length > 24 ? `${node.label.slice(0, 23)}…` : node.label}</text>
-            <text x={position.x} y={position.y + 14} textAnchor="middle" className="fill-muted-foreground text-[10px]">{node.kind === "platform" ? t("ARTEX platform") : `${node.ip || node.kind} · ${(node.session_ids ?? []).length} ${t("Shell sessions")}`}</text>
+            <text x={position.x} y={position.y + 14} textAnchor="middle" className="fill-muted-foreground text-[10px]">{node.kind === "platform" ? t("OpenAI platform") : `${node.ip || node.kind} · ${(node.session_ids ?? []).length} ${t("Shell sessions")}`}</text>
           </g>;
         })}
       </svg>

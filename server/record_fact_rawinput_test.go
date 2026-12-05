@@ -9,8 +9,8 @@ import (
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
 )
 
 // acceptsRawInput is the assertion norma's harness makes before its schema

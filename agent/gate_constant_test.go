@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 )
 
 func TestGateConstantDetectionAndIntentGuard(t *testing.T) {
@@ -174,8 +174,8 @@ func TestGateConstantExcludesTransient429And5xxAndErrors(t *testing.T) {
 
 func TestGateConstantCTFGoalAutoEnablesStrictWithoutEnv(t *testing.T) {
 	ResetGateConstantStrictMode()
-	t.Setenv("ARTEX_CTF_STRICT", "")
-	t.Setenv("ARTEX_GATE_CONSTANT_STRICT", "")
+	t.Setenv("OPENAI_CTF_STRICT", "")
+	t.Setenv("OPENAI_GATE_CONSTANT_STRICT", "")
 
 	d := testDB(t)
 	t.Cleanup(func() { _ = d.Close() })

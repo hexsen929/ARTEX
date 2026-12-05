@@ -17,7 +17,7 @@ import (
 // webhook delivery, so a configured URL cannot silently reach loopback,
 // link-local or the cloud metadata endpoint. A local MCP server is a legitimate
 // setup, hence the explicit opt-out rather than a hardcoded allowance.
-const AllowLocalTargetsEnv = "ARTEX_MCP_ALLOW_LOCAL"
+const AllowLocalTargetsEnv = "OPENAI_MCP_ALLOW_LOCAL"
 
 func allowLocalTargets() bool {
 	v := strings.TrimSpace(os.Getenv(AllowLocalTargetsEnv))

@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Autumn-27/artex/traffic/rewrite"
+	"github.com/hexsen929/openai/traffic/rewrite"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
 )
 
@@ -422,7 +422,7 @@ func engineRequest(r *mproxy.Request) rewrite.Request {
 	return rewrite.Request{Method: r.Method, URL: r.URL, Header: r.Header, Body: r.Body}
 }
 
-// takeReplayNonce removes every occurrence of X-ARTEX-Replay-Nonce from h
+// takeReplayNonce removes every occurrence of X-OpenAI-Replay-Nonce from h
 // unconditionally and returns its value only when exactly one header value was
 // present.
 func takeReplayNonce(h http.Header) (nonce string, present bool) {

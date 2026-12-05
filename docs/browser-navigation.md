@@ -40,12 +40,12 @@ NEXT_PUBLIC_MOCK=1 npm run dev -- --hostname 127.0.0.1 --port 18791
 In another terminal:
 
 ```sh
-ARTEX_TEST_URL=http://127.0.0.1:18791 python3 web/scripts/navigation-browser.py
+OPENAI_TEST_URL=http://127.0.0.1:18791 python3 web/scripts/navigation-browser.py
 ```
 
 The browser script uses the existing demo fixtures, emits a JSON result and a
 screenshot alongside the script, and exits unsuccessfully if a case fails. It
 covers back, forward, refresh, repeated tab selection, invalid tabs, task → finding
 → contextual return, chat selection/draft, record inspectors, and workspace
-directories. `ARTEX_TEST_FILTER` selects cases whose names contain the given text.
+directories. `OPENAI_TEST_FILTER` selects cases whose names contain the given text.
 Use this script against the mock frontend, not a production dataset.

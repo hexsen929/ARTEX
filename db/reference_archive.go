@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/Autumn-27/artex/docrefs"
+	"github.com/hexsen929/openai/docrefs"
 )
 
 func restoreReferenceArchive(tx *sql.Tx, snapshot *TaskArchiveSnapshot) error {

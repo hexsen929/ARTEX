@@ -1,4 +1,4 @@
-// artex-reference-text previews one local reference document as plain text.
+// openai-reference-text previews one local reference document as plain text.
 // It has no database, model, network, or external-program integration.
 package main
 
@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/references"
+	"github.com/hexsen929/openai/references"
 )
 
 const extractionTimeout = 10 * time.Second
@@ -25,10 +25,10 @@ func main() {
 // run returns 2 for usage errors and 1 for an unreadable or invalid document or
 // failed output. The complete extraction is validated before any text is written.
 func run(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("artex-reference-text", flag.ContinueOnError)
+	flags := flag.NewFlagSet("openai-reference-text", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: artex-reference-text [--] FILE")
+		fmt.Fprintln(stderr, "Usage: openai-reference-text [--] FILE")
 		fmt.Fprintln(stderr, "Preview a regular local TXT, Markdown, CSV, JSON, YAML, or DOCX file.")
 		fmt.Fprintf(stderr, "Input limit: %d bytes; extracted text limit: %d bytes. PDF is unsupported.\n", references.MaxUpload, references.MaxText)
 		fmt.Fprintln(stderr, "Writes plain text to stdout. Does not edit the input or execute document content.")
@@ -47,14 +47,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	text, err := extractFile(ctx, flags.Arg(0))
 	if err != nil {
-		fmt.Fprintf(stderr, "artex-reference-text: %v\n", err)
+		fmt.Fprintf(stderr, "openai-reference-text: %v\n", err)
 		return 1
 	}
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
 	if _, err := io.WriteString(stdout, text); err != nil {
-		fmt.Fprintf(stderr, "artex-reference-text: write output: %v\n", err)
+		fmt.Fprintf(stderr, "openai-reference-text: write output: %v\n", err)
 		return 1
 	}
 	return 0

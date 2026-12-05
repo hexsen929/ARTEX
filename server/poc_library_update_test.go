@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/kb"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/kb"
 )
 
 func TestPOCLibraryExplicitUpdateRequiresCurrentVersionAndKnownFields(t *testing.T) {

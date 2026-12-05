@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/hexsen929/openai/intercept"
 )
 
 func TestEngineStatefulGuardFlagAndPlannerContext(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/docrefs"
+	"github.com/hexsen929/openai/docrefs"
 )
 
 var referenceIndexSlots = make(chan struct{}, 2)

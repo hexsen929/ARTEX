@@ -14,7 +14,7 @@ func (fn channelRoundTripper) RoundTrip(r *http.Request) (*http.Response, error)
 
 func TestUpdateChannelUsesMaintainedFork(t *testing.T) {
 	c := &http.Client{Transport: channelRoundTripper(func(r *http.Request) (*http.Response, error) {
-		if r.URL.String() != "https://api.github.com/repos/hexsen929/ARTEX/releases/latest" {
+		if r.URL.String() != "https://api.github.com/repositories/1411526087/releases/latest" {
 			t.Fatalf("update request used another distribution channel: %s", r.URL)
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header),

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
 )
 
 func TestIndependentCheckHTTPConversationSnapshotAndResult(t *testing.T) {

@@ -3,7 +3,7 @@ package server
 import (
 	"strings"
 
-	"github.com/Autumn-27/artex/agent"
+	"github.com/hexsen929/openai/agent"
 )
 
 func sameLLMCredentialRoute(cfg agent.Config, provider, baseURL, proxy string) bool {

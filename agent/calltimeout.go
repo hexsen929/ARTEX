@@ -20,13 +20,13 @@ const defaultCallTimeoutSeconds = 600
 // Zero explicitly disables the limit; malformed and overflowing values use the
 // default instead of silently constructing an already-expired duration.
 func callTimeoutFromEnv() time.Duration {
-	raw := strings.TrimSpace(os.Getenv("ARTEX_LLM_CALL_TIMEOUT"))
+	raw := strings.TrimSpace(os.Getenv("OPENAI_LLM_CALL_TIMEOUT"))
 	if raw == "" {
 		return defaultCallTimeoutSeconds * time.Second
 	}
 	seconds, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || seconds < 0 || seconds > int64((1<<63-1)/time.Second) {
-		slog.Warn("[llm-call] invalid ARTEX_LLM_CALL_TIMEOUT; using default", "seconds", raw, "default", defaultCallTimeoutSeconds)
+		slog.Warn("[llm-call] invalid OPENAI_LLM_CALL_TIMEOUT; using default", "seconds", raw, "default", defaultCallTimeoutSeconds)
 		return defaultCallTimeoutSeconds * time.Second
 	}
 	return time.Duration(seconds) * time.Second

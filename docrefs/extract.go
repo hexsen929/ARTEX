@@ -6,7 +6,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/Autumn-27/artex/references"
+	"github.com/hexsen929/openai/references"
 )
 
 var ErrPDFUnavailable = errors.New("PDF extraction requires the configured Poppler converter")

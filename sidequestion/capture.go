@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/Autumn-27/artex/memcontext"
+	"github.com/hexsen929/openai/memcontext"
 	"iter"
 	"strings"
 	"sync"

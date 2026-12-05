@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/google/uuid"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
 )
 
 // sharedBrowserToolNote is appended to the description of every browser MCP tool
@@ -47,7 +47,7 @@ func browserMCPProxy(args []string, env map[string]string) (proxy string, caCert
 // sharedBrowserMCPArgs rewrites the browser MCP's arguments to drive the shared
 // browser: launch options that no longer apply (headless, isolated profile, proxy,
 // a browser binary or profile of its own) are dropped, and --cdp-endpoint is set
-// to ARTEX's per-run authenticated CDP proxy endpoint.
+// to OpenAI's per-run authenticated CDP proxy endpoint.
 func sharedBrowserMCPArgs(args []string, endpoint string) []string {
 	withValue := map[string]bool{
 		"--proxy-server": true, "--proxy-bypass": true, "--user-data-dir": true, "--cdp-endpoint": true,
@@ -133,7 +133,7 @@ type sharedBrowserTool struct {
 
 func newSharedBrowserTool(core actool.CoreTool, b *sharedBrowser, m *db.MCPServer, holder, label string) *sharedBrowserTool {
 	return &sharedBrowserTool{CoreTool: core, b: b, holder: holder, label: label,
-		adapter: browserMCPAdapter(m), endpoint: jsonStrMap(m.Env)["ARTEX_SHARED_BROWSER_CDP_ENDPOINT"]}
+		adapter: browserMCPAdapter(m), endpoint: jsonStrMap(m.Env)["OPENAI_SHARED_BROWSER_CDP_ENDPOINT"]}
 }
 
 func (t *sharedBrowserTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {

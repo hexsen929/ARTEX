@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/llmpool"
-	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/llmpool"
+	"github.com/hexsen929/openai/llmrec"
 )
 
 type taskAgentBundle struct {

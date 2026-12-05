@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/tunnel"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/tunnel"
 )
 
 // Workspace requests carry an explicit task. The optional company is an
@@ -179,7 +179,7 @@ type workspaceTopologyEdge struct {
 }
 
 func assembleWorkspaceTopology(sessions []*db.SessionRecord, tunnels []*db.TunnelRecord) ([]workspaceTopologyNode, []workspaceTopologyEdge) {
-	nodes := map[string]*workspaceTopologyNode{"platform": {ID: "platform", Label: "ARTEX", Kind: "platform", SessionIDs: []int64{}, Status: "local"}}
+	nodes := map[string]*workspaceTopologyNode{"platform": {ID: "platform", Label: "OpenAI", Kind: "platform", SessionIDs: []int64{}, Status: "local"}}
 	edges := []workspaceTopologyEdge{}
 	sessionNodes := map[int64]string{}
 	for _, rec := range sessions {

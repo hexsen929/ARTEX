@@ -1,6 +1,6 @@
-# Install ARTEX
+# Install OpenAI
 
-ARTEX is self-hosted. The supported setup is Docker Compose, which starts ARTEX and PostgreSQL
+OpenAI is self-hosted. The supported setup is Docker Compose, which starts OpenAI and PostgreSQL
 together. You need an LLM API key for exploration, but the console starts without one and you can
 add it later in the UI.
 
@@ -23,8 +23,8 @@ add it later in the UI.
 ## Option 1: one-click script, recommended
 
 ```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
+git clone "$(gh api repositories/1411526087 --jq .clone_url)" openai
+cd openai
 ./install.sh
 ```
 
@@ -35,17 +35,17 @@ Open <http://localhost:8787>. On the first visit, `/setup` asks for the one-time
 at startup:
 
 ```bash
-docker compose logs artex | grep "Setup token"
+docker compose logs openai | grep "Setup token"
 ```
 
 ## Option 2: Docker Compose manual
 
 ```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
+git clone "$(gh api repositories/1411526087 --jq .clone_url)" openai
+cd openai
 cp .env.example .env            # set POSTGRES_PASSWORD, optionally an LLM key
 docker compose up -d --build
-docker compose logs artex | grep "Setup token"
+docker compose logs openai | grep "Setup token"
 ```
 
 Open <http://localhost:8787>, paste the setup token, then choose the console password.
@@ -54,7 +54,7 @@ Check the stack:
 
 ```bash
 docker compose ps
-docker compose port artex 8787
+docker compose port openai 8787
 curl -sS http://127.0.0.1:8787/api/health
 ```
 
@@ -64,13 +64,13 @@ curl -sS http://127.0.0.1:8787/api/health
 ### Docker Desktop on Windows and macOS
 
 Docker Desktop serves host bind mounts in a way that defeats the agent isolation self-test, so the
-`artex` container can restart in a loop with `self-test failed`. Layer the named-volume file:
+`openai` container can restart in a loop with `self-test failed`. Layer the named-volume file:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d --build
 ```
 
-Use the same `-f` pair for later commands (`logs`, `up -d artex`, `down`). Docker Engine inside WSL2
+Use the same `-f` pair for later commands (`logs`, `up -d openai`, `down`). Docker Engine inside WSL2
 with the repository under `/mnt/c` has the same problem: use the overlay or move the checkout to the
 WSL2 native filesystem. See the README section
 [Docker Desktop on Windows and macOS](README.md#docker-desktop-on-windows-and-macos) for the
@@ -78,7 +78,7 @@ migration of an existing `keys` and `data` directory.
 
 ### Access from another machine
 
-The console binds `127.0.0.1` by default. To reach it from Windows when ARTEX runs in WSL, from a
+The console binds `127.0.0.1` by default. To reach it from Windows when OpenAI runs in WSL, from a
 remote server, or from another host, either keep the loopback binding and use a tunnel:
 
 ```bash
@@ -89,11 +89,11 @@ then open <http://localhost:8787> on your machine, or expose it deliberately:
 
 ```bash
 # .env
-ARTEX_BIND_ADDR=0.0.0.0
+OPENAI_BIND_ADDR=0.0.0.0
 ```
 
 ```bash
-docker compose up -d artex
+docker compose up -d openai
 ```
 
 Only expose it behind a firewall or a reverse proxy. The setup token protects the first-run claim,
@@ -104,22 +104,22 @@ not the console afterwards.
 - Prebuilt binaries and release archives: see [Installation](README.md#installation) options 3 and 5.
 - Build the binary from source: see option 4 in the same section.
 - Prebuilt GHCR images: the image is published from the next tagged release. Until then,
-  `docker-compose.ghcr.yml` and `docker pull ghcr.io/baarai/artex` return `denied`; use the checkout
+  `docker-compose.ghcr.yml` and `docker pull ghcr.io/hexsen929/openai` return `denied`; use the checkout
   build above.
 
 ## Troubleshooting
 
 ### `http://localhost:8787` does not answer
 
-1. `docker compose ps` must show `postgres` and `artex` as running, not restarting.
-2. `docker compose port artex 8787` must show a mapping. If it prints nothing, you started the wrong
+1. `docker compose ps` must show `postgres` and `openai` as running, not restarting.
+2. `docker compose port openai 8787` must show a mapping. If it prints nothing, you started the wrong
    Compose file or an override removed the ports.
-3. `curl -sS http://127.0.0.1:8787/api/health` on the Docker host. If it returns `{"ok":true}`, ARTEX
+3. `curl -sS http://127.0.0.1:8787/api/health` on the Docker host. If it returns `{"ok":true}`, OpenAI
    is up and the problem is networking or the browser.
-4. Read the startup log: `docker compose logs --tail=120 artex`. Do not share the setup token.
+4. Read the startup log: `docker compose logs --tail=120 openai`. Do not share the setup token.
 5. If the browser is not on the Docker host, see [Access from another machine](#access-from-another-machine).
 
-### The `artex` container restarts in a loop
+### The `openai` container restarts in a loop
 
 Look for `self-test failed` or `crash` in the logs. On Docker Desktop, or with Docker Engine inside
 WSL2 on `/mnt/c`, use the [Desktop overlay](#docker-desktop-on-windows-and-macos). On native Linux,
@@ -129,7 +129,7 @@ Windows or 9p mount.
 ### SELinux denies access to `./data`, `./keys` or `./skills`
 
 On Fedora, RHEL, Rocky or Alma with SELinux enforcing, a bind mount needs a label. Layer the opt-in
-overlay, which applies private `:Z` labels so only the ARTEX container can read the keys:
+overlay, which applies private `:Z` labels so only the OpenAI container can read the keys:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.selinux.yml up -d
@@ -159,13 +159,13 @@ ldd /usr/bin/bash
 
 Install bash if it is missing (`apt-get install -y bash` on Debian/Ubuntu, `apk add bash` on Alpine).
 If only `/bin/bash` exists, create the expected path with `ln -s /bin/bash /usr/bin/bash` as root, or
-use the official Docker image, which includes bash. Restart ARTEX after the fix.
+use the official Docker image, which includes bash. Restart OpenAI after the fix.
 
 ### The top right says `dev`
 
 `dev` means the build carried no version stamp, not a different branch. A checkout built through
-`install.sh` or `update.sh` on current main stamps `ARTEX_VERSION` from `git describe` and
-`ARTEX_REVISION` from `git rev-parse HEAD`. To identify an older local build, run `git describe
+`install.sh` or `update.sh` on current main stamps `OPENAI_VERSION` from `git describe` and
+`OPENAI_REVISION` from `git rev-parse HEAD`. To identify an older local build, run `git describe
 --tags --always --dirty` or `git rev-parse HEAD` in the checkout it was built from. If the checkout is
 gone, the image ID and build date are the only remaining identifiers.
 
@@ -179,7 +179,7 @@ Stop the process using the port (`ss -ltnp | grep 8787`) or change the host side
 The token is printed at startup. Read it again from the current container log:
 
 ```bash
-docker compose logs artex | grep -i "setup token"
+docker compose logs openai | grep -i "setup token"
 ```
 
 If the first-run setup is already complete, use the console password instead. Restarting the stack

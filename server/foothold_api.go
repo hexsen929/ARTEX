@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/session"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/session"
 )
 
 // registerFootholdRoutes exposes the operator-facing lifecycle surface for the

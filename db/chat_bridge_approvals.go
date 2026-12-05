@@ -126,7 +126,7 @@ RETURNING id, kind, chat_id, pending_id, message_id, message_text, expires_at`,
 }
 
 // ChatBridgeApprovalsToClose lists open pushes whose buttons should stop
-// working: the request was decided elsewhere (in ARTEX, by a rule timeout or
+// working: the request was decided elsewhere (in OpenAI, by a rule timeout or
 // in another chat), the buttons expired, or the send never completed.
 func (d *DB) ChatBridgeApprovalsToClose(ctx context.Context, kind string, limit int) ([]ChatBridgeApproval, error) {
 	rows, err := d.QueryContext(ctx, `

@@ -1,4 +1,4 @@
--- Chat bridge (issue #5): what may leave ARTEX as free-form text.
+-- Chat bridge (issue #5): what may leave OpenAI as free-form text.
 --
 -- share_text off (the default) keeps every message the bot sends to fixed
 -- wording, titles, statuses, counts and links: a main-agent answer is

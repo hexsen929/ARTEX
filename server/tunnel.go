@@ -17,31 +17,31 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/guard"
-	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/artex/tunnel"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/config"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/guard"
+	"github.com/hexsen929/openai/intercept"
+	"github.com/hexsen929/openai/tunnel"
 )
 
-// initTunnels 建隧道运行时：chisel 二进制解析（ARTEX_CHISEL_PATH > data/tools/chisel)、
+// initTunnels 建隧道运行时：chisel 二进制解析（OPENAI_CHISEL_PATH > data/tools/chisel)、
 // 台账访问层、端口审计挂钩、平台重启孤儿行标 error（诚实，不装活）、健康巡检启动。
 // 失败只记日志，不拖垮启动。
 func (s *Server) initTunnels(dataDir string) {
 	if s.m.pg == nil || s.sessReg == nil {
 		return
 	}
-	chiselPath := strings.TrimSpace(os.Getenv("ARTEX_CHISEL_PATH"))
+	chiselPath := strings.TrimSpace(os.Getenv("OPENAI_CHISEL_PATH"))
 	if chiselPath == "" {
 		chiselPath = filepath.Join(dataDir, "tools", "chisel")
 	}
-	suo5Path := strings.TrimSpace(os.Getenv("ARTEX_SUO5_PATH"))
+	suo5Path := strings.TrimSpace(os.Getenv("OPENAI_SUO5_PATH"))
 	if suo5Path == "" {
 		suo5Path = filepath.Join(dataDir, "tools", "suo5")
 	}
-	suo5PayloadsDir := strings.TrimSpace(os.Getenv("ARTEX_SUO5_PAYLOADS_DIR"))
+	suo5PayloadsDir := strings.TrimSpace(os.Getenv("OPENAI_SUO5_PAYLOADS_DIR"))
 	if suo5PayloadsDir == "" {
 		suo5PayloadsDir = filepath.Join(dataDir, "tools", "suo5-payloads")
 	}
@@ -51,8 +51,8 @@ func (s *Server) initTunnels(dataDir string) {
 		Sessions:         s.sessReg,
 		PrepareSession:   s.prepareTunnelSession,
 		ChiselPath:       chiselPath,
-		ChiselTargetsDir: strings.TrimSpace(os.Getenv("ARTEX_CHISEL_TARGETS_DIR")),
-		ChiselTargetPath: strings.TrimSpace(os.Getenv("ARTEX_CHISEL_TARGET_PATH")),
+		ChiselTargetsDir: strings.TrimSpace(os.Getenv("OPENAI_CHISEL_TARGETS_DIR")),
+		ChiselTargetPath: strings.TrimSpace(os.Getenv("OPENAI_CHISEL_TARGET_PATH")),
 		Suo5Path:         suo5Path,
 		Suo5PayloadsDir:  suo5PayloadsDir,
 		DataDir:          dataDir,
@@ -72,7 +72,7 @@ func (s *Server) initTunnels(dataDir string) {
 	log.Printf("[tunnel] 多层代理隧道子系统已就绪（端口池 %s，巡检 %v)", config.TunnelPortRange(), tunnel.HealthInterval)
 }
 
-// callbackHost 取目标回连平台用的主机地址（ARTEX_CALLBACK_ADDR 的 host 部分）。
+// callbackHost 取目标回连平台用的主机地址（OPENAI_CALLBACK_ADDR 的 host 部分）。
 func (s *Server) callbackHost() (string, error) {
 	callback, err := s.callbackAddress()
 	if err != nil {

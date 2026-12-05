@@ -8,7 +8,7 @@
       "platform": "any",
       "sha256": "",
       "path": "tools/suo5",
-      "env": "ARTEX_SUO5_PATH",
+      "env": "OPENAI_SUO5_PATH",
       "category": "tunnel",
       "execution": "host"
     },
@@ -19,7 +19,7 @@
       "platform": "any",
       "sha256": "",
       "path": "tools/suo5-payloads",
-      "env": "ARTEX_SUO5_PAYLOADS_DIR",
+      "env": "OPENAI_SUO5_PAYLOADS_DIR",
       "category": "tunnel",
       "execution": "resource"
     },
@@ -30,7 +30,7 @@
       "platform": "any",
       "sha256": "",
       "path": "tools/chisel",
-      "env": "ARTEX_CHISEL_PATH",
+      "env": "OPENAI_CHISEL_PATH",
       "category": "tunnel",
       "execution": "host"
     },
@@ -195,7 +195,7 @@
       "platform": "any",
       "sha256": "",
       "path": "tools/wordlists",
-      "env": "ARTEX_WORDLISTS_DIR",
+      "env": "OPENAI_WORDLISTS_DIR",
       "category": "arsenal",
       "execution": "resource"
     },
@@ -206,7 +206,7 @@
       "platform": "any",
       "sha256": "",
       "path": "tools/dirsearch",
-      "env": "ARTEX_DIRSEARCH_DIR",
+      "env": "OPENAI_DIRSEARCH_DIR",
       "category": "arsenal",
       "execution": "resource"
     },
@@ -217,7 +217,7 @@
       "platform": "any",
       "sha256": "",
       "path": "tools/oneforall",
-      "env": "ARTEX_ONEFORALL_DIR",
+      "env": "OPENAI_ONEFORALL_DIR",
       "category": "arsenal",
       "execution": "resource"
     },

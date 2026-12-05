@@ -25,7 +25,7 @@ test('js-reverse discovery retains per-run authentication without changing other
     await fetch(url);
     assert.equal(requests.at(-1)[0], url);
   }
-  assert.throws(() => sharedBrowserDiscoveryFetch(original, 'ws://example.invalid/debug'), /Invalid ARTEX/);
+  assert.throws(() => sharedBrowserDiscoveryFetch(original, 'ws://example.invalid/debug'), /Invalid OpenAI/);
 });
 
 test('JSHook launch and explicit connect borrow the shared browser; cleanup only disconnects', async () => {
@@ -59,7 +59,7 @@ test('JSHook launch and explicit connect borrow the shared browser; cleanup only
 });
 
 test('JSHook preload patches the ESM dependency actually imported by its runtime', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'artex-jshook-bridge-'));
+  const root = mkdtempSync(join(tmpdir(), 'openai-jshook-bridge-'));
   try {
     const entry = join(root, 'dist', 'index.mjs');
     const dependency = join(root, 'node_modules', 'rebrowser-puppeteer-core');
@@ -93,23 +93,23 @@ test('JSHook preload patches the ESM dependency actually imported by its runtime
     const attached = await module.connect({ browserURL: 'http://other.invalid:9222' });
     assert.equal(module.connections[1].browserWSEndpoint, endpoint);
     await attached.close();
-    // Exercise NODE_OPTIONS as used by ARTEX, before the real MCP imports its
+    // Exercise NODE_OPTIONS as used by OpenAI, before the real MCP imports its
     // dependency. No installed MCP or browser is executed by this fixture.
     const source = readSource();
     const preload = '--import=data:text/javascript;base64,' + Buffer.from(source).toString('base64');
     writeFileSync(entry, `
       import puppeteer, { connections, connect } from 'rebrowser-puppeteer-core';
       const browser = await puppeteer.launch();
-      if (connections[0].browserWSEndpoint !== process.env.ARTEX_SHARED_BROWSER_CDP_ENDPOINT) throw new Error('wrong CDP endpoint');
+      if (connections[0].browserWSEndpoint !== process.env.OPENAI_SHARED_BROWSER_CDP_ENDPOINT) throw new Error('wrong CDP endpoint');
       await browser.close();
       const attached = await connect({browserURL: 'http://other.invalid:9222'});
-      if (connections[1].browserWSEndpoint !== process.env.ARTEX_SHARED_BROWSER_CDP_ENDPOINT) throw new Error('named connect escaped CDP');
+      if (connections[1].browserWSEndpoint !== process.env.OPENAI_SHARED_BROWSER_CDP_ENDPOINT) throw new Error('named connect escaped CDP');
       await attached.close();
       console.log('shared browser preload ready');
     `);
     const output = execFileSync(process.execPath, [entry], {
       encoding: 'utf8',
-      env: { ...process.env, NODE_OPTIONS: preload, ARTEX_SHARED_BROWSER_CDP_ENDPOINT: endpoint, ARTEX_SHARED_BROWSER_ADAPTER: 'jshook' },
+      env: { ...process.env, NODE_OPTIONS: preload, OPENAI_SHARED_BROWSER_CDP_ENDPOINT: endpoint, OPENAI_SHARED_BROWSER_ADAPTER: 'jshook' },
     });
     assert.match(output, /shared browser preload ready/);
     // The same NODE_OPTIONS preload also runs in npx and must leave npm alone.

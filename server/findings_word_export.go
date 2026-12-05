@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/report"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/report"
 )
 
 // Called after the normal export scope and evidence-version checks.

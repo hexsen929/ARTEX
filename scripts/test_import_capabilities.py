@@ -114,7 +114,7 @@ class BundleImportTests(unittest.TestCase):
         _, profile = bundle.load_bundle()
         fofa = next(row for row in profile["servers"] if row["name"] == "fofa")
         self.profile = {"servers": [fofa]}
-        self.env = {"ARTEX_REPO_DIR": "/synthetic/bundle root",
+        self.env = {"OPENAI_REPO_DIR": "/synthetic/bundle root",
                     "FOFA_EMAIL": "synthetic-account", "FOFA_KEY": "synthetic-fofa-secret"}
         result = self.run_import(apply=True)
         self.assertEqual(result["mcp"], [{"name": "fofa", "status": "created_disabled"}])
@@ -309,17 +309,17 @@ class BundleImportTests(unittest.TestCase):
                    'ok() { :; }\n' + function.group(0) + '\npackage_binary "$1" "$2" amd64\n')
         with tempfile.TemporaryDirectory(prefix="capability package ") as directory:
             root = Path(directory)
-            binary = root / "artex"
+            binary = root / "openai"
             binary.write_text("synthetic packaging fixture, not an executable")
             dist = root / "dist"
             dist.mkdir()
-            environment = {**os.environ, "ARTEX_PACKAGE_DIR": str(dist),
-                           "ARTEX_BUILD_VERSION": "fixture"}
+            environment = {**os.environ, "OPENAI_PACKAGE_DIR": str(dist),
+                           "OPENAI_BUILD_VERSION": "fixture"}
             for target in ("linux", "windows"):
                 subprocess.run(["bash", "-e", "-c", harness, "package-test", str(binary), target],
                                cwd=bundle.ROOT, env=environment, check=True,
                                capture_output=True, text=True, timeout=45)
-                prefix = f"artex-fixture-{target}-amd64/"
+                prefix = f"openai-fixture-{target}-amd64/"
                 with zipfile.ZipFile(dist / (prefix.rstrip("/") + ".zip")) as archive:
                     names = set(archive.namelist())
                     for relative in ("scripts/import_capabilities.py",

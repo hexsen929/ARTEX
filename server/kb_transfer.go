@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/kb"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/kb"
 )
 
 func (s *Server) registerKBTransferRoutes(mux *http.ServeMux) {
@@ -54,10 +54,10 @@ func (s *Server) kbExport(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Disposition", `attachment; filename="artex-knowledge.json"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="openai-knowledge.json"`)
 	// Complete the export before sending HTTP 200: errors cannot produce a
 	// superficially successful, truncated JSON download.
-	f, err := os.CreateTemp("", "artex-kb-export-*.json")
+	f, err := os.CreateTemp("", "openai-kb-export-*.json")
 	if err != nil {
 		pocError(w, err)
 		return
@@ -263,7 +263,7 @@ func (s *Server) kbShareTokens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 201, map[string]any{"item": item, "token": token, "scope": "GET /api/kb/export only; X-ARTEX-KB-Token header"})
+	writeJSON(w, 201, map[string]any{"item": item, "token": token, "scope": "GET /api/kb/export only; X-OpenAI-KB-Token header"})
 }
 func (s *Server) kbShareRevoke(w http.ResponseWriter, r *http.Request) {
 	if s.pg(w) == nil {
@@ -279,7 +279,7 @@ func (s *Server) kbShareRevoke(w http.ResponseWriter, r *http.Request) {
 // A sharing token is accepted for exactly one read-only route. It is never a
 // general API session and is not accepted through query strings or cookies.
 func (s *Server) kbShareAuthorized(r *http.Request) bool {
-	return r.Method == http.MethodGet && r.URL.Path == "/api/kb/export" && s.m != nil && s.m.pg != nil && s.m.pg.KBShareValid(r.Context(), r.Header.Get("X-ARTEX-KB-Token"))
+	return r.Method == http.MethodGet && r.URL.Path == "/api/kb/export" && s.m != nil && s.m.pg != nil && s.m.pg.KBShareValid(r.Context(), r.Header.Get("X-OpenAI-KB-Token"))
 }
 
 // Remote sync disables environment proxies and redirects, requires HTTPS,
@@ -513,7 +513,7 @@ func (s *Server) kbSync(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Invalid export URL")
 		return
 	}
-	req.Header.Set("X-ARTEX-KB-Token", v.Token)
+	req.Header.Set("X-OpenAI-KB-Token", v.Token)
 	client := &http.Client{Transport: kbPublicTransport(), CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("redirects refused") }}
 	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)

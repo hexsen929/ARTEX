@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/hexsen929/openai/intercept"
 )
 
 // A managed HTTP session is shared between tasks. Decide on the requesting

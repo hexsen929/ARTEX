@@ -104,8 +104,8 @@ def load_bundle(package=PACKAGE):
 def expand_fofa(template, environment):
     """FOFA may be registered disabled before credentials have been supplied."""
     environment = dict(environment)
-    if not environment.get("ARTEX_REPO_DIR"):
-        environment["ARTEX_REPO_DIR"] = str(ROOT)
+    if not environment.get("OPENAI_REPO_DIR"):
+        environment["OPENAI_REPO_DIR"] = str(ROOT)
     template = {**template, "env": dict(template.get("env", {}))}
     for name in ("FOFA_EMAIL", "FOFA_KEY"):
         value = environment.get(name, "")
@@ -238,7 +238,7 @@ def import_bundle(api, manifest, profile, environment, *, apply=False, bind=Fals
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", help="Explicit target API origin (no login credentials in URL)")
-    parser.add_argument("--token-env", default="ARTEX_TOKEN")
+    parser.add_argument("--token-env", default="OPENAI_TOKEN")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--only-fofa", action="store_true",
                         help="Only register FOFA disabled and fill its absent profile bindings")

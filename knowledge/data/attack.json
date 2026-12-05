@@ -4248,7 +4248,7 @@
       "category": [
         "lateral-movement"
       ],
-      "description": "Adversaries may “pass the hash” using stolen password hashes to move laterally within an environment, bypassing normal system access controls. Pass the hash (PtH) is a method of authenticating as a user without having access to the user's cleartext password. This method bypasses standard authentication steps that require a cleartext password, moving directly into the portion of the authentication…",
+      "description": "Adversaries may “pass the hash” using stolen password hashes to move laterally within an environment, bypassing normal system access controls. Pass the hash (PtH) is a method of authenticating as a user without having access to the user's cleopenait password. This method bypasses standard authentication steps that require a cleopenait password, moving directly into the portion of the authentication…",
       "truncated": true,
       "url": "https://attack.mitre.org/techniques/T1550/002"
     },
@@ -4616,7 +4616,7 @@
         "defense-impairment",
         "persistence"
       ],
-      "description": "Adversaries may register malicious network provider dynamic link libraries (DLLs) to capture cleartext user credentials during the authentication process. Network provider DLLs allow Windows to interface with specific network protocols and can also support add-on credential management functions.(Citation: Network Provider API) During the logon process, Winlogon (the interactive logon module) send…",
+      "description": "Adversaries may register malicious network provider dynamic link libraries (DLLs) to capture cleopenait user credentials during the authentication process. Network provider DLLs allow Windows to interface with specific network protocols and can also support add-on credential management functions.(Citation: Network Provider API) During the logon process, Winlogon (the interactive logon module) send…",
       "truncated": true,
       "url": "https://attack.mitre.org/techniques/T1556/008"
     },

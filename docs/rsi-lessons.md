@@ -11,7 +11,7 @@ improver) comes from the awesome-rsi list (lobehub).
 
 ## Modes
 
-`ARTEX_RSI_LESSONS` is read when a task's agent bundle is built:
+`OPENAI_RSI_LESSONS` is read when a task's agent bundle is built:
 
 | value | behavior |
 |---|---|

@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/intercept"
 )
 
-// PG test: needs a PostgreSQL database (ARTEX_PG_DSN); skipped without one.
+// PG test: needs a PostgreSQL database (OPENAI_PG_DSN); skipped without one.
 // POST /api/intercept/pending/{id}/always-allow derives the rule from the
 // stored row, never from the body, and leaves the request pending.
 func TestInterceptAlwaysAllowPG(t *testing.T) {

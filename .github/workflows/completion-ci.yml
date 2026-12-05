@@ -1,4 +1,4 @@
-name: Validate and package ARTEX proxy and intranet restoration
+name: Validate and package OpenAI
 
 on:
   push:
@@ -12,7 +12,7 @@ on:
       version:
         description: Three-part application version embedded in the package
         required: true
-        default: '2.4.32'
+        default: '2.4.38'
         type: string
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 5
     env:
       SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
-      VERSION: ${{ inputs.version || '2.4.32' }}
+      VERSION: ${{ inputs.version || '2.4.38' }}
     outputs:
       sha: ${{ steps.identity.outputs.sha }}
       tree: ${{ steps.identity.outputs.tree }}
@@ -65,18 +65,18 @@ jobs:
       postgres:
         image: ${{ matrix.postgres }}
         env:
-          POSTGRES_USER: artex
+          POSTGRES_USER: openai
           POSTGRES_PASSWORD: testpass
-          POSTGRES_DB: artextest
+          POSTGRES_DB: openaitest
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U artex"
+          --health-cmd "pg_isready -U openai"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      ARTEX_PG_DSN: postgres://artex:testpass@localhost:5432/artextest?sslmode=disable
+      OPENAI_PG_DSN: postgres://openai:testpass@localhost:5432/openaitest?sslmode=disable
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -105,7 +105,7 @@ jobs:
         run: go test -count=1 -p 1 ./...
       - name: Race check task, knowledge, notification and proxy lifecycles
         env:
-          ARTEX_PG_DSN: postgres://artex:testpass@localhost:5432/artextest_race?sslmode=disable
+          OPENAI_PG_DSN: postgres://openai:testpass@localhost:5432/openaitest_race?sslmode=disable
         run: go test -race -count=1 -p 1 ./agent ./db ./notify ./proxypool ./server
 
   python-shell:
@@ -173,11 +173,11 @@ jobs:
           npm run build:static
       - name: Install disposable browser fixture runtime
         run: |
-          npm install --prefix "$RUNNER_TEMP/artex-ui-tools" --no-package-lock --no-audit --no-fund playwright@1.58.2
-          "$RUNNER_TEMP/artex-ui-tools/node_modules/.bin/playwright" install --with-deps chromium
+          npm install --prefix "$RUNNER_TEMP/openai-ui-tools" --no-package-lock --no-audit --no-fund playwright@1.58.2
+          "$RUNNER_TEMP/openai-ui-tools/node_modules/.bin/playwright" install --with-deps chromium
       - name: Render responsive console and completion pages with synthetic APIs
         env:
-          ARTEX_UI_PLAYWRIGHT: ${{ runner.temp }}/artex-ui-tools/package.json
+          OPENAI_UI_PLAYWRIGHT: ${{ runner.temp }}/openai-ui-tools/package.json
         run: |
           node scripts/layout-smoke.mjs
           node scripts/completion-smoke.mjs
@@ -203,12 +203,12 @@ jobs:
     env:
       SOURCE_SHA: ${{ needs.source.outputs.sha }}
       SOURCE_TREE: ${{ needs.source.outputs.tree }}
-      ARTEX_BUILD_VERSION: ${{ needs.source.outputs.version }}
-      ARTEX_REVISION: ${{ needs.source.outputs.sha }}
-      ARTEX_SKIP_FRONTEND: '1'
-      ARTEX_SKIP_NPM_CI: '1'
-      ARTEX_COMPRESS: '0'
-      ARTEX_PACKAGE: '1'
+      OPENAI_BUILD_VERSION: ${{ needs.source.outputs.version }}
+      OPENAI_REVISION: ${{ needs.source.outputs.sha }}
+      OPENAI_SKIP_FRONTEND: '1'
+      OPENAI_SKIP_NPM_CI: '1'
+      OPENAI_COMPRESS: '0'
+      OPENAI_PACKAGE: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -228,14 +228,14 @@ jobs:
           ./build.sh --target darwin/arm64
           printf '%s\n' "$SOURCE_SHA" > dist/SOURCE_COMMIT
           printf '%s\n' "$SOURCE_TREE" > dist/SOURCE_TREE
-          printf '%s\n' "$ARTEX_BUILD_VERSION" > dist/VERSION
+          printf '%s\n' "$OPENAI_BUILD_VERSION" > dist/VERSION
           (cd dist && sha256sum --check SHA256SUMS)
-          test -f "dist/artex-${ARTEX_BUILD_VERSION}-darwin-arm64.zip"
-          printf 'Verified package: `artex-%s-darwin-arm64.zip`\n\nSource: `%s`\n' \
-            "$ARTEX_BUILD_VERSION" "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+          test -f "dist/openai-${OPENAI_BUILD_VERSION}-darwin-arm64.zip"
+          printf 'Verified package: `openai-%s-darwin-arm64.zip`\n\nSource: `%s`\n' \
+            "$OPENAI_BUILD_VERSION" "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: artex-completion-darwin-arm64
+          name: openai-completion-darwin-arm64
           path: |
             dist/*.zip
             dist/SHA256SUMS

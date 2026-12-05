@@ -21,7 +21,7 @@ test("HTTPS marks the session cookie Secure while local HTTP remains usable", ()
       localStorage: { setItem: (k, v) => storage.set(k, v) },
     });
     exports.auth.setToken("synthetic-session");
-    assert.equal(storage.get("artex_token"), "synthetic-session");
+    assert.equal(storage.get("openai_token"), "synthetic-session");
     assert.equal(document.cookie.includes("; Secure"), protocol === "https:");
     assert.ok(document.cookie.includes("SameSite=Lax"));
   }

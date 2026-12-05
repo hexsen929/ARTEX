@@ -1,23 +1,23 @@
 # Opt-in Linux Transparent TCP Inbound & Raw TCP Recording (P4.1b)
 
-ARTEX ships an opt-in **Linux-only IPv4 transparent TCP inbound listener** in `traffic/` that accepts connections redirected by `iptables` or `nftables` `REDIRECT` rules, recovers each socket's original IPv4 destination via `getsockopt(SOL_IP, SO_ORIGINAL_DST)`, enforces the existing target gate and egress governor before dialing, and records the connection in SQLite `raw_tcp_streams`.
+OpenAI ships an opt-in **Linux-only IPv4 transparent TCP inbound listener** in `traffic/` that accepts connections redirected by `iptables` or `nftables` `REDIRECT` rules, recovers each socket's original IPv4 destination via `getsockopt(SOL_IP, SO_ORIGINAL_DST)`, enforces the existing target gate and egress governor before dialing, and records the connection in SQLite `raw_tcp_streams`.
 
 ## Opt-in Configuration (Off by Default)
 
 | Environment Variable | Default | Behavior |
 |---|---|---|
-| `ARTEX_TRANSPARENT_TCP_ENABLED` | unset (off) | Set to `1` / `true` / `on` / `yes` to start the transparent TCP listener on `127.0.0.1:1081` (IPv4 loopback). Explicit `0` / `false` / `off` / `no` forces it off even if `ARTEX_TRANSPARENT_TCP_ADDR` is set. |
-| `ARTEX_TRANSPARENT_TCP_ADDR` | `127.0.0.1:1081` | Explicit IPv4 TCP bind address; setting a non-empty value also enables the listener unless `ARTEX_TRANSPARENT_TCP_ENABLED` is explicitly false. Use `0.0.0.0:1081` only when redirecting traffic from other interfaces (`PREROUTING`) and protect the port with a host firewall. |
+| `OPENAI_TRANSPARENT_TCP_ENABLED` | unset (off) | Set to `1` / `true` / `on` / `yes` to start the transparent TCP listener on `127.0.0.1:1081` (IPv4 loopback). Explicit `0` / `false` / `off` / `no` forces it off even if `OPENAI_TRANSPARENT_TCP_ADDR` is set. |
+| `OPENAI_TRANSPARENT_TCP_ADDR` | `127.0.0.1:1081` | Explicit IPv4 TCP bind address; setting a non-empty value also enables the listener unless `OPENAI_TRANSPARENT_TCP_ENABLED` is explicitly false. Use `0.0.0.0:1081` only when redirecting traffic from other interfaces (`PREROUTING`) and protect the port with a host firewall. |
 
 - **Flag off**: no transparent TCP listener is started, no firewall rules are touched, and the HTTP MITM proxy is unchanged.
 - **Requires traffic recorder**: the server only starts the transparent TCP listener when the traffic recorder is enabled (inside the traffic proxy block in `server/manager.go`). If traffic capture is disabled, setting these environment variables does not open a listener.
 - **Linux only**: on non-Linux operating systems (`windows`, `darwin`), leaving the flag off is a no-op; explicitly enabling it logs `ErrTransparentTCPNotLinux` and leaves the listener disabled.
 - **IPv4 only (IPv6 not covered)**: P4.1b recovers `SO_ORIGINAL_DST` (`SOL_IP`, `AF_INET`) for IPv4 TCP sockets only. IPv6 (`IP6T_SO_ORIGINAL_DST`) is **not covered**; IPv6 bind addresses and IPv6 sockets are refused.
-- **Firewall never touched by ARTEX**: ARTEX never installs, modifies, or deletes `iptables`/`nftables` rules. Root or `CAP_NET_ADMIN` is required **only** by the operator when installing and cleaning up the host redirect rules—never to run ARTEX itself.
+- **Firewall never touched by OpenAI**: OpenAI never installs, modifies, or deletes `iptables`/`nftables` rules. Root or `CAP_NET_ADMIN` is required **only** by the operator when installing and cleaning up the host redirect rules—never to run OpenAI itself.
 
 ## Firewall Rules & Cleanup (Operator-Managed)
 
-Choose **either** `iptables` **or** `nftables`. Always exclude the UID running ARTEX (example: `artex`) from local `OUTPUT` redirect rules so ARTEX's own outbound dials do not loop back into the transparent listener.
+Choose **either** `iptables` **or** `nftables`. Always exclude the UID running OpenAI (example: `openai`) from local `OUTPUT` redirect rules so OpenAI's own outbound dials do not loop back into the transparent listener.
 
 ### Option 1: `iptables` (IPv4 local `OUTPUT` REDIRECT)
 
@@ -25,24 +25,24 @@ Install into a dedicated chain so cleanup is atomic:
 
 ```bash
 # Requires root or CAP_NET_ADMIN
-sudo iptables -t nat -N ARTEX_TRANSPARENT
-# Never redirect ARTEX's own outbound dials or loopback traffic
-sudo iptables -t nat -A ARTEX_TRANSPARENT -m owner --uid-owner artex -j RETURN
-sudo iptables -t nat -A ARTEX_TRANSPARENT -d 127.0.0.0/8 -j RETURN
-# Example: redirect outbound TCP to lab target 198.51.100.0/24 into ARTEX on 127.0.0.1:1081
-sudo iptables -t nat -A ARTEX_TRANSPARENT -p tcp -d 198.51.100.0/24 -j REDIRECT --to-ports 1081
-sudo iptables -t nat -A OUTPUT -p tcp -j ARTEX_TRANSPARENT
+sudo iptables -t nat -N OPENAI_TRANSPARENT
+# Never redirect OpenAI's own outbound dials or loopback traffic
+sudo iptables -t nat -A OPENAI_TRANSPARENT -m owner --uid-owner openai -j RETURN
+sudo iptables -t nat -A OPENAI_TRANSPARENT -d 127.0.0.0/8 -j RETURN
+# Example: redirect outbound TCP to lab target 198.51.100.0/24 into OpenAI on 127.0.0.1:1081
+sudo iptables -t nat -A OPENAI_TRANSPARENT -p tcp -d 198.51.100.0/24 -j REDIRECT --to-ports 1081
+sudo iptables -t nat -A OUTPUT -p tcp -j OPENAI_TRANSPARENT
 ```
 
 Cleanup (exact removal):
 
 ```bash
-sudo iptables -t nat -D OUTPUT -p tcp -j ARTEX_TRANSPARENT
-sudo iptables -t nat -F ARTEX_TRANSPARENT
-sudo iptables -t nat -X ARTEX_TRANSPARENT
+sudo iptables -t nat -D OUTPUT -p tcp -j OPENAI_TRANSPARENT
+sudo iptables -t nat -F OPENAI_TRANSPARENT
+sudo iptables -t nat -X OPENAI_TRANSPARENT
 ```
 
-*(For traffic arriving on another interface—for example a container or routed VM—bind `ARTEX_TRANSPARENT_TCP_ADDR=0.0.0.0:1081`, attach `ARTEX_TRANSPARENT` to `PREROUTING` instead of `OUTPUT`, and drop direct non-redirected packets to port 1081 at the host firewall.)*
+*(For traffic arriving on another interface—for example a container or routed VM—bind `OPENAI_TRANSPARENT_TCP_ADDR=0.0.0.0:1081`, attach `OPENAI_TRANSPARENT` to `PREROUTING` instead of `OUTPUT`, and drop direct non-redirected packets to port 1081 at the host firewall.)*
 
 ### Option 2: `nftables` (IPv4 local `OUTPUT` REDIRECT)
 
@@ -51,10 +51,10 @@ Install into a dedicated table so cleanup is a single command:
 ```bash
 # Requires root or CAP_NET_ADMIN
 sudo nft -f - <<'NFT'
-table ip artex_transparent {
+table ip openai_transparent {
   chain output {
     type nat hook output priority -100; policy accept;
-    meta skuid "artex" return
+    meta skuid "openai" return
     ip daddr 127.0.0.0/8 return
     ip daddr 198.51.100.0/24 tcp redirect to :1081
   }
@@ -65,7 +65,7 @@ NFT
 Cleanup (exact removal):
 
 ```bash
-sudo nft delete table ip artex_transparent
+sudo nft delete table ip openai_transparent
 ```
 
 ## Policy Enforcement, Loop Guard & Storage (Shared with P4.1a)

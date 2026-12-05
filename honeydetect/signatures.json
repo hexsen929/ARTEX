@@ -1,5 +1,5 @@
 {
-  "_provenance": "Selected historical static patterns from the operator-supplied ARTEX-private snapshot. Scores are deliberately conservative heuristic weights, not the original uncalibrated confidence claims. Generic FTP-ready, Apache/MySQL-version, bad-packet and x.js-only signatures were omitted as insufficiently specific. No match confirms a honeypot.",
+  "_provenance": "Selected historical static patterns from the operator-supplied OpenAI-private snapshot. Scores are deliberately conservative heuristic weights, not the original uncalibrated confidence claims. Generic FTP-ready, Apache/MySQL-version, bad-packet and x.js-only signatures were omitted as insufficiently specific. No match confirms a honeypot.",
   "signatures": [
     {"name":"cowrie_historical_default_ssh","product":"Cowrie historical-default lookalike","score":0.3,"reference":"Source snapshot: cowrie/cowrie v2.6.1 etc/cowrie.cfg.dist ssh_version_string; an ordinary SSH server can share this banner.","match":{"banner_substr":"SSH-2.0-OpenSSH_6.0p1 Debian-4+deb7u2"}},
     {"name":"opencanary_historical_default_ssh","product":"OpenCanary historical-default lookalike","score":0.25,"reference":"Source snapshot: thinkst/opencanary opencanary/data/settings.json ssh.banner; not a unique identifier.","match":{"banner_substr":"SSH-2.0-OpenSSH_5.1p1 Debian-4"}},

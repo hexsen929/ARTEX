@@ -135,11 +135,11 @@ func TestRuntimeStatusRoutesRequireAuthentication(t *testing.T) {
 }
 
 func TestRuntimeCommandsDoNotInheritApplicationSecrets(t *testing.T) {
-	t.Setenv("ARTEX_RESOURCE_TEST_SECRET", "synthetic-never-forward-to-telemetry")
-	t.Setenv("ARTEX_PG_DSN", "synthetic-private-database")
+	t.Setenv("OPENAI_RESOURCE_TEST_SECRET", "synthetic-never-forward-to-telemetry")
+	t.Setenv("OPENAI_PG_DSN", "synthetic-private-database")
 	command := resourceCommand(context.Background(), "not-executed-in-this-test", "fixed-argument")
 	for _, entry := range command.Env {
-		if strings.HasPrefix(entry, "ARTEX_") || strings.Contains(entry, "synthetic-") {
+		if strings.HasPrefix(entry, "OPENAI_") || strings.Contains(entry, "synthetic-") {
 			t.Fatalf("telemetry command inherited an application credential: %s", strings.SplitN(entry, "=", 2)[0])
 		}
 	}

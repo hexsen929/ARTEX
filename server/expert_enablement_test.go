@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 )
 
 func expertEnablementFixtureRole(t *testing.T, s *Server, key string) *db.Agent {

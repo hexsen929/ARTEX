@@ -2968,89 +2968,89 @@
     },
     {
       "id": "CWE-312",
-      "name": "Cleartext Storage of Sensitive Information",
+      "name": "Cleopenait Storage of Sensitive Information",
       "category": [
         "Base"
       ],
       "status": "Draft",
-      "description": "The product stores sensitive information in cleartext within a resource that might be accessible to another control sphere.",
+      "description": "The product stores sensitive information in cleopenait within a resource that might be accessible to another control sphere.",
       "truncated": false,
       "url": "https://cwe.mitre.org/data/definitions/312.html"
     },
     {
       "id": "CWE-313",
-      "name": "Cleartext Storage in a File or on Disk",
+      "name": "Cleopenait Storage in a File or on Disk",
       "category": [
         "Variant"
       ],
       "status": "Draft",
-      "description": "The product stores sensitive information in cleartext in a file, or on disk.",
+      "description": "The product stores sensitive information in cleopenait in a file, or on disk.",
       "truncated": false,
       "url": "https://cwe.mitre.org/data/definitions/313.html"
     },
     {
       "id": "CWE-314",
-      "name": "Cleartext Storage in the Registry",
+      "name": "Cleopenait Storage in the Registry",
       "category": [
         "Variant"
       ],
       "status": "Draft",
-      "description": "The product stores sensitive information in cleartext in the registry.",
+      "description": "The product stores sensitive information in cleopenait in the registry.",
       "truncated": false,
       "url": "https://cwe.mitre.org/data/definitions/314.html"
     },
     {
       "id": "CWE-315",
-      "name": "Cleartext Storage of Sensitive Information in a Cookie",
+      "name": "Cleopenait Storage of Sensitive Information in a Cookie",
       "category": [
         "Variant"
       ],
       "status": "Draft",
-      "description": "The product stores sensitive information in cleartext in a cookie.",
+      "description": "The product stores sensitive information in cleopenait in a cookie.",
       "truncated": false,
       "url": "https://cwe.mitre.org/data/definitions/315.html"
     },
     {
       "id": "CWE-316",
-      "name": "Cleartext Storage of Sensitive Information in Memory",
+      "name": "Cleopenait Storage of Sensitive Information in Memory",
       "category": [
         "Variant"
       ],
       "status": "Draft",
-      "description": "The product stores sensitive information in cleartext in memory.",
+      "description": "The product stores sensitive information in cleopenait in memory.",
       "truncated": false,
       "url": "https://cwe.mitre.org/data/definitions/316.html"
     },
     {
       "id": "CWE-317",
-      "name": "Cleartext Storage of Sensitive Information in GUI",
+      "name": "Cleopenait Storage of Sensitive Information in GUI",
       "category": [
         "Variant"
       ],
       "status": "Draft",
-      "description": "The product stores sensitive information in cleartext within the GUI.",
+      "description": "The product stores sensitive information in cleopenait within the GUI.",
       "truncated": false,
       "url": "https://cwe.mitre.org/data/definitions/317.html"
     },
     {
       "id": "CWE-318",
-      "name": "Cleartext Storage of Sensitive Information in Executable",
+      "name": "Cleopenait Storage of Sensitive Information in Executable",
       "category": [
         "Variant"
       ],
       "status": "Draft",
-      "description": "The product stores sensitive information in cleartext in an executable.",
+      "description": "The product stores sensitive information in cleopenait in an executable.",
       "truncated": false,
       "url": "https://cwe.mitre.org/data/definitions/318.html"
     },
     {
       "id": "CWE-319",
-      "name": "Cleartext Transmission of Sensitive Information",
+      "name": "Cleopenait Transmission of Sensitive Information",
       "category": [
         "Base"
       ],
       "status": "Draft",
-      "description": "The product transmits sensitive or security-critical data in cleartext in a communication channel that can be sniffed by unauthorized actors.",
+      "description": "The product transmits sensitive or security-critical data in cleopenait in a communication channel that can be sniffed by unauthorized actors.",
       "truncated": false,
       "url": "https://cwe.mitre.org/data/definitions/319.html"
     },
@@ -4893,7 +4893,7 @@
     },
     {
       "id": "CWE-526",
-      "name": "Cleartext Storage of Sensitive Information in an Environment Variable",
+      "name": "Cleopenait Storage of Sensitive Information in an Environment Variable",
       "category": [
         "Variant"
       ],

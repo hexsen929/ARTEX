@@ -68,7 +68,7 @@ gogo -j result.dat -p mysql --af                # 拿上次结果当输入，只
 ```
 
 > 端口档位：gogo 用自带预设 `top1/top2/win/db`；换 naabu / nmap 时用本机端口表
-> `$ARTEX_HOME\packaging\ports\`（`common100.txt` 快速摸底、`nmap-top1000.txt` 常规、`all.txt` 全端口）。
+> `$OPENAI_HOME\packaging\ports\`（`common100.txt` 快速摸底、`nmap-top1000.txt` 常规、`all.txt` 全端口）。
 > 上表每条命令用到的旗标都出自 gogo 官方 wiki（`-P port` / `-P workflow` 可列出全部预设；参数名以本地 `gogo -h` 为准）。
 > **默认模板里没有 `-e`（POC）与爆破相关参数——这就是安全默认。**
 

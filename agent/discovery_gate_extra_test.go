@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 )
 
 func TestDiscoveryCoverageCrossHostAndMinimumWordlist(t *testing.T) {

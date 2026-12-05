@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# ARTEX update script: (1) Docker update (rebuild the image from this checkout)  (2) local build update (rebuild the binary)
+# OpenAI update script: (1) Docker update (rebuild the image from this checkout)  (2) local build update (rebuild the binary)
 # Counterpart of install.sh: install handles the first-time setup, update upgrades to a new version.
-# No manual DB migration needed — artex idempotently re-runs schema.sql on every start (with ADD COLUMN/CREATE
+# No manual DB migration needed — openai idempotently re-runs schema.sql on every start (with ADD COLUMN/CREATE
 # INDEX IF NOT EXISTS), so "restart equals migrate". Data (pgdata volume, ./data, ./skills) is not affected.
 set -euo pipefail
 cd "$(cd "$(dirname "$0")" && pwd)"
@@ -30,18 +30,18 @@ set_env(){
 }
 
 # stamp_version records the commit the image is about to be built from. Without
-# it docker-compose.yml passes ARTEX_VERSION=dev and every local install reports
+# it docker-compose.yml passes OPENAI_VERSION=dev and every local install reports
 # the same meaningless version in the UI and the startup banner.
 stamp_version(){
   if ! command -v git >/dev/null 2>&1 || ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    warn "not a git working copy: leaving ARTEX_VERSION in .env unchanged"
+    warn "not a git working copy: leaving OPENAI_VERSION in .env unchanged"
     return 0
   fi
   BUILD_VERSION="$(git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD)"
   BUILD_REVISION="$(git rev-parse HEAD 2>/dev/null || true)"
   if [ -f .env ]; then
-    set_env ARTEX_VERSION "$BUILD_VERSION"
-    [ -n "$BUILD_REVISION" ] && set_env ARTEX_REVISION "$BUILD_REVISION"
+    set_env OPENAI_VERSION "$BUILD_VERSION"
+    [ -n "$BUILD_REVISION" ] && set_env OPENAI_REVISION "$BUILD_REVISION"
   fi
   ok "Build identity: ${BUILD_VERSION}${BUILD_REVISION:+ (${BUILD_REVISION:0:12})}"
 }
@@ -73,15 +73,15 @@ update_docker(){
     || die "docker buildx not detected; the image build needs it (see the Docker section of the README)"
   [ -f .env ] || die ".env not found; run ./install.sh first to complete the initial deployment"
 
-  # Touch only artex: postgres is pinned to 16-alpine and does not need upgrading along
-  # (pulling it wastes bandwidth, and a major version bump risks compatibility). artex
+  # Touch only openai: postgres is pinned to 16-alpine and does not need upgrading along
+  # (pulling it wastes bandwidth, and a major version bump risks compatibility). openai
   # declares depends_on postgres, so an up with the service name starts pg if needed and leaves a running one untouched.
-  info "Building the image from this checkout (artex only)…"
-  docker compose build artex
-  info "Recreating artex (schema migrates automatically on restart)…"
-  docker compose up -d artex
+  info "Building the image from this checkout (openai only)…"
+  docker compose build openai
+  info "Recreating openai (schema migrates automatically on restart)…"
+  docker compose up -d openai
   ok "Update complete → http://localhost:8787"
-  info "View logs: docker compose logs -f artex"
+  info "View logs: docker compose logs -f openai"
   info "Clean up old images (optional): docker image prune -f"
 }
 
@@ -98,17 +98,17 @@ update_local(){
     ( cd web && npm ci --ignore-scripts && npm run build:static )
     rm -rf server/webui/dist && mkdir -p server/webui && cp -r web/out server/webui/dist
     info "Recompiling the embedded single binary (version ${BUILD_VERSION})…"
-    CGO_ENABLED=0 go build -tags embedui -trimpath -ldflags "${LDFLAGS}" -o artex ./cmd/artex
+    CGO_ENABLED=0 go build -tags embedui -trimpath -ldflags "${LDFLAGS}" -o openai ./cmd/openai
   else
     warn "npm not detected: building a backend **without the embedded frontend** (run the frontend separately with npm run dev)"
-    CGO_ENABLED=0 go build -ldflags "${LDFLAGS}" -o artex ./cmd/artex
+    CGO_ENABLED=0 go build -ldflags "${LDFLAGS}" -o openai ./cmd/openai
   fi
-  ok "Build complete → ./artex"
-  warn "Restart the running artex process to take effect (schema migrates automatically on restart)"
+  ok "Build complete → ./openai"
+  warn "Restart the running openai process to take effect (schema migrates automatically on restart)"
 }
 
 echo "=============================="
-echo "  ARTEX Update"
+echo "  OpenAI Update"
 echo "  1) Docker update (pull new image and rebuild)"
 echo "  2) Local update (rebuild with go)"
 echo "=============================="

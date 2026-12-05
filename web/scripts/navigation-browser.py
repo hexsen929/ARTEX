@@ -2,7 +2,7 @@ import json, os, re
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
-base=os.environ.get('ARTEX_TEST_URL','http://127.0.0.1:18791')
+base=os.environ.get('OPENAI_TEST_URL','http://127.0.0.1:18791')
 results=[]
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=True)
@@ -11,7 +11,7 @@ with sync_playwright() as p:
     errors=[]
     page.on('pageerror', lambda e: errors.append(str(e)))
     def run(name, fn):
-        if os.environ.get('ARTEX_TEST_FILTER') and os.environ['ARTEX_TEST_FILTER'] not in name: return
+        if os.environ.get('OPENAI_TEST_FILTER') and os.environ['OPENAI_TEST_FILTER'] not in name: return
         try:
             fn()
             results.append({'name':name,'passed':True})

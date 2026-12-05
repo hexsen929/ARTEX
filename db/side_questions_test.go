@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/hexsen929/openai/sidequestion"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 

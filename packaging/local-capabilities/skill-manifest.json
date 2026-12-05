@@ -80,7 +80,7 @@
       ]
     },
     {
-      "name": "artex-intent-cleanup",
+      "name": "openai-intent-cleanup",
       "status": "keep_existing_adaptation",
       "suggested_agents": [],
       "files": []

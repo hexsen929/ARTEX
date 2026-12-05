@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/intercept"
 )
 
 var (
@@ -26,7 +26,7 @@ var (
 )
 
 func allowFingerprintExtraProbes(goal, desc string) bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_FINGERPRINT_PROBES"))) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("OPENAI_FINGERPRINT_PROBES"))) {
 	case "1", "true", "on", "yes":
 		return true
 	case "0", "false", "off", "no":

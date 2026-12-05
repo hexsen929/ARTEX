@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/kb"
+	"github.com/hexsen929/openai/kb"
 )
 
 var ErrKBShareLimit = errors.New("at most 128 active knowledge share tokens")
@@ -112,7 +112,7 @@ func (d *DB) kbExportTo(ctx context.Context, w io.Writer, content, share bool) e
 		return err
 	}
 	defer rows.Close()
-	if _, err = io.WriteString(w, `{"format":"artex-kb-v1","entries":[`); err != nil {
+	if _, err = io.WriteString(w, `{"format":"openai-kb-v1","entries":[`); err != nil {
 		return err
 	}
 	first := true

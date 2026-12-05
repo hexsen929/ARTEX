@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 	"io"
 	"net/http"
 	"net/http/httptest"

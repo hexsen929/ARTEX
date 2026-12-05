@@ -24,13 +24,13 @@ import (
 // Secrets at rest: AES-256-GCM, a random nonce per value, AAD "<table>.<column>"
 // ("settings.<key>" for the secret settings).
 // TEXT stores "enc:v1:<base64(nonce||ciphertext)>"; JSONB stores
-// {"__artex_enc":"enc:v1:..."} over the canonical JSON. Empty values stay empty.
+// {"__openai_enc":"enc:v1:..."} over the canonical JSON. Empty values stay empty.
 // A value that fails to decrypt is an error, never returned as-is.
 
 const (
 	secretPrefix  = "enc:v1:"
-	sealedJSONKey = "__artex_enc"
-	secretKeyEnv  = "ARTEX_SECRET_KEY"
+	sealedJSONKey = "__openai_enc"
+	secretKeyEnv  = "OPENAI_SECRET_KEY"
 	secretKeyFile = "secret.key"
 )
 
@@ -131,19 +131,19 @@ var activeSecretBox atomic.Pointer[secretBox]
 var activeSecretMaster atomic.Pointer[[]byte]
 
 // SessionEncryptionKey returns a process-local sub-key derived from the same
-// ARTEX_SECRET_KEY/secret.key used for database secrets. It never returns the
+// OPENAI_SECRET_KEY/secret.key used for database secrets. It never returns the
 // master key and is nil until InitSecrets completes.
 func SessionEncryptionKey() []byte {
 	key := activeSecretMaster.Load()
 	if key == nil {
 		return nil
 	}
-	return deriveSubKey(*key, "artex-session-store-v1")
+	return deriveSubKey(*key, "openai-session-store-v1")
 }
 
 // trafficTraceDomain separates the rewrite-trace fingerprint key from the
 // secret key it is derived from.
-const trafficTraceDomain = "artex-traffic-trace"
+const trafficTraceDomain = "openai-traffic-trace"
 
 var trafficTraceKey atomic.Pointer[[]byte]
 
@@ -199,7 +199,7 @@ func (b *secretBox) decrypt(aad, v string) (string, error) {
 	return string(plain), nil
 }
 
-// sealedJSON returns the ciphertext of a {"__artex_enc":"enc:v1:..."} envelope.
+// sealedJSON returns the ciphertext of a {"__openai_enc":"enc:v1:..."} envelope.
 func sealedJSON(raw string) (string, bool) {
 	if !strings.Contains(raw, `"`+sealedJSONKey+`"`) {
 		return "", false
@@ -292,7 +292,7 @@ func parseSecretKey(s string) ([]byte, error) {
 	return nil, errors.New("must be 32 bytes, base64 or hex encoded")
 }
 
-// InitSecrets loads the key (ARTEX_SECRET_KEY, else keyDir/secret.key, else a new
+// InitSecrets loads the key (OPENAI_SECRET_KEY, else keyDir/secret.key, else a new
 // one, refused when encrypted data exists) and encrypts legacy plaintext, under
 // the schema advisory lock so concurrent instances backfill once.
 func (d *DB) InitSecrets(keyDir string) error {

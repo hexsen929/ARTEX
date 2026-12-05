@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/cvecorpus"
+	"github.com/hexsen929/openai/cvecorpus"
 )
 
 func TestCVEFilteredBrowseUsesOfflineSnapshot(t *testing.T) {
@@ -100,7 +100,7 @@ func TestCVEManagementStartupIsReadOnlyAndDefaultOffline(t *testing.T) {
 	defer cancel()
 	s := &Server{ctx: ctx, dataDir: t.TempDir()}
 	t.Setenv("NVD_API_KEY", "synthetic-cve-key")
-	t.Setenv("ARTEX_CVE_AUTOSYNC", "")
+	t.Setenv("OPENAI_CVE_AUTOSYNC", "")
 	s.initCVEManagement()
 	if s.cveManagement.apiKey != "synthetic-cve-key" || s.cveManagement.auto {
 		t.Fatal("credential capture/default failed")

@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/proxypool"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/proxypool"
 )
 
 func (s *Server) applyProxyPoolEndpoint(raw string) error {
@@ -288,7 +288,7 @@ func fetchProxySubscription(ctx context.Context, raw string) ([]byte, error) {
 	if err != nil {
 		return nil, errors.New("invalid subscription URL")
 	}
-	req.Header.Set("User-Agent", "ARTEX-ProxyPool/1.0")
+	req.Header.Set("User-Agent", "OpenAI-ProxyPool/1.0")
 	req.Header.Set("Accept", "application/yaml, application/json, text/plain")
 	resp, err := client.Do(req)
 	if err != nil {

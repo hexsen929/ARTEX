@@ -1,4 +1,4 @@
-// ARTEX domain model — types used across the UI.
+// OpenAI domain model — types used across the UI.
 // Derived from the functional spec (section 7: key data shapes).
 
 export type TaskStatus = "created" | "queued" | "running" | "paused" | "done" | "failed" | "timeout";
@@ -1106,7 +1106,7 @@ export interface Settings {
   // Render limits of IM messages; 0 = no truncation. The backend answers 400 outside the bounds.
   notify_summary_max_runes?: number; // summary characters per finding, 0-4000, default 120
   notify_assets_max_shown?: number; // asset names listed per finding, 0-50, default 3
-  // Target noise profile; the stored setting wins over ARTEX_NOISE_PROFILE. Applies to the next request.
+  // Target noise profile; the stored setting wins over OPENAI_NOISE_PROFILE. Applies to the next request.
   noise_profile?: NoiseProfileName;
 }
 
@@ -1917,7 +1917,7 @@ export interface TamperDryRunResult extends TamperDryRunIO {
   lines: TamperTraceLine[] | null;
 }
 
-// ---- Inbound chat bridge (drive ARTEX from a chat app) ----
+// ---- Inbound chat bridge (drive OpenAI from a chat app) ----
 export interface ChatBridgeIdentity {
   id: string;
   username: string;

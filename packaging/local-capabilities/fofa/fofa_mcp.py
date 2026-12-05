@@ -58,7 +58,7 @@ def search(args):
     })
     req = urllib.request.Request(
         "https://fofa.info/api/v1/search/all?" + params,
-        headers={"Accept": "application/json", "User-Agent": "ARTEX-FOFA-MCP/1"})
+        headers={"Accept": "application/json", "User-Agent": "OpenAI-FOFA-MCP/1"})
     try:
         with opener.open(req, timeout=15) as response:
             raw = response.read(MAX + 1)
@@ -100,7 +100,7 @@ def dispatch(msg):
         protocol = params.get("protocolVersion")
         result = {"protocolVersion": protocol if protocol in PROTOCOLS else PROTOCOLS[-1],
                   "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "artex-fofa", "version": "1.1.0"}}
+                  "serverInfo": {"name": "openai-fofa", "version": "1.1.0"}}
     elif method == "ping":
         result = {}
     elif method == "tools/list":

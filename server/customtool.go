@@ -18,15 +18,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/egress"
-	"github.com/Autumn-27/artex/guard"
-	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/artex/notify"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/config"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/egress"
+	"github.com/hexsen929/openai/guard"
+	"github.com/hexsen929/openai/intercept"
+	"github.com/hexsen929/openai/notify"
 )
 
 // This file implements the custom tool executor (docs/custom-tool-design.md). tools rows

@@ -29,13 +29,13 @@ jobs:
           PUPPETEER_SKIP_DOWNLOAD: 'true'
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         run: |
-          npm install --prefix "$RUNNER_TEMP/artex-browser-mcps" --no-save --no-package-lock --ignore-scripts \
+          npm install --prefix "$RUNNER_TEMP/openai-browser-mcps" --no-save --no-package-lock --ignore-scripts \
             @playwright/mcp@0.0.86 js-reverse-mcp@4.0.5 @jshookmcp/jshook@0.4.2
       - name: Install disposable Chromium
         run: |
-          node "$RUNNER_TEMP/artex-browser-mcps/node_modules/playwright-core/cli.js" install --with-deps chromium
-          browser=$(node -e 'process.stdout.write(require(process.argv[1]).chromium.executablePath())' "$RUNNER_TEMP/artex-browser-mcps/node_modules/playwright-core")
-          printf 'ARTEX_BROWSER_EXECUTABLE=%s\n' "$browser" >> "$GITHUB_ENV"
-          printf 'ARTEX_BROWSER_MCP_SMOKE_DIR=%s\n' "$RUNNER_TEMP/artex-browser-mcps" >> "$GITHUB_ENV"
+          node "$RUNNER_TEMP/openai-browser-mcps/node_modules/playwright-core/cli.js" install --with-deps chromium
+          browser=$(node -e 'process.stdout.write(require(process.argv[1]).chromium.executablePath())' "$RUNNER_TEMP/openai-browser-mcps/node_modules/playwright-core")
+          printf 'OPENAI_BROWSER_EXECUTABLE=%s\n' "$browser" >> "$GITHUB_ENV"
+          printf 'OPENAI_BROWSER_MCP_SMOKE_DIR=%s\n' "$RUNNER_TEMP/openai-browser-mcps" >> "$GITHUB_ENV"
       - name: Verify shared pages, named attach, cleanup and operator hand-back
         run: go test ./server -run '^TestSharedBrowserMCPPackagesSmoke$' -count=3 -v -timeout 5m

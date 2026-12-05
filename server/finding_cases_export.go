@@ -2,8 +2,8 @@ package server
 
 import (
 	"bytes"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/report"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/report"
 	"net/http"
 	"os"
 	"strconv"
@@ -43,7 +43,7 @@ func (s *Server) exportFindingCase(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "Case membership changed; reload before exporting")
 		return
 	}
-	stage, err := os.MkdirTemp("", "artex-case-export-")
+	stage, err := os.MkdirTemp("", "openai-case-export-")
 	if err != nil {
 		writeErr(w, 503, "Could not stage case export")
 		return

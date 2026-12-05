@@ -14,7 +14,7 @@ const sharedBrowserUsesPipe = false
 
 // startSharedBrowserCDP starts Chromium on non-Unix platforms (where ExtraFiles
 // is unavailable) using an ephemeral loopback port, deletes DevToolsActivePort
-// immediately after reading it, and routes MCP clients through ARTEX's
+// immediately after reading it, and routes MCP clients through OpenAI's
 // authenticated CDP proxy.
 func (b *sharedBrowser) startSharedBrowserCDP(ctx context.Context, cmd *exec.Cmd, profileDir string) (*cdpConn, <-chan struct{}, error) {
 	if err := cmd.Start(); err != nil {

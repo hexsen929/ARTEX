@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/kb"
+	"github.com/hexsen929/openai/kb"
 )
 
 func TestKBImportBatchContinuesPastInvalidAndPreservesExisting(t *testing.T) {
@@ -71,7 +71,7 @@ func TestKBExportDropsLocalFindingIdentityAndCanOmitContent(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Format != "artex-kb-v1" {
+	if payload.Format != "openai-kb-v1" {
 		t.Fatal(payload)
 	}
 	var got kb.Entry

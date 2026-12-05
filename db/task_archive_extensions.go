@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/honeydetect"
+	"github.com/hexsen929/openai/honeydetect"
 )
 
 type taskArchiveTableQuery struct {

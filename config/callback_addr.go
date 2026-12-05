@@ -30,7 +30,7 @@ type CallbackAddress struct {
 // errors and invalid higher-priority values are returned, never hidden by a
 // fallback to an older address. This resolver does not touch active resources.
 func ResolveCallbackAddr(store CallbackSettingStore) (CallbackAddress, error) {
-	if raw := os.Getenv("ARTEX_CALLBACK_ADDR"); strings.TrimSpace(raw) != "" {
+	if raw := os.Getenv("OPENAI_CALLBACK_ADDR"); strings.TrimSpace(raw) != "" {
 		address, err := ValidateCallbackAddr(raw)
 		result := CallbackAddress{Address: address, Source: "env", Locked: true}
 		if err != nil {

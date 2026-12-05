@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Autumn-27/artex/kb"
+	"github.com/hexsen929/openai/kb"
 )
 
 func TestKBExplicitUpdatePreservesHumanFieldsAndRejectsStaleToken(t *testing.T) {

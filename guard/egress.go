@@ -263,7 +263,7 @@ func EgressProtectionFromContext(ctx context.Context) *EgressGuard {
 	return eg
 }
 
-const protectedText = "[ARTEX protected content omitted: platform secret or inspection limit]"
+const protectedText = "[OpenAI protected content omitted: platform secret or inspection limit]"
 
 var protectedInput = json.RawMessage(`{"platform_input_redacted":true,"reason":"platform secret or inspection limit"}`)
 

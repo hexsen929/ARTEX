@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/honeydetect"
+	"github.com/hexsen929/openai/honeydetect"
 )
 
 func TestHoneypotSignalPersistenceScopeAndSourceIsolation(t *testing.T) {

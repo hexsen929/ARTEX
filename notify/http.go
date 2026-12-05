@@ -32,13 +32,13 @@ import (
 // However, a "local SMTP relay" (postfix on 127.0.0.1:25) is a common setup for
 // self-hosted email, and an across-the-board ban would strand people. So there
 // is an explicit escape hatch instead of a hardcoded allowance:
-// set ARTEX_NOTIFY_ALLOW_LOCAL=1 to allow it.
+// set OPENAI_NOTIFY_ALLOW_LOCAL=1 to allow it.
 //
 // It is exported as AllowLocalTargetsEnv so tests can turn it on explicitly —
 // many test cases in this package and the server package use httptest fake
 // receivers on 127.0.0.1, and without turning it on they would all be stopped by
 // the guard.
-const AllowLocalTargetsEnv = "ARTEX_NOTIFY_ALLOW_LOCAL"
+const AllowLocalTargetsEnv = "OPENAI_NOTIFY_ALLOW_LOCAL"
 
 func allowLocalTargets() bool {
 	v := strings.TrimSpace(os.Getenv(AllowLocalTargetsEnv))
@@ -325,6 +325,6 @@ func RedactTransportError(err error) string { return redactTransportError(err) }
 // channels do: http(s) only, a host, and no loopback or link-local literal.
 func ValidateEndpointURL(raw string) error { return validateHTTPURL(raw) }
 
-// AllowLocalTargets reports whether ARTEX_NOTIFY_ALLOW_LOCAL is set, the
+// AllowLocalTargets reports whether OPENAI_NOTIFY_ALLOW_LOCAL is set, the
 // explicit opt-in for local and test endpoints.
 func AllowLocalTargets() bool { return allowLocalTargets() }

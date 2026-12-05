@@ -16,8 +16,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/artex/cvecorpus"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/cvecorpus"
 )
 
 func (s *Server) seedOfflineTools() {
@@ -36,7 +36,7 @@ func (s *Server) seedOfflineTools() {
 }
 
 func (s *Server) offlineRoot() string {
-	if p := strings.TrimSpace(os.Getenv("ARTEX_RESOURCE_DIR")); p != "" {
+	if p := strings.TrimSpace(os.Getenv("OPENAI_RESOURCE_DIR")); p != "" {
 		return p
 	}
 	return filepath.Join(s.dataDir, "resources", "offline")

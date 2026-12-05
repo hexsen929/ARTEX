@@ -3,14 +3,14 @@ package llmrec
 import (
 	"context"
 	"fmt"
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 	"iter"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/memcontext"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/hexsen929/openai/memcontext"
 )
 
 type memoryPrivacyProbe struct{ t *testing.T }

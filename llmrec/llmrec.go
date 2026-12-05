@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/guard"
-	"github.com/Autumn-27/artex/memcontext"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/guard"
+	"github.com/hexsen929/openai/memcontext"
 )
 
 // errStreamAbandoned marks a stream whose consumer stopped reading before
@@ -466,7 +466,7 @@ func safeRawRecord(ctx context.Context, raw string) string {
 				continue
 			}
 			if safe := guard.SafeToolInput(ctx, []byte(payload)); string(safe) != payload {
-				return "[ARTEX protected raw body omitted]"
+				return "[OpenAI protected raw body omitted]"
 			}
 		}
 	}

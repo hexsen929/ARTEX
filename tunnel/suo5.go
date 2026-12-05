@@ -29,8 +29,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/session"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/session"
 )
 
 // AdapterSuo5 是台账 adapter 字段的 suo5 取值。
@@ -192,10 +192,10 @@ func PlanSuo5(o *Suo5PlanOpts) (*Plan, error) {
 // 投 payload → 探 URL → 起 CLI → 决定性验证 → 标 alive；任一失败逐层回滚（含删行）。
 func (m *Manager) deploySuo5(ctx context.Context, p *Plan) (*db.TunnelRecord, error) {
 	if m.suo5Path == "" {
-		return nil, fmt.Errorf("suo5 二进制缺失：把 suo5 放到 data/tools/suo5 或设 ARTEX_SUO5_PATH 后重试")
+		return nil, fmt.Errorf("suo5 二进制缺失：把 suo5 放到 data/tools/suo5 或设 OPENAI_SUO5_PATH 后重试")
 	}
 	if m.suo5PayloadsDir == "" {
-		return nil, fmt.Errorf("suo5 payloads 目录缺失：放到 data/tools/suo5-payloads 或设 ARTEX_SUO5_PAYLOADS_DIR 后重试")
+		return nil, fmt.Errorf("suo5 payloads 目录缺失：放到 data/tools/suo5-payloads 或设 OPENAI_SUO5_PAYLOADS_DIR 后重试")
 	}
 	if p.SocksPort <= 0 {
 		return nil, fmt.Errorf("计划缺 socks 入口端口（socks_port)")

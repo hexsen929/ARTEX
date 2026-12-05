@@ -1,12 +1,12 @@
 // CI-only checks against the production static export and synthetic APIs.
-// No ARTEX process, database, proxy engine, target or registered VPS is contacted.
+// No OpenAI process, database, proxy engine, target or registered VPS is contacted.
 import assert from "node:assert/strict";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { extname, resolve } from "node:path";
 
-const require = createRequire(process.env.ARTEX_UI_PLAYWRIGHT ?? import.meta.url);
+const require = createRequire(process.env.OPENAI_UI_PLAYWRIGHT ?? import.meta.url);
 const { chromium } = require("playwright");
 const root = resolve("out");
 const artifacts = resolve("ui-artifacts");
@@ -28,8 +28,8 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ timezoneId: "Asia/Shanghai" });
 await context.addInitScript(() => {
-  localStorage.setItem("artex_token", "synthetic-proxy-restoration-fixture");
-  localStorage.setItem("artex.locale", "en");
+  localStorage.setItem("openai_token", "synthetic-proxy-restoration-fixture");
+  localStorage.setItem("openai.locale", "en");
 });
 const externalRequests = [];
 await context.route("**/*", (route) => {

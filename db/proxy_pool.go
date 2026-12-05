@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/Autumn-27/artex/proxypool"
+	"github.com/hexsen929/openai/proxypool"
 )
 
 var colProxyPoolConfig = secretColumn{"proxy_pool_config", "config", true, ""}

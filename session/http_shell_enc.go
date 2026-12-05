@@ -178,7 +178,7 @@ func encCrypt(key []byte, mode string, frame []byte) ([]byte, error) {
 		padded := pkcs7Pad(frame, aes.BlockSize)
 		ct := make([]byte, len(padded))
 		cipher.NewCBCEncrypter(block, iv).CryptBlocks(ct, padded)
-		mac := hmac.New(sha256.New, encSubKey(key, "artex-mac-v1"))
+		mac := hmac.New(sha256.New, encSubKey(key, "openai-mac-v1"))
 		mac.Write(iv)
 		mac.Write(ct)
 		out := make([]byte, 0, len(iv)+len(ct)+encCBCMAC)
@@ -216,7 +216,7 @@ func encDecrypt(key []byte, mode string, blob []byte) ([]byte, error) {
 		iv := blob[:encCBCIV]
 		ct := blob[encCBCIV : len(blob)-encCBCMAC]
 		mac := blob[len(blob)-encCBCMAC:]
-		m := hmac.New(sha256.New, encSubKey(key, "artex-mac-v1"))
+		m := hmac.New(sha256.New, encSubKey(key, "openai-mac-v1"))
 		m.Write(iv)
 		m.Write(ct)
 		if !hmac.Equal(mac, m.Sum(nil)) {
@@ -256,7 +256,7 @@ func (t *encTransport) doOnce(ctx context.Context, req encRequest, mode string, 
 		return nil, opError("http", "构造请求失败: %v", err)
 	}
 	hreq.Header.Set("Content-Type", "text/plain")
-	hreq.Header.Set("User-Agent", "Mozilla/5.0 (ARTEX)")
+	hreq.Header.Set("User-Agent", "Mozilla/5.0 (OpenAI)")
 	resp, err := t.client.Do(hreq)
 	if err != nil {
 		return nil, opError("http", "HTTP 请求失败（目标不可达/超时/连接重置）: %v", err)

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/egress"
+	"github.com/hexsen929/openai/egress"
 )
 
 // remoteAddrConn reports a chosen remote address so negotiateAuth can be driven

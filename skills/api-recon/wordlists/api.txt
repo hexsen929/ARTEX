@@ -1,4 +1,4 @@
-# Curated API, console, auth, and service-discovery wordlist for ARTEX
+# Curated API, console, auth, and service-discovery wordlist for OpenAI
 /
 /login
 /logout

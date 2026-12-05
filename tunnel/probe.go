@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/session"
+	"github.com/hexsen929/openai/session"
 )
 
 // probeTimeout 是单条探针命令的目标侧超时。
@@ -77,11 +77,11 @@ func (r *ProbeReport) FirstOKPort() int {
 	return 0
 }
 
-// probeCmd 组装一条带确定性哨兵的探针命令。标记形如 ARTEX_<TAG>_OK /
-// ARTEX_<TAG>_FAIL，解析只认标记（PivotHub 语义：输出污染/粘连不得误判）。
+// probeCmd 组装一条带确定性哨兵的探针命令。标记形如 OPENAI_<TAG>_OK /
+// OPENAI_<TAG>_FAIL，解析只认标记（PivotHub 语义：输出污染/粘连不得误判）。
 func probeCmd(kind, tag, target string) string {
-	ok := "ARTEX_" + tag + "_OK"
-	fail := "ARTEX_" + tag + "_FAIL"
+	ok := "OPENAI_" + tag + "_OK"
+	fail := "OPENAI_" + tag + "_FAIL"
 	host, port, _ := net.SplitHostPort(target)
 	switch kind {
 	case "tcp":
@@ -109,13 +109,13 @@ func probeCmd(kind, tag, target string) string {
 	return "echo " + fail
 }
 
-// ParseProbeOutput 解析探针回显：只认 ARTEX_<TAG>_OK / _FAIL 哨兵。
+// ParseProbeOutput 解析探针回显：只认 OPENAI_<TAG>_OK / _FAIL 哨兵。
 // 第二返回值表示是否找到标记（false = 通道异常/输出被污染，按不通处理但 Detail 如实记录）。纯函数。
 func ParseProbeOutput(tag, out string) (ok, found bool) {
-	if strings.Contains(out, "ARTEX_"+tag+"_OK") {
+	if strings.Contains(out, "OPENAI_"+tag+"_OK") {
 		return true, true
 	}
-	if strings.Contains(out, "ARTEX_"+tag+"_FAIL") {
+	if strings.Contains(out, "OPENAI_"+tag+"_FAIL") {
 		return false, true
 	}
 	return false, false
@@ -124,7 +124,7 @@ func ParseProbeOutput(tag, out string) (ok, found bool) {
 // ParseTCPOutput 解析 TCP 探针回显为三态（见 TCPState)。只认哨兵；
 // 注意带后缀的标记（_OK_REFUSED 等）必须先于裸 _OK/_FAIL 匹配。纯函数。
 func ParseTCPOutput(tag, out string) (state TCPState, found bool) {
-	base := "ARTEX_" + tag + "_OK"
+	base := "OPENAI_" + tag + "_OK"
 	switch {
 	case strings.Contains(out, base+"_REFUSED"):
 		return TCPRefused, true

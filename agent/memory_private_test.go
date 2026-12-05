@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/llmguard"
-	"github.com/Autumn-27/artex/memcontext"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/hexsen929/openai/llmguard"
+	"github.com/hexsen929/openai/memcontext"
 )
 
 const memoryErrorCanary = "memory-vendor-echo-canary-f94c"

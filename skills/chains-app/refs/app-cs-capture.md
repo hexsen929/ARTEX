@@ -2,7 +2,7 @@
 
 ### 起手三问:先抓包 还是 先逆向 还是 先看权限清单
 **Q1**: 拿到一个陌生的 App(Android/iOS/PC 富客户端)想打接口,时间有限,该从哪切入?
-**A1**: 三条路并行判断成本:(a) 先透明代理抓一遍看流量走不走 HTTP,20 分钟能出结论;(b) 拿 apk/ipa 静态看 AndroidManifest / Info.plist、看 usesCleartextTraffic、network_security_config、有没有 pin 声明,10 分钟出结论;(c) 看有没有公开的 API 文档或 web 版同源接口。三条同时开,谁先出线索走谁。
+**A1**: 三条路并行判断成本:(a) 先透明代理抓一遍看流量走不走 HTTP,20 分钟能出结论;(b) 拿 apk/ipa 静态看 AndroidManifest / Info.plist、看 usesCleopenaitTraffic、network_security_config、有没有 pin 声明,10 分钟出结论;(c) 看有没有公开的 API 文档或 web 版同源接口。三条同时开,谁先出线索走谁。
 **Q2**: 三条都不太顺,继续硬啃哪条?
 **A2**: 优先补齐【指纹】:APK 用 apktool + jadx 打开,搜关键字 okhttp/retrofit/pinner/certificate/x509/protobuf/grpc/websocket/xxtea/aes,15 分钟内定位它的网络栈到底是啥;协议栈定了,后续所有工具选择才有依据。
 **Q3**: 静态里全是壳(360/爱加密/娜迦/梆梆)完全看不到源码怎么办?

@@ -3,8 +3,8 @@ package agent
 import (
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/db"
 )
 
 func TestTaskChatContextIsExplicitAndDoesNotShareMutableToolSlices(t *testing.T) {

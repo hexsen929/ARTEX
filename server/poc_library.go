@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/kb"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/config"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/kb"
 )
 
 func fileExists(path string) bool {
@@ -199,7 +199,7 @@ func (s *Server) pocLibraryImport(w http.ResponseWriter, r *http.Request) {
 		dir = filepath.Join(s.offlineRoot(), "redteam")
 	}
 	if dir == "" {
-		writeErr(w, 400, "configure ARTEX_KB_DIR or knowledge_dir, or supply entries")
+		writeErr(w, 400, "configure OPENAI_KB_DIR or knowledge_dir, or supply entries")
 		return
 	}
 	entries, err := db.ReadLegacyKB(r.Context(), dir)

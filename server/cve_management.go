@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/cvecorpus"
+	"github.com/hexsen929/openai/cvecorpus"
 )
 
 const cveAutoSyncKey = "cve_autosync"
@@ -39,7 +39,7 @@ func (s *Server) initCVEManagement() {
 			c.auto = v == "on"
 		}
 	}
-	if v := strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_CVE_AUTOSYNC"))); v != "" {
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("OPENAI_CVE_AUTOSYNC"))); v != "" {
 		c.override = v
 		c.auto = v == "on" || v == "1" || v == "true" || v == "yes"
 	}
@@ -259,7 +259,7 @@ func (s *Server) cveAutoSyncSet(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.override != "" {
-		writeErr(w, 409, "ARTEX_CVE_AUTOSYNC overrides this setting")
+		writeErr(w, 409, "OPENAI_CVE_AUTOSYNC overrides this setting")
 		return
 	}
 	value := "off"

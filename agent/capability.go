@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/hexsen929/openai/db"
 )
 
 var capabilityStrictOverride atomic.Int32 // 0=env, 1=shadow(false), 2=strict(true)
@@ -36,7 +36,7 @@ func capabilityStrictEnabled() bool {
 	case 2:
 		return true
 	default:
-		return os.Getenv("ARTEX_CAPABILITY_STRICT") == "1"
+		return os.Getenv("OPENAI_CAPABILITY_STRICT") == "1"
 	}
 }
 

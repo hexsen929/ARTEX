@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/traffic"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/traffic"
 )
 
 // ProxyAddr is the one source of truth for "is there a proxy in the path":

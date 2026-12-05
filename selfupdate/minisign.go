@@ -19,15 +19,15 @@ const sigAsset = sumsAsset + ".minisig"
 
 // releasePublicKey is this fork's own release key, optionally injected by the
 // cloud build. Never trust another fork's key just because its code was ported.
-// An operator may also pin a key with ARTEX_UPDATE_PUBLIC_KEY.
+// An operator may also pin a key with OPENAI_UPDATE_PUBLIC_KEY.
 var releasePublicKey string
 
-const publicKeyEnv = "ARTEX_UPDATE_PUBLIC_KEY"
+const publicKeyEnv = "OPENAI_UPDATE_PUBLIC_KEY"
 
 // skipSignEnv 是逃生门：置 1 时跳过验签（仅降级兼容旧 Release 等紧急场景使用，
 // 会打警告）。配置公钥后 fail-closed；未配置时兼容本 fork 已有的无签名
 // Releases，但 SHA256SUMS 校验仍然是强制的。
-const skipSignEnv = "ARTEX_UPDATE_SKIP_SIGN"
+const skipSignEnv = "OPENAI_UPDATE_SKIP_SIGN"
 
 // minisign 文件格式（参考 https://jedisct1.github.io/minisign/ 与 minisign 源码）：
 //

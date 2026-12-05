@@ -1,12 +1,12 @@
 // CI-only browser checks against web/out. All target/session/tunnel responses
-// below are synthetic; no real ARTEX process, target or command is started.
+// below are synthetic; no real OpenAI process, target or command is started.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { extname, resolve } from "node:path";
 
-const require = createRequire(process.env.ARTEX_UI_PLAYWRIGHT ?? import.meta.url);
+const require = createRequire(process.env.OPENAI_UI_PLAYWRIGHT ?? import.meta.url);
 const { chromium } = require("playwright");
 const root = resolve("out");
 const artifacts = resolve("ui-artifacts");
@@ -26,8 +26,8 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ timezoneId: "Asia/Shanghai" });
 await context.addInitScript(() => {
-  localStorage.setItem("artex_token", "synthetic-intranet-fixture");
-  localStorage.setItem("artex.locale", "en");
+  localStorage.setItem("openai_token", "synthetic-intranet-fixture");
+  localStorage.setItem("openai.locale", "en");
 });
 await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
 const requests = [];
@@ -115,7 +115,7 @@ await context.route("**/api/**", async (route) => {
     { id: 8, task_id: Number(query.task_id), domain: "synthetic.example", username: "synthetic-account", password: "__masked__", source: "user", note: "Synthetic masked account" },
     { id: 9, task_id: Number(query.task_id), domain: "synthetic.example", username: "synthetic-otp-account", password: "", source: "agent", note: "Synthetic passwordless account" },
   ] };
-  else if (path === "/intranet/topology") data = { nodes: [{ id: "platform", label: "ARTEX", kind: "platform", ip: "", session_ids: [], status: "alive" }, { id: "host", label: `host-${query.task_id}.example`, kind: "host", ip: "10.20.0.5", session_ids: query.task_id === "12" ? [101] : [202], status: "alive" }], edges: [{ source: "platform", target: "host", kind: "tunnel", tunnel_id: 301, status: "alive" }] };
+  else if (path === "/intranet/topology") data = { nodes: [{ id: "platform", label: "OpenAI", kind: "platform", ip: "", session_ids: [], status: "alive" }, { id: "host", label: `host-${query.task_id}.example`, kind: "host", ip: "10.20.0.5", session_ids: query.task_id === "12" ? [101] : [202], status: "alive" }], edges: [{ source: "platform", target: "host", kind: "tunnel", tunnel_id: 301, status: "alive" }] };
   else if (/^\/sessions\/\d+\/exec$/.test(path)) {
     if (delayCommand) await new Promise((done) => { releaseCommand = done; });
     data = { stdout: delayCommand ? "STALE PREVIOUS TASK OUTPUT" : "Synthetic command output", stderr: "" };

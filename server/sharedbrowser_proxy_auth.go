@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/hexsen929/openai/db"
 	socksproxy "golang.org/x/net/proxy"
 )
 

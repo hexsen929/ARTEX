@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/hexsen929/openai/intercept"
 )
 
 func TestSessionHTTPTransportBlocksMissingNativeGate(t *testing.T) {

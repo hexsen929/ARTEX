@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent/chainskel"
+	"github.com/hexsen929/openai/agent/chainskel"
 )
 
 func TestIntentChainSchemaCoversSingleAndBatch(t *testing.T) {

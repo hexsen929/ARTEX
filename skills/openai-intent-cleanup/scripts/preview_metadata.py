@@ -10,7 +10,7 @@ import stat
 import sys
 from contextlib import contextmanager
 
-SCRATCH = ".artex-disposable"
+SCRATCH = ".openai-disposable"
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 1000
 MAX_PATH = 4096

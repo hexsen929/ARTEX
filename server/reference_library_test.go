@@ -15,8 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/docrefs"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/docrefs"
 )
 
 func referenceTestServer(t *testing.T) (*Server, string, string) {
@@ -161,7 +161,7 @@ func TestReferenceSemanticIndexAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !ready {
-		if os.Getenv("ARTEX_REQUIRE_PGVECTOR") == "1" {
+		if os.Getenv("OPENAI_REQUIRE_PGVECTOR") == "1" {
 			t.Fatal("required vector fixture missing")
 		}
 		t.Skip("optional pgvector not installed")
@@ -257,7 +257,7 @@ func referencePDFFixture() []byte {
 }
 func TestReferenceNativePDFExtraction(t *testing.T) {
 	if _, err := exec.LookPath("pdftotext"); err != nil {
-		if os.Getenv("ARTEX_REQUIRE_POPPLER") == "1" {
+		if os.Getenv("OPENAI_REQUIRE_POPPLER") == "1" {
 			t.Fatal(err)
 		}
 		t.Skip("optional Poppler converter missing")

@@ -1,5 +1,5 @@
 // Loaded only in the per-run MCP child. The saved MCP and installed package are
-// left intact; its CDP token is revoked by ARTEX when the run ends.
+// left intact; its CDP token is revoked by OpenAI when the run ends.
 import { register } from 'node:module';
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 export function sharedBrowserDiscoveryFetch(originalFetch, endpoint) {
   const discovery = new URL(endpoint);
   if (!['ws:', 'wss:'].includes(discovery.protocol) || !/^\/cdp\/[a-f0-9]+\/devtools\/browser$/.test(discovery.pathname)) {
-    throw new Error('Invalid ARTEX shared browser endpoint');
+    throw new Error('Invalid OpenAI shared browser endpoint');
   }
   discovery.protocol = discovery.protocol === 'wss:' ? 'https:' : 'http:';
   discovery.pathname = discovery.pathname.replace(/\/devtools\/browser$/, '/json/version');
@@ -25,7 +25,7 @@ export function sharedBrowserDiscoveryFetch(originalFetch, endpoint) {
   };
 }
 
-const installed = Symbol.for('artex.sharedBrowser.puppeteer');
+const installed = Symbol.for('openai.sharedBrowser.puppeteer');
 const hookedEntries = new Set();
 
 // Resolve through Node's original import conditions, then expose both default
@@ -103,11 +103,11 @@ export async function installJSHookBridge(entry, endpoint) {
   return true;
 }
 
-const endpoint = process.env.ARTEX_SHARED_BROWSER_CDP_ENDPOINT;
+const endpoint = process.env.OPENAI_SHARED_BROWSER_CDP_ENDPOINT;
 if (endpoint) {
-  if (process.env.ARTEX_SHARED_BROWSER_ADAPTER === 'js-reverse') {
+  if (process.env.OPENAI_SHARED_BROWSER_ADAPTER === 'js-reverse') {
     globalThis.fetch = sharedBrowserDiscoveryFetch(globalThis.fetch, endpoint);
-  } else if (process.env.ARTEX_SHARED_BROWSER_ADAPTER === 'jshook') {
+  } else if (process.env.OPENAI_SHARED_BROWSER_ADAPTER === 'jshook') {
     await installJSHookBridge(process.argv[1], endpoint);
   }
 }

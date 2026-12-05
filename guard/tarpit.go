@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/norma/hook"
+	"github.com/hexsen929/openai/intercept"
 	"golang.org/x/net/idna"
 )
 

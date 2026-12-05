@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/Autumn-27/artex/agent/chainskel"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/hexsen929/openai/agent/chainskel"
 )
 
 func chainIntentSchema(schema map[string]any) map[string]any {

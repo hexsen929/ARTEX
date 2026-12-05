@@ -9,12 +9,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/llmrec"
-	"github.com/Autumn-27/artex/memcontext"
-	longmemory "github.com/Autumn-27/artex/memory"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/hexsen929/openai/agent"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/llmrec"
+	"github.com/hexsen929/openai/memcontext"
+	longmemory "github.com/hexsen929/openai/memory"
 )
 
 // Error text from providers and database drivers can contain request bodies,

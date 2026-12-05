@@ -22,7 +22,7 @@ const (
 	initArrOff = 0x1000
 )
 
-var magic = []byte("ARTEXLDPATHv1\x00\x00\x00") // 16B,与 session/bypass.go 一致
+var magic = []byte("OPENAILDPATHv1\x00\x00") // 16B,与 session/bypass.go 一致
 
 // constructor 产出构造器机器码。rip 相对寻址的 disp 由布局常量计算，不写死。
 func constructor() []byte {

@@ -17,8 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/traffic"
+	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/traffic"
 )
 
 type egressTunnelFixture func(context.Context, int64) ([]*db.TunnelRecord, error)
