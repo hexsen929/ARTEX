@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -51,12 +52,40 @@ func TestTaskEgressUsesWorkerChainWithCaptureOnAndOff(t *testing.T) {
 				_, _ = io.WriteString(w, `{"ip":"192.0.2.10"}`)
 			}))
 			defer direct.Close()
-			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			proxyResponse := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				proxyHits.Add(1)
 				if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 					t.Error("echo request carried application authentication")
 				}
 				_, _ = io.WriteString(w, `{"ip":"198.51.100.20"}`)
+			})
+			// The recording proxy also uses CONNECT for plain HTTP upstream
+			// connections. Model a real proxy tunnel, not a JSON-only endpoint.
+			proxyTarget := httptest.NewServer(proxyResponse)
+			defer proxyTarget.Close()
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodConnect {
+					proxyResponse.ServeHTTP(w, r)
+					return
+				}
+				upstream, err := net.Dial("tcp", proxyTarget.Listener.Addr().String())
+				if err != nil {
+					http.Error(w, "fixture tunnel unavailable", 502)
+					return
+				}
+				defer upstream.Close()
+				client, buffered, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					return
+				}
+				defer client.Close()
+				_, _ = buffered.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
+				_ = buffered.Flush()
+				copied := make(chan struct{})
+				go func() { _, _ = io.Copy(upstream, buffered); close(copied) }()
+				_, _ = io.Copy(client, upstream)
+				_ = client.Close()
+				<-copied
 			}))
 			defer proxy.Close()
 			u, _ := url.Parse(proxy.URL)
@@ -64,7 +93,7 @@ func TestTaskEgressUsesWorkerChainWithCaptureOnAndOff(t *testing.T) {
 			s := taskEgressFixture(t, func() string { return u.String() }, capture)
 			report := s.measureTaskEgress(t.Context(), 7, direct.URL, false)
 			if report.Task == nil || !report.Task.OK || report.Task.IP != "198.51.100.20" || report.Route.Mode != "global" || report.Route.Capture != capture || report.Direct != nil {
-				t.Fatalf("wrong task chain result: %+v", report)
+				t.Fatalf("wrong task chain result: %+v, task: %+v", report, report.Task)
 			}
 			if directHits.Load() != 0 || proxyHits.Load() != 1 {
 				t.Fatal("task-only measurement unexpectedly contacted the direct echo")
