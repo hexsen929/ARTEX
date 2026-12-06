@@ -9,7 +9,10 @@ import (
 )
 
 // Match strings.TrimSpace, including Unicode whitespace, in the published schema.
-const factWhitespace = "\t\n\v\f\r \u0085   -     　"
+// Escape control characters in the regex itself. Some Anthropic-compatible
+// gateways reject the entire tool list when these are literal characters.
+// \xNN works in both Go's regexp and ECMAScript; \uNNNN does not compile in Go.
+const factWhitespace = `\t\n\v\f\r \x85\xa0` + "  -     　"
 
 func factAssetIDSchema() map[string]any {
 	return map[string]any{
@@ -34,10 +37,10 @@ func factItemSchema() map[string]any {
 	}, "summary")
 	summary := schema["properties"].(map[string]any)["summary"].(map[string]any)
 	summary["minLength"] = 1
-	// Ollama and llama.cpp reject unanchored patterns, and "." stops at line
-	// ends there, so spell out "contains a non-whitespace character" with
-	// anchors and character classes only.
-	summary["pattern"] = "^[" + factWhitespace + "]*[^" + factWhitespace + "]([" + factWhitespace + "]|[^" + factWhitespace + "])*$"
+	// Keep the pattern anchored for Ollama/llama.cpp, but avoid the repeated
+	// whitespace alternation that Anthropic-compatible gateways may reject.
+	// [\s\S] includes newlines in both Go and ECMAScript regular expressions.
+	summary["pattern"] = `^[\s\S]*[^` + factWhitespace + `][\s\S]*$`
 	schema["additionalProperties"] = false
 	return schema
 }
