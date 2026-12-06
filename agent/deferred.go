@@ -19,12 +19,13 @@ import (
 // skill loads. Returns a single plain segment + boundary 0 when there is no global
 // block to add.
 func deferredSystem(sysText string, def DeferredInfo) (system []string, boundary int) {
+	sysText, policy := splitArmorPolicy(sysText)
 	sysText += def.FindingGuidance + def.SkillIndex
 	block := actool.RenderDeferredToolsBlock(def.GlobalNames)
 	if block == "" {
-		return []string{sysText}, 0
+		return []string{sysText + policy}, 0
 	}
-	system = []string{sysText, block}
+	system = []string{sysText, block + policy}
 	boundary = len(system) // b >= len → whole system prompt cached (SDK guard)
 	return system, boundary
 }

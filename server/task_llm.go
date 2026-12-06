@@ -564,7 +564,14 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 			// bundle was still in use. Agent/global fallback errors follow the legacy
 			// behavior and never mutate task failover state.
 			if selection.profileID == 0 || !isQuotaExhaustedError(streamErr) {
-				yield(llm.StreamEvent{}, streamErr)
+				if committed {
+					// The protocol validator can discover a missing terminal event
+					// after a tool call was delivered. Prevent the intent-level
+					// retry layer from replaying that already-started work.
+					yield(llm.StreamEvent{}, &taskLLMError{taskID: taskID, cause: streamErr})
+				} else {
+					yield(llm.StreamEvent{}, streamErr)
+				}
 				return
 			}
 			transition, markErr := hooks.exhaust(selection, streamErr)

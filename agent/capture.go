@@ -100,6 +100,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 
 	var finalText string
 	var rerr error
+	var visibleText bool
 	for ev, err := range s.Prompt(ctx, input) {
 		if err != nil {
 			flush()
@@ -159,6 +160,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 				return finalText, reason, ErrPollLoopDetected
 			}
 		case harness.KindText:
+			visibleText = visibleText || strings.TrimSpace(ev.Text) != ""
 			addDelta("text", ev.Text)
 		case harness.KindThinking:
 			addDelta("thinking", ev.Text)
@@ -176,6 +178,8 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 			}
 		case harness.KindResult:
 			if ev.Terminal != nil {
+				terminal := checkedRunTerminal(ctx, *ev.Terminal, visibleText, lastTool.name != "")
+				ev.Terminal = &terminal
 				if ev.Terminal.Reason != harness.ReasonAbortedStreaming {
 					sidequestion.Finish(ctx, ev.Terminal.Messages)
 				}
@@ -189,7 +193,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 				}
 				flush() // flush any trailing thinking / non-final text
 				sum, detail := ev.Terminal.Text, ev.Terminal.Text
-				if sum == "" || ev.Terminal.Reason == harness.ReasonAbortedTools || ev.Terminal.Reason == harness.ReasonAbortedStreaming {
+				if strings.TrimSpace(sum) == "" || ev.Terminal.Reason == harness.ReasonAbortedTools || ev.Terminal.Reason == harness.ReasonAbortedStreaming {
 					sum, detail = terminalText(ctx, ev.Terminal, lastTool)
 				}
 				u := ev.Terminal.Usage // cumulative token usage for this session

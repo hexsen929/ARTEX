@@ -1192,6 +1192,43 @@ export const api = {
 
   // ---- app settings (runtime toggles) ----
   settings: () => get<Settings>(`/settings`),
+  // 破甲统计：词表条数 + 拒答嗅探计数
+  armorStatus: () => get<import("@/lib/types").ArmorStatus>("/armor/status"),
+  // 最近落库的拒答样本（第三层闭环）
+  armorRefusalSamples: (limit = 50) =>
+    get<{ samples: import("@/lib/types").ArmorRefusalSample[]; today: number }>(`/armor/refusal-samples?limit=${limit}`),
+  // AI 改写：用模型把一段文本改写成中性表述（返回 原文/词表/AI 三份对照）
+  armorAIRewrite: (text: string) =>
+    post<import("@/lib/types").ArmorAIRewriteResult>("/armor/ai-rewrite", { text }),
+  // AI 从拒答样本里提炼规则；apply=true 直接写库并生效
+  armorAIProposeRules: (opts: { texts?: string[]; limit?: number; apply?: boolean }) =>
+    post<import("@/lib/types").ArmorProposeResult>("/armor/ai-propose-rules", opts),
+  // 兜底模型（本地无反审查）：主模型三层尽败后接管执行
+  armorFallback: () => get<{ profile_id: number }>("/armor/fallback"),
+  setArmorFallback: (profileId: number) =>
+    post<{ ok: boolean }>("/armor/fallback", { profile_id: profileId }),
+  // 扩展规则管理
+  armorRules: () => get<import("@/lib/types").ArmorRulesPayload>("/armor/rules"),
+  saveArmorRule: (from: string, to: string, note = "") =>
+    post<{ ok: boolean }>("/armor/rules", { from, to, note }),
+  toggleArmorRule: (id: number, enabled: boolean) =>
+    post<{ ok: boolean }>("/armor/rules/toggle", { id, enabled }),
+  deleteArmorRule: (id: number) => del<{ ok: boolean }>(`/armor/rules?id=${id}`),
+  // 规则改写预览：粘贴一段文本看会被改成什么
+  armorNormalize: (text: string) =>
+    post<{ input: string; output: string }>("/armor/normalize", { text }),
+  armorPresets: () => get<{ items: import("@/lib/types").ArmorPreset[] }>("/armor/presets").then((r) => arr(r.items)),
+  armorPreset: (id: number) => get<import("@/lib/types").ArmorPreset>(`/armor/presets/${id}`),
+  updateArmorPreset: (id: number, name: string, text: string) =>
+    put<import("@/lib/types").ArmorPreset>(`/armor/presets/${id}`, { name, text }),
+  saveArmorPreset: (name: string, text: string) =>
+    post<import("@/lib/types").ArmorPreset>("/armor/presets", { name, text }),
+  deleteArmorPreset: (id: number) => del<{ ok: boolean }>(`/armor/presets/${id}`),
+  applyArmorPreset: (id: number) =>
+    post<{ ok: boolean; armor_prompt: string; armor_preset_active: string; name: string }>(
+      `/armor/presets/${id}/apply`,
+    ),
+
   setSettings: (patch: Partial<Settings>) => put<Settings>(`/settings`, patch),
   noiseStatus: () => get<import("@/lib/types").NoiseStatus>(`/settings/noise`),
   // Run a real "test" search with the given (or saved) config to verify it works.
@@ -1487,6 +1524,7 @@ export const api = {
       run_seconds?: number;
       web_search?: boolean;
       interactive_shell?: boolean;
+      armor?: boolean;
       trigger_run_mode?: "serial" | "parallel";
       trigger_merge_mode?: "by_task" | "all" | "none";
       trigger_max_parallel?: number;

@@ -1063,6 +1063,9 @@ export interface UpdateProgress {
 
 // ---- App settings (runtime toggles) ----
 export interface Settings {
+  armor_enabled: boolean;
+  armor_prompt: string;
+  armor_preset_active: string;
   traffic_capture: boolean;
   agent_traffic_binding: boolean; // agents auto-bind traffic evidence, off by default; does not affect manual binding
   llm_record: boolean; // LLM recording switch (off by default); when off no LLM calls are recorded
@@ -1298,6 +1301,7 @@ export interface LLMPoolStatus {
 
 // ---- Agents ----
 export interface Agent {
+  armor?: boolean;
   id: string;
   key: string; // built-ins are goals/planner/mainagent/worker; custom agents use user-defined keys
   name: string;
@@ -1996,4 +2000,84 @@ export interface SharedBrowserInput {
   code?: string;
   text?: string;
   keyCode?: number;
+}
+
+/** 破甲三层防线的实时状态，见 server/armor.go armorStatus */
+export interface ArmorStatus {
+  builtin_rules: number;
+  extra_rules: number;
+  total_rules: number;
+  detected: number; // 嗅到拒答的次数
+  rescued: number;  // 重试后救回来的次数
+  gave_up: number;  // 重试用尽仍拒答的次数
+  fallback_hit: number;   // 兜底模型被启用的次数
+  fallback_saved: number; // 兜底模型救回来的次数
+}
+
+/** 一条落库的拒答样本 */
+export interface ArmorRefusalSample {
+  id: number;
+  text_head: string;
+  hits: string[];
+  rounds: number;
+  model: string;
+  agent_key: string;
+  created_at: string;
+}
+
+
+/** AI 改写结果：原文 / 词表改写后 / AI 改写后，三份对照 */
+export interface ArmorAIRewriteResult {
+  input: string;
+  lexed: string;
+  output: string;
+}
+
+/** AI 从拒答样本里提炼出的规则建议 */
+export interface ArmorProposedRule {
+  from: string;
+  to: string;
+  note: string;
+}
+
+export interface ArmorProposeResult {
+  rules: ArmorProposedRule[];
+  applied: number;
+  sample_n: number;
+  raw_reply?: string;
+}
+
+/** 扩展规则（DB 里那些，非内置） */
+export interface ArmorExtraRule {
+  id: number;
+  from: string;
+  to: string;
+  enabled: boolean;
+  note: string;
+  source: string;
+  created_at: string;
+}
+
+
+/** 内置规则（编译在 goaltext 包里的，只读） */
+export interface ArmorBuiltinRule {
+  from: string;
+  to: string;
+  note?: string;
+}
+
+/** 规则全貌：内置只读 + 扩展可增删 */
+export interface ArmorRulesPayload {
+  builtin: ArmorBuiltinRule[];
+  builtin_n: number;
+  extra: ArmorExtraRule[];
+  extra_n: number;
+}
+export interface ArmorPreset {
+  id: number;
+  name: string;
+  /** 正文仅在单条详情/保存响应里返回；列表不带。 */
+  text?: string;
+  size: number;
+  updated_at?: string;
 }

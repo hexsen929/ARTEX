@@ -2,14 +2,50 @@ package server
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"iter"
+	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
+	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/hexsen929/openai/agent"
 	"github.com/hexsen929/openai/llmrec"
 )
+
+func TestEmptyAgentResultDoesNotReplayWorker(t *testing.T) {
+	if retryableWorkerModelError(harness.ReasonModelError, fmt.Errorf("worker: %w", agent.ErrEmptyAgentResult)) {
+		t.Fatal("an empty completed run must be blocked instead of replaying the whole intent")
+	}
+}
+
+func TestIncompleteResponsesToolStreamIsNotReplayed(t *testing.T) {
+	defer withZeroRetryBackoff()()
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"call_id\":\"fixture-1\",\"name\":\"fixture_echo\"}}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"{}\"}\n\n")
+	}))
+	defer srv.Close()
+	provider, err := (agent.Config{Format: llm.FormatOpenAIResponses, BaseURL: srv.URL, Model: "fixture", APIKey: "local-fixture-key"}).NewProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := taskLLMStreamHooks{current: func(context.Context) (taskLLMSelection, error) {
+		return taskLLMSelection{provider: provider, retry: agent.RetryConfig{StreamAttempts: 2}}, nil
+	}}
+	events, err := collectTaskLLMStream(streamTaskLLM(t.Context(), "offline-responses-fixture", llm.CompletionRequest{Messages: []llm.Message{llm.UserText("Reply OK")}}, hooks))
+	if err == nil || len(events) < 1 || events[0].Type != llm.SEToolUseStart || calls.Load() != 1 {
+		t.Fatalf("events=%+v error=%v requests=%d", events, err, calls.Load())
+	}
+	if retryableWorkerModelError(harness.ReasonModelError, err) {
+		t.Fatal("the worker must not replay an incomplete stream after a tool was emitted")
+	}
+}
 
 // stopReasonProvider ends a streamed call with the given stop reason and no
 // content, the shape of a provider refusal before any output.

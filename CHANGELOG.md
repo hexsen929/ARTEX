@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.4.39] - 2026-12-06
+
+### Fixed
+
+- Restore the private edition's armor testing page, saved presets, Agent switches, runtime policy injection, terminology rules, refusal retries, fallback model, and refusal samples. Existing operator text and preset IDs are retained through an additive migration.
+- Preserve the managed-cleanup and incomplete-response fixes in this version.
+
 ## [2.4.38] - 2026-12-06
 
 ### Changed

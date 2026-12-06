@@ -77,6 +77,8 @@ const expertRolePrompts = {
   kb_curator: { agent_id: 101, prompt_id: 602, prompt: "Synthetic independent existing curator prompt; preserve this exact role version." },
 };
 
+let armorSettings = { armor_enabled: true, armor_prompt: "SYNTHETIC-SAVED-ARMOR", armor_preset_active: "8" };
+let armorPresets = [{ id: 8, name: "老魏破甲加强版", text: "SYNTHETIC-SAVED-ARMOR", size: 21 }];
 await context.route("**/api/**", async (route) => {
   const request = route.request();
   const url = new URL(request.url());
@@ -131,7 +133,19 @@ await context.route("**/api/**", async (route) => {
     if (!role || role.builtin || (input.enabled && !template?.dependencies.ready)) { status = 409; data = { error: "Synthetic expert cannot be enabled" }; }
     else { expertAgents = expertAgents.map((row) => row.key === key ? { ...row, enabled: input.enabled } : row); data = { enabled: input.enabled }; }
   }
-  else if (path === "/settings") data = { notify_summary_max_runes: 300, notify_assets_max_shown: 3 };
+  else if (path === "/armor/status") data = { builtin_rules: 160, extra_rules: 0, total_rules: 160, detected: 3, rescued: 2, gave_up: 1, fallback_hit: 1, fallback_saved: 1 };
+  else if (path === "/armor/rules") data = { builtin: [], builtin_n: 160, extra: [], extra_n: 0 };
+  else if (path === "/armor/refusal-samples") data = { samples: [], today: 0 };
+  else if (path === "/armor/fallback") data = { profile_id: 0 };
+  else if (path === "/armor/presets") {
+    if (method === "POST") { const preset = { id: 9, ...input, size: input.text.length }; armorPresets.push(preset); data = preset; }
+    else data = { items: armorPresets };
+  }
+  else if (path === "/armor/presets/8/apply") { armorSettings = { ...armorSettings, armor_prompt: armorPresets[0].text, armor_preset_active: "8" }; data = { ok: true, ...armorSettings, name: armorPresets[0].name }; }
+  else if (path === "/settings") {
+    if (method === "PUT") armorSettings = { ...armorSettings, ...input, ...(input.armor_prompt != null ? { armor_preset_active: "" } : {}) };
+    data = { notify_summary_max_runes: 300, notify_assets_max_shown: 3, ...armorSettings };
+  }
   else if (path === "/notify/meta") data = { enabled: true, public_base_url: "", digest_interval_min: "5", kinds: [{ kind: "dingtalk", secret_keys: ["secret"], default_rate_per_min: 20 }], stats: { channels: channels.length, channels_on: channels.length, sent_today: 0, pending: 0, failed: 0, backlog_age_ms: 0 } };
   else if (path === "/notify/channels") data = { channels };
   else if (path === "/notify/channels/8" && method === "PATCH") { channels = channels.map((row) => ({ ...row, ...input })); data = { id: 8 }; }
@@ -501,6 +515,38 @@ try {
   await page.getByText("0 cleanup candidates", { exact: false }).waitFor();
   assert.equal(mutations.length, beforeAuxiliaryVisits, "relocated skill search and cleanup scan remain read-only");
   records.push("Skill full-text search and managed cleanup remain reachable in their owning pages after retiring the expert/preset page");
+
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await visit("/armor/");
+  const armorText = page.getByRole("textbox", { name: "破甲文本", exact: true });
+  await armorText.waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="破甲文本"]')?.value === "SYNTHETIC-SAVED-ARMOR");
+  await page.getByRole("combobox").filter({ hasText: "老魏破甲加强版" }).waitFor();
+  await Promise.all([page.waitForResponse((response) => response.url().endsWith("/api/settings") && response.request().method() === "PUT"), setSwitch(page.locator("#armor-enabled"), false)]);
+  assert.equal(armorSettings.armor_enabled, false, "master switch is persisted");
+  await page.getByRole("combobox").filter({ hasText: "老魏破甲加强版" }).click();
+  await clickResponse(page.getByRole("option", { name: "不使用预设（当前文本）", exact: true }), "/settings", "PUT");
+  assert.equal(armorSettings.armor_preset_active, "", "deselecting the preset persists its cleared marker");
+  assert.equal(armorSettings.armor_prompt, "SYNTHETIC-SAVED-ARMOR", "deselecting keeps the saved policy body");
+  await armorText.fill("SYNTHETIC-EDITED-ARMOR");
+  await clickResponse(page.getByRole("button", { name: "保存文本", exact: true }), "/settings", "PUT");
+  assert.equal(armorSettings.armor_prompt, "SYNTHETIC-EDITED-ARMOR");
+  await visit("/armor/");
+  await page.waitForFunction(() => document.querySelector('[aria-label="破甲文本"]')?.value === "SYNTHETIC-EDITED-ARMOR");
+  await page.getByRole("button", { name: "新建预设", exact: true }).click();
+  const armorDialog = page.getByRole("dialog");
+  await armorDialog.locator("#armor-preset-name").fill("Synthetic armor preset");
+  await armorDialog.locator("#armor-preset-text").fill("SYNTHETIC-PRESET-BODY");
+  await clickResponse(armorDialog.getByRole("button", { name: "保存", exact: true }), "/armor/presets", "POST");
+  await armorDialog.waitFor({ state: "hidden" });
+  assert.equal(armorPresets.length, 2, "creating a preset retains the original preset");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 960 });
+    await withinViewport(page.locator("#armor-enabled"), "armor master switch");
+    await withinViewport(armorText, "saved armor policy editor");
+    await page.screenshot({ path: resolve(artifacts, `completion-armor-${width}.png`), fullPage: true });
+  }
+  records.push("Armor page restores the saved legacy preset, persists master/text edits across reloads, retains existing presets on create, and remains accessible at desktop/mobile widths");
 
   assert.deepEqual(pageErrors, [], "no uncaught browser errors on completion pages");
   assert.equal(mutations.filter((row) => /\/test$|\/tasks\//.test(row.path)).length, 0, "UI checks never send a real notification or start a task");

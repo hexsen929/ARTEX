@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -89,6 +90,40 @@ func cleanupTreeSnapshot(p string) (int64, string, error) {
 	})
 	return n, hex.EncodeToString(h.Sum(nil)), err
 }
+
+// Read bounded batches so a long-lived installation can scan all managed
+// records without loading the directory or rejecting it at an entry limit.
+func cleanupReadDir(ctx context.Context, root string, visit func(fs.DirEntry) error) error {
+	dir, err := os.Open(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, err := dir.ReadDir(256)
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := visit(entry); err != nil {
+				return err
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
 func (s *Server) scanOperatorCleanup(ctx context.Context) ([]cleanupItem, string, error) {
 	alive := map[string]bool{}
 	rows, err := s.m.pg.QueryContext(ctx, `SELECT 'task:'||id::text FROM tasks UNION ALL SELECT 'conv:'||id::text FROM conversations`)
@@ -133,49 +168,43 @@ func (s *Server) scanOperatorCleanup(ctx context.Context) ([]cleanupItem, string
 			continue
 		}
 		root := filepath.Join(s.m.dir, d.sub)
-		es, e := os.ReadDir(root)
-		if os.IsNotExist(e) {
-			out = append(out, item)
-			continue
-		}
-		if e != nil {
-			return nil, "", e
-		}
-		if len(es) > 4096 {
-			return nil, "", fmt.Errorf("managed directory exceeds scan limit")
-		}
-		for _, de := range es {
-			if err := ctx.Err(); err != nil {
-				return nil, "", err
-			}
-
+		e := cleanupReadDir(ctx, root, func(de fs.DirEntry) error {
 			p := filepath.Join(root, de.Name())
 			if !cleanupPathSafe(s.m.dir, p) {
-				continue
+				return nil
 			}
 			fi, e := de.Info()
 			if e != nil {
-				return nil, "", e
+				return e
 			}
 			if d.stale {
 				if time.Since(fi.ModTime()) < 24*time.Hour {
-					continue
+					return nil
 				}
 			} else {
 				m := cleanupID.FindStringSubmatch(de.Name())
 				if m == nil || alive[d.owner+m[1]] {
-					continue
+					return nil
 				}
 			}
 			n, signature, e := cleanupTreeSnapshot(p)
 			if e != nil {
-				continue
+				return nil
 			}
 			item.Paths = append(item.Paths, p)
 			item.Signatures[p] = signature
 			item.Count++
 			item.Bytes += n
-			fmt.Fprintf(h, "%s:%s:%s\n", d.key, p, signature)
+			return nil
+		})
+		if e != nil {
+			return nil, "", e
+		}
+		// ReadDir batches use filesystem order; hash candidates in stable order
+		// so cleanup's mandatory rescan accepts an unchanged filesystem.
+		sort.Strings(item.Paths)
+		for _, p := range item.Paths {
+			fmt.Fprintf(h, "%s:%s:%s\n", d.key, p, item.Signatures[p])
 		}
 		out = append(out, item)
 	}

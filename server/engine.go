@@ -82,7 +82,8 @@ var errWorkControlConflict = errors.New("work control conflict")
 // A NOA budget refusal is deterministic and never reached the provider, so a
 // rerun would only fail the same way.
 func retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
-	return reason == harness.ReasonModelError && !isTaskLLMRuntimeError(err) && !errors.Is(err, agent.ErrNoaBudget)
+	return reason == harness.ReasonModelError && !isTaskLLMRuntimeError(err) &&
+		!errors.Is(err, agent.ErrNoaBudget) && !errors.Is(err, agent.ErrEmptyAgentResult)
 }
 
 // Engine drives the event-driven exploration loop with real LLM agents

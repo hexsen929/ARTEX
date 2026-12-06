@@ -62,6 +62,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const [llmProfileId, setLlmProfileId] = React.useState("");
   const [llmProfiles, setLlmProfiles] = React.useState<NonNullable<AgentDetail["llm_profiles"]>>([]);
   const [webSearch, setWebSearch] = React.useState(false);
+  const [armor, setArmor] = React.useState(false);
   const [interactiveShell, setInteractiveShell] = React.useState(false);
   const [wrapup, setWrapup] = React.useState("");
   const [wrapupDefault, setWrapupDefault] = React.useState("");
@@ -99,6 +100,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
         setRunSecs(String(d.agent?.run_seconds ?? 600));
         setLlmProfileId(d.agent?.llm_profile_id != null ? String(d.agent.llm_profile_id) : "");
         setLlmProfiles(d.llm_profiles ?? []);
+        setArmor(!!d.agent?.armor);
         setWebSearch(!!d.agent?.web_search);
         setInteractiveShell(!!d.agent?.interactive_shell);
         setWrapup(d.wrapup_prompt ?? "");
@@ -198,6 +200,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
         patch.run_seconds = Math.max(0, Math.floor(Number(runSecs) || 0));
       }
       if (showWebSearch) patch.web_search = webSearch;
+      if (["worker", "assistant", "main"].includes(detail?.agent?.role ?? "")) patch.armor = armor;
       if (showInteractiveShell) patch.interactive_shell = interactiveShell;
       await api.saveAgentConfig(agentKey, patch);
       toast.success(t("Run config saved (effective immediately)"));
@@ -341,6 +344,14 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                   <SaveIcon /> {t("Save config")}
                 </Button>
               </div>
+              {["worker", "assistant", "main"].includes(detail?.agent?.role ?? "") && (
+                <div className="flex items-center gap-3 border-t pt-3">
+                  <Switch id="armor" checked={armor} onCheckedChange={setArmor} />
+                  <div><Label htmlFor="armor">破甲模式</Label>
+                    <p className="text-muted-foreground text-xs">启用后应用「破甲模式」页面中的策略，点击保存配置生效。</p>
+                  </div>
+                </div>
+              )}
               {showWebSearch && (
                 <div className="flex items-center gap-3 border-t pt-3">
                   <Switch

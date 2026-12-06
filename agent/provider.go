@@ -36,10 +36,12 @@ import (
 
 // Config describes the LLM backend resolved from the environment.
 type Config struct {
-	Format  llm.Format
-	BaseURL string
-	APIKey  string
-	Model   string
+	// NoRefusalGuard keeps the armor fallback from recursively retrying itself.
+	NoRefusalGuard bool
+	Format         llm.Format
+	BaseURL        string
+	APIKey         string
+	Model          string
 	// Proxy routes all LLM requests through the given proxy URL (http/https/socks5,
 	// optionally with user:pass@ credentials). Empty means direct — it does NOT
 	// fall back to the standard *_PROXY environment variables.
@@ -414,6 +416,9 @@ func (c Config) NewProvider() (llm.Provider, error) {
 		client.Transport = qt
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
+	if wireFormat == llm.FormatOpenAIResponses {
+		client.Transport = responsesStreamTransport{base: client.Transport}
+	}
 	lc := llm.Config{
 		Format:     wireFormat,
 		BaseURL:    baseURL,
@@ -443,7 +448,11 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return wrapCallTimeout(memoryPrivateProvider{inner: provider}, c), nil
+	inner := wrapCallTimeout(memoryPrivateProvider{inner: provider}, c)
+	if c.NoRefusalGuard {
+		return inner, nil
+	}
+	return newArmorProvider(inner), nil
 }
 
 // IsQuotaExhaustedMessage deliberately recognizes only explicit balance,

@@ -12,7 +12,7 @@ on:
       version:
         description: Three-part application version embedded in the package
         required: true
-        default: '2.4.38'
+        default: '2.4.39'
         type: string
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 5
     env:
       SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
-      VERSION: ${{ inputs.version || '2.4.38' }}
+      VERSION: ${{ inputs.version || '2.4.39' }}
     outputs:
       sha: ${{ steps.identity.outputs.sha }}
       tree: ${{ steps.identity.outputs.tree }}
@@ -97,6 +97,8 @@ jobs:
         run: go test -count=1 ./server ./traffic -run '^(TestCapabilityBundle|TestSinkStripsAndMarks)'
       - name: Task outbound IP and route regressions
         run: go test -race -count=1 -v ./server -run '^TestTaskEgress' -timeout=3m
+      - name: Restored armor runtime and saved-preset regressions
+        run: go test -race -count=1 -p 1 ./agent ./goaltext ./db ./server -run 'Armor|Refusal|NormalizeRequest|ConcurrentRules'
       - name: Expert capability and binding regressions
         run: go test -count=1 -p 1 ./agent ./intercept ./server -run 'TaskAgentLLM|Expert|TaskChatContext|DomainToolsDeclareNoTarget|Trace.*Snapshot'
       - name: JSONB Unicode and side-question checkpoint regressions
