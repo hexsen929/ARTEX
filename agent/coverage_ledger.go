@@ -24,7 +24,7 @@ func (t *ToolSet) recordCoverage() actool.CoreTool {
 			"outcome":            map[string]any{"type": "string", "enum": []string{db.OutcomeReported, db.OutcomeNoIssueFound, db.OutcomeRuledOut, db.OutcomeNotApplicable, db.OutcomeNeedsFollowUp}, "description": "result for this surface and risk class"},
 			"evidence":           str("required for no_issue_found: a fact id, intent id or traffic id that shows the test"),
 			"reason":             str("required for ruled_out and not_applicable: why"),
-			"discovery_artifact": map[string]any{"type": "object", "description": "required when declaring a route space exhausted: {wordlist_run:{wordlist,entries_tested,discovered}, nested_paths:[...], parameters_tested:[...], method_matrix:[...], static_docs_js_reviewed:[...]}"},
+			"discovery_artifact": DiscoveryArtifactInputSchema(),
 		}, "surface", "risk_area", "outcome"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.coverageDisabled {

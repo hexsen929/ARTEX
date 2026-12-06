@@ -348,6 +348,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.seedTunnelTools()
 		s.seedReproductionSchema()
 		s.seedIntentChainSchema()
+		s.seedCoverageInputSchema()
 		if err := s.seedFindingVerifier(); err != nil {
 			log.Printf("[finding-verifier] seed: %v", err)
 		}

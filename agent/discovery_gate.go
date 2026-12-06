@@ -32,6 +32,40 @@ type DiscoveryArtifact struct {
 	StaticDocsJSReviewed []string             `json:"static_docs_js_reviewed"` // (e) static docs/JS review
 }
 
+// DiscoveryArtifactInputSchema publishes the same nested types decoded below.
+// In particular, discovered lists paths rather than a count, and method_matrix
+// is a list of method observations rather than an object keyed by method.
+func DiscoveryArtifactInputSchema() map[string]any {
+	list := func(description string, nonempty bool) map[string]any {
+		field := map[string]any{
+			"type": "array", "items": map[string]any{"type": "string"}, "description": description,
+		}
+		if nonempty {
+			field["minItems"] = 1
+		}
+		return field
+	}
+	return map[string]any{
+		"type":        "object",
+		"description": "Evidence for all five discovery checks, required when declaring a route space exhausted.",
+		"required":    []string{"wordlist_run", "nested_paths", "parameters_tested", "method_matrix", "static_docs_js_reviewed"},
+		"properties": map[string]any{
+			"wordlist_run": map[string]any{
+				"type": "object", "required": []string{"wordlist", "entries_tested"},
+				"properties": map[string]any{
+					"wordlist":       str("wordlist or route list actually tested"),
+					"entries_tested": map[string]any{"type": "integer", "minimum": MinDiscoveryWordlistEntries, "description": "number of entries actually tested"},
+					"discovered":     list("discovered paths as strings; use [] when none were found, never a numeric count", false),
+				},
+			},
+			"nested_paths":            list("nested paths actually examined", true),
+			"parameters_tested":       list("parameters and header names actually examined", true),
+			"method_matrix":           list("method observations as strings, e.g. [\"GET: 401\", \"POST: 401\"]; not an object", true),
+			"static_docs_js_reviewed": list("static documents or JavaScript bundles actually reviewed", true),
+		},
+	}
+}
+
 func (a DiscoveryArtifact) MissingChecks() []string {
 	var missing []string
 	if strings.TrimSpace(a.WordlistRun.Wordlist) == "" || a.WordlistRun.EntriesTested < MinDiscoveryWordlistEntries {
