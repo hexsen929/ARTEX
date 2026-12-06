@@ -1564,6 +1564,8 @@ export const api = {
 
   // ---- mcp ----
   mcpServers: () => get<{ servers: MCPServer[] }>("/mcp").then((r) => arr(r.servers)),
+  revealSecret: (selection: { resource: "mcp" | "llm_profile" | "tool" | "setting" | "task_credential"; id: string; field: string; key?: string; task_id?: string }) =>
+    post<{ value: string }>("/secrets/reveal", selection).then((r) => r.value),
   saveMcpServer: (m: Partial<MCPServer>) => post<{ id: number }>("/mcp", m),
   deleteMcpServer: (id: number) => del<{ deleted: number }>(`/mcp/${id}`),
   mcpTools: (id: number) => get<{ tools: MCPTool[] }>(`/mcp/${id}/tools`).then((r) => arr(r.tools)),

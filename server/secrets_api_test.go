@@ -112,7 +112,7 @@ func TestMCPMaskedEnvDestinationGuard(t *testing.T) {
 	save := func(id int64, edit func(*db.MCPServer), want int) {
 		t.Helper()
 		m := stored(id)
-		m.Env = maskMCPEnv(m.Env)
+		m.Env = maskMCPEnv(m.Env, m.Transport)
 		edit(&m)
 		body, _ := json.Marshal(m)
 		if resp := request("POST", "/api/mcp", string(body)); resp.Code != want {

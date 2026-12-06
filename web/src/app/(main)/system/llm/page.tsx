@@ -21,6 +21,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { StoredValueInput } from "@/components/stored-value-input";
+import { SecretValue } from "@/components/secret-value";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -711,19 +713,22 @@ function ProfileSheet({
             <div className="grid gap-2">
               <Label htmlFor="p-custom-headers">Custom gateway headers (optional)</Label>
               <textarea id="p-custom-headers" className="min-h-20 w-full rounded-md border bg-background px-3 py-2 font-mono text-sm" placeholder="X-Example-Route: demo" value={customHeaders} onChange={(e) => { setCustomHeaders(e.target.value); setClearCustomHeaders(false); }} spellCheck={false} />
-              <p className="text-muted-foreground text-xs">One Name: Value per line. Values are encrypted and cannot be viewed after saving. Leave blank to keep saved headers.</p>
+              <p className="text-muted-foreground text-xs">{t("One Name: Value per line. Leave blank to keep saved headers; use View to inspect them.")}</p>
+              {profile?.custom_headers_set && <SecretValue identity={`llm:${profile.id}:headers`} label={t("Headers")}
+                loadValue={() => api.revealSecret({ resource: "llm_profile", id: String(profile.id), field: "custom_headers" })} />}
               {profile?.custom_headers_set && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={clearCustomHeaders} onChange={(e) => { setClearCustomHeaders(e.target.checked); if (e.target.checked) setCustomHeaders(""); }} />Clear saved custom headers</label>}
             </div>
           )}
 
           <div className="grid gap-2">
             <Label htmlFor="p-proxy">{t("Proxy (optional)")}</Label>
-            <Input
+            <StoredValueInput
               id="p-proxy"
               className="font-mono"
               placeholder="socks5://user:pass@127.0.0.1:1080 · http://127.0.0.1:8080"
               value={proxy}
-              onChange={(e) => setProxy(e.target.value)}
+              onValueChange={setProxy}
+              reveal={profile ? { identity: `llm:${profile.id}:proxy`, load: () => api.revealSecret({ resource: "llm_profile", id: String(profile.id), field: "proxy" }) } : undefined}
             />
             <p className="text-muted-foreground text-xs">
               {t(
@@ -786,6 +791,8 @@ function ProfileSheet({
               data-1p-ignore="true"
               data-lpignore="true"
             />
+            {profile && keyHint && <SecretValue identity={`llm:${profile.id}:api-key:${keyHint}`} label={keyLabel}
+              loadValue={() => api.revealSecret({ resource: "llm_profile", id: String(profile.id), field: "api_key" })} />}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">

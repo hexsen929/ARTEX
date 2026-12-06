@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SecretValue } from "@/components/secret-value";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { TaskCredential } from "@/lib/types";
@@ -17,7 +18,7 @@ import { setVisibleInterval } from "@/lib/polling";
 
 // Credentials tab (#3): the task's test accounts — user-declared (program alias
 // accounts) and agent-recorded (accounts the workers registered themselves).
-// Passwords are masked server-side and never sent to the browser.
+// Lists stay masked; the signed-in operator can reveal one password on demand.
 export function CredentialsTab({ taskId }: { taskId: string }) {
   const [items, setItems] = React.useState<TaskCredential[] | null>(null);
   const [error, setError] = React.useState("");
@@ -106,9 +107,9 @@ export function CredentialsTab({ taskId }: { taskId: string }) {
                   {c.source === "agent" ? t("agent-recorded") : t("declared")}
                 </Badge>
                 <div className="ml-auto flex items-center gap-1">
-                  <code className="max-w-40 truncate rounded bg-muted px-2 py-0.5 text-sm">
-                    {c.password === "" ? t("— agent generates —") : t("stored, hidden")}
-                  </code>
+                  {c.password === "" ? <span>{t("— agent generates —")}</span> :
+                    <SecretValue identity={`task:${taskId}:credential:${c.id}:${c.updated_at}`} label={t("Password")}
+                      loadValue={() => api.revealSecret({ resource: "task_credential", id: String(c.id), task_id: taskId, field: "password" })} />}
                   <Button size="icon" variant="ghost" className="size-7" aria-label={t("Delete credential")} onClick={() => remove(c.id)}>
                     <TrashIcon />
                   </Button>

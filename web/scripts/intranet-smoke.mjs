@@ -111,6 +111,10 @@ await context.route("**/api/**", async (route) => {
       }
     }
   }
+  else if (path === "/secrets/reveal" && method === "POST") {
+    assert.deepEqual(input, { resource: "task_credential", id: "8", task_id: "12", field: "password" });
+    data = { value: "SYNTHETIC-VIEWABLE-PASSWORD" };
+  }
   else if (path === "/intranet/credentials") data = { credentials: [
     { id: 8, task_id: Number(query.task_id), domain: "synthetic.example", username: "synthetic-account", password: "__masked__", source: "user", note: "Synthetic masked account" },
     { id: 9, task_id: Number(query.task_id), domain: "synthetic.example", username: "synthetic-otp-account", password: "", source: "agent", note: "Synthetic passwordless account" },
@@ -221,6 +225,12 @@ try {
   await page.getByText("stored, hidden", { exact: true }).waitFor();
   await page.getByText("No password recorded", { exact: true }).waitFor();
   assert.equal((await page.getByTestId("intranet-managed-resources").innerText()).includes("__masked__"), false, "the API mask sentinel is not displayed as a password");
+  assert.equal((await page.getByTestId("intranet-managed-resources").innerText()).includes("SYNTHETIC-VIEWABLE-PASSWORD"), false);
+  await clickReply(page.getByRole("button", { name: "View Password", exact: true }), "/secrets/reveal");
+  await page.getByText("SYNTHETIC-VIEWABLE-PASSWORD", { exact: true }).waitFor();
+  await page.screenshot({ path: resolve(artifacts, "intranet-password-reveal.png") });
+  await page.getByRole("button", { name: "Hide Password", exact: true }).click();
+  assert.equal(await page.getByText("SYNTHETIC-VIEWABLE-PASSWORD", { exact: true }).count(), 0);
   const inventory = page.getByTestId("credential-inventory");
   const inventoryEditor = page.getByTestId("credential-inventory-editor");
   const inventoryRow = page.getByTestId("credential-inventory-row");

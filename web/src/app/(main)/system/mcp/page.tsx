@@ -7,7 +7,7 @@ import { PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { ConfigValuesEditor } from "@/components/config-values-editor";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -41,7 +41,7 @@ type FormState = {
   command: string;
   args: string;
   url: string;
-  env: string;
+  env: Record<string, string>;
   insecure: boolean;
   timeoutSeconds: string;
 };
@@ -51,7 +51,7 @@ const emptyForm: FormState = {
   command: "",
   args: "",
   url: "",
-  env: "",
+  env: {},
   insecure: false,
   timeoutSeconds: "",
 };
@@ -111,25 +111,6 @@ export default function MCPPage() {
     setForm((f) => ({ ...f, ...patch }));
   }
 
-  function parseEnv(text: string): Record<string, string> {
-    const out: Record<string, string> = {};
-    for (const line of text.split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      const idx = trimmed.indexOf("=");
-      if (idx > 0) {
-        const key = trimmed.slice(0, idx).trim();
-        if (key) out[key] = trimmed.slice(idx + 1).trim();
-      }
-    }
-    return out;
-  }
-  function envToText(env: Record<string, string> | undefined): string {
-    return Object.entries(env ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join("\n");
-  }
-
   function openAdd() {
     setEditing(null);
     setForm(emptyForm);
@@ -146,7 +127,7 @@ export default function MCPPage() {
       command: s.command ?? "",
       args: (s.args ?? []).join(" "),
       url: s.url ?? "",
-      env: envToText(s.env),
+      env: s.env ?? {},
       insecure: s.insecure ?? false,
       timeoutSeconds: s.timeout_seconds ? String(s.timeout_seconds) : "",
     });
@@ -188,7 +169,7 @@ export default function MCPPage() {
               url: form.url.trim(),
               command: "",
               args: [] as string[],
-              env: parseEnv(form.env), // in remote mode env holds request headers
+              env: form.env, // in remote mode env holds request headers
               insecure: form.insecure,
               ...(Number.isFinite(Number(form.timeoutSeconds)) && Number(form.timeoutSeconds) > 0
                 ? { timeout_seconds: Number(form.timeoutSeconds) }
@@ -198,7 +179,7 @@ export default function MCPPage() {
               transport: "stdio" as const,
               command: form.command.trim(),
               args: form.args.trim() ? form.args.trim().split(/\s+/) : [],
-              env: parseEnv(form.env),
+              env: form.env,
               insecure: false,
             };
       await api.saveMcpServer({
@@ -363,19 +344,17 @@ export default function MCPPage() {
           </div>
         )}
         <div className="grid gap-2">
-          <Label htmlFor="m-env">
+          <Label>
             {form.transport !== "stdio"
-              ? t("Request headers (one KEY=VALUE per line, e.g. Authorization=Bearer xxx)")
-              : t("Environment variables (one KEY=VALUE per line)")}
+              ? t("Request headers")
+              : t("Environment variables")}
           </Label>
-          <Textarea
+          <ConfigValuesEditor
+            key={editing?.id ?? "new"}
             id="m-env"
-            className="font-mono"
-            placeholder={
-              form.transport !== "stdio" ? "Authorization=Bearer xxxx" : "API_KEY=xxxx\nFOO=bar"
-            }
             value={form.env}
-            onChange={(e) => setF({ env: e.target.value })}
+            onChange={(env) => setF({ env })}
+            reveal={editing ? { identity: `mcp:${editing.id}`, load: (key) => api.revealSecret({ resource: "mcp", id: String(editing.id), field: "env", key }) } : undefined}
           />
         </div>
       </div>

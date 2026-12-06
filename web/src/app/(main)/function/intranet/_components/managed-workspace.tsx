@@ -5,10 +5,12 @@ import { Loader2Icon, RefreshCwIcon, TerminalIcon, UnplugIcon } from "lucide-rea
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SecretValue } from "@/components/secret-value";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { t } from "@/i18n";
+import { api } from "@/lib/api";
 import { intranetAPI, type IntranetScope, type IntranetTunnel, type IntranetTopology, type ShellSession } from "@/lib/intranet-api";
 import { setVisibleInterval } from "@/lib/polling";
 
@@ -162,8 +164,9 @@ export function ManagedWorkspace({ scope, tab, setTab, tasks }: { scope: Intrane
         </CardContent></Card>
       </TabsContent>
       <TabsContent value="credentials">
-        <Card><CardHeader><CardTitle>{t("Task credentials")}</CardTitle><CardDescription>{t("Recorded task accounts are masked here. Manage accounts in task details.")}</CardDescription></CardHeader><CardContent><ResourceError error={credentials.error} loading={credentials.loading} />
-          {!credentials.loading && !credentials.error && !credentials.value.length ? <Empty>{t("No credentials recorded for this task.")}</Empty> : <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>{t("Domain")}</TableHead><TableHead>{t("Username")}</TableHead><TableHead>{t("Password")}</TableHead><TableHead>{t("Source")}</TableHead><TableHead>{t("Note")}</TableHead></TableRow></TableHeader><TableBody>{credentials.value.map((credential) => <TableRow key={credential.id}><TableCell>{credential.domain}</TableCell><TableCell className="font-mono">{credential.username}</TableCell><TableCell className="font-mono">{credential.password ? t("stored, hidden") : t("No password recorded")}</TableCell><TableCell>{credential.source}</TableCell><TableCell className="max-w-64 whitespace-normal break-all">{credential.note || "—"}</TableCell></TableRow>)}</TableBody></Table></div>}
+        <Card><CardHeader><CardTitle>{t("Task credentials")}</CardTitle><CardDescription>{t("Use View or Copy to inspect a saved password. Manage accounts in task details.")}</CardDescription></CardHeader><CardContent><ResourceError error={credentials.error} loading={credentials.loading} />
+          {!credentials.loading && !credentials.error && !credentials.value.length ? <Empty>{t("No credentials recorded for this task.")}</Empty> : <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>{t("Domain")}</TableHead><TableHead>{t("Username")}</TableHead><TableHead>{t("Password")}</TableHead><TableHead>{t("Source")}</TableHead><TableHead>{t("Note")}</TableHead></TableRow></TableHeader><TableBody>{credentials.value.map((credential) => <TableRow key={credential.id}><TableCell>{credential.domain}</TableCell><TableCell className="font-mono">{credential.username}</TableCell><TableCell className="font-mono">{credential.password ? <SecretValue identity={`task:${credential.task_id}:credential:${credential.id}`} label={t("Password")}
+            loadValue={() => api.revealSecret({ resource: "task_credential", id: String(credential.id), task_id: String(credential.task_id), field: "password" })} /> : t("No password recorded")}</TableCell><TableCell>{credential.source}</TableCell><TableCell className="max-w-64 whitespace-normal break-all">{credential.note || "—"}</TableCell></TableRow>)}</TableBody></Table></div>}
         </CardContent></Card>
         <CredentialInventory key={`${scope.taskId}:${scope.companyId ?? ""}`} scope={scope} />
       </TabsContent>

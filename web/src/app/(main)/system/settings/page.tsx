@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { StoredValueInput } from "@/components/stored-value-input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -409,13 +410,13 @@ export default function SystemSettingsPage() {
             </Label>
             <a className="block text-sm text-primary hover:underline" href="/system/proxy-pool/">{t("Manage saved HTTP / SOCKS proxies")}</a>
             <div className="flex items-center gap-2">
-              <Input
+              <StoredValueInput
                 id="global-proxy"
-                autoComplete="off"
                 placeholder={t("socks5://user:pass@host:1080 or http://host:port (empty = direct)")}
                 value={globalProxyInput}
+                reveal={{ identity: "setting:global_proxy", load: () => api.revealSecret({ resource: "setting", id: "global_proxy", field: "value" }) }}
                 disabled={!loaded || savingGlobalProxy}
-                onChange={(e) => setGlobalProxyInput(e.target.value)}
+                onValueChange={setGlobalProxyInput}
               />
               <Button type="button" onClick={saveGlobalProxy} disabled={!loaded || savingGlobalProxy}>
                 {t("Save")}
@@ -706,13 +707,13 @@ export default function SystemSettingsPage() {
                   {t("Egress proxy (optional)")}
                 </Label>
                 <div className="flex items-center gap-2">
-                  <Input
+                  <StoredValueInput
                     id="ws-proxy"
-                    autoComplete="off"
                     placeholder={t("http://host:port or socks5://host:port (empty = direct)")}
                     value={proxyInput}
+                    reveal={{ identity: "setting:web_search_proxy", load: () => api.revealSecret({ resource: "setting", id: "web_search_proxy", field: "value" }) }}
                     disabled={!loaded || savingProxy}
-                    onChange={(e) => setProxyInput(e.target.value)}
+                    onValueChange={setProxyInput}
                   />
                   <Button type="button" onClick={saveProxy} disabled={!loaded || savingProxy}>
                     {t("Save")}

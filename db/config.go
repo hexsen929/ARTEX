@@ -19,8 +19,8 @@ type LLMProfile struct {
 	BaseURL            string  `json:"base_url,omitempty"`
 	Proxy              string  `json:"proxy,omitempty"` // LLM outbound proxy (http/https/socks5); empty = use environment variables
 	Model              string  `json:"model"`
-	APIKey             string  `json:"-"` // never serialized to UI
-	CustomHeaders      string  `json:"-"` // encrypted at rest; never serialized to UI
+	APIKey             string  `json:"-"` // omitted from lists; explicit operator reveal is separate
+	CustomHeaders      string  `json:"-"` // encrypted at rest; omitted from lists
 	ClearCustomHeaders bool    `json:"-"`
 	APIKeyHint         string  `json:"api_key_hint,omitempty"`
 	RatePerSecond      float64 `json:"rate_per_second"`
