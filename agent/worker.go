@@ -773,6 +773,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	enableNoa(&opts, w.noaEnabledFn, w.workDir, noaSession, noaWarn(noaSession))
 	ctx = attachMemory(ctx, &opts, "worker")
 	ctx = attachSideCapture(ctx, &opts)
+	loopGuard := newWorkerLoopGuard()
+	opts.Provider = workerLoopProvider{Provider: opts.Provider, guard: loopGuard}
+	ctx = context.WithValue(ctx, workerLoopKey{}, loopGuard)
 	s := agentcore.NewSession(opts)
 	defer s.Close() // release the session's background-task manager (temp dir + processes)
 
