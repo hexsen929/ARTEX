@@ -463,7 +463,7 @@ func assembleWorkerSystem(staticPart, dynamicTail string, def DeferredInfo, spli
 		return deferredSystem(staticPart+dynamicTail, def)
 	}
 	dynamicTail, policy := splitArmorPolicy(dynamicTail)
-	dyn := strings.TrimPrefix(dynamicTail+def.FindingGuidance+def.SkillIndex, "\n\n")
+	dyn := strings.TrimPrefix(dynamicTail+def.FindingGuidance+def.ExecutionGuidance+def.SkillPreflight+def.SkillIndex, "\n\n")
 	if block := actool.RenderDeferredToolsBlock(def.GlobalNames); block != "" {
 		dyn += "\n\n" + block
 	}

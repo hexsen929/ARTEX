@@ -384,7 +384,15 @@ func (c Config) Provider() string {
 // limiter lives on the single provider instance — so planner + all workers +
 // main agent (which share this provider) are bounded by one shared rate limit.
 func (c Config) NewProvider() (llm.Provider, error) {
-	client, err := quotaAwareHTTPClient(c.Proxy, c.SessionHeaderKey, c.UserAgent)
+	requestLimiter := &RequestLimiter{}
+	if err := requestLimiter.configure(c.RatePerSecond, c.RatePerMinute); err != nil {
+		return nil, err
+	}
+	var limiter *RequestLimiter
+	if c.RatePerSecond > 0 || c.RatePerMinute > 0 {
+		limiter = requestLimiter
+	}
+	client, err := quotaAwareHTTPClientWithLimiter(c.Proxy, c.SessionHeaderKey, c.UserAgent, limiter)
 	if err != nil {
 		return nil, err
 	}
@@ -583,6 +591,12 @@ func requestBodySnapshot(req *http.Request) string {
 }
 
 func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Client, error) {
+	return quotaAwareHTTPClientWithLimiter(proxy, sessionHeaderKey, userAgent, nil)
+}
+
+// quotaAwareHTTPClientWithLimiter applies the rate gate below quota capture and
+// provider retries, so each outgoing HTTP attempt consumes one allowance.
+func quotaAwareHTTPClientWithLimiter(proxy, sessionHeaderKey, userAgent string, limiter *RequestLimiter) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	proxy = strings.TrimSpace(proxy)
 	if proxy == "" {
@@ -601,7 +615,11 @@ func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Clie
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
-	return &http.Client{Transport: quotaAwareTransport{base: transport, sessionHeaderKey: strings.TrimSpace(sessionHeaderKey), userAgent: strings.TrimSpace(userAgent)}}, nil
+	var base http.RoundTripper = transport
+	if limiter != nil {
+		base = rateLimitedTransport{base: base, limiter: limiter}
+	}
+	return &http.Client{Transport: quotaAwareTransport{base: base, sessionHeaderKey: strings.TrimSpace(sessionHeaderKey), userAgent: strings.TrimSpace(userAgent)}}, nil
 }
 
 // MaxUserAgentLen bounds a custom User-Agent value. Generous for real UA strings

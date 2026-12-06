@@ -17,13 +17,15 @@ import (
 // UnlockSkill unlocks a named skill's MCPs — hosts call it to rebuild the unlock set
 // from history on a resumed session (design doc C2).
 type DeferredInfo struct {
-	POCReferences   string            // per-run reference data; delivered only with the permitted native KB read tools
-	FindingGuidance string            // derived from the final permitted tools, including DB overrides
-	SkillIndex      string            // names-only skill index for the system prompt ("" when no skills)
-	Deferred        []string          // all MCP tool names (schema withheld)
-	GlobalNames     []string          // MCP names to list in the system-prompt block
-	Unlock          *actool.UnlockSet // shared call-gate; nil when no MCP tools
-	UnlockSkill     func(skillName string)
+	POCReferences     string            // per-run reference data; delivered only with the permitted native KB read tools
+	FindingGuidance   string            // derived from the final permitted tools, including DB overrides
+	ExecutionGuidance string            // session lifecycle guidance only for available tools
+	SkillPreflight    string            // relevant names from this agent's already-visible skills
+	SkillIndex        string            // names-only skill index for the system prompt ("" when no skills)
+	Deferred          []string          // all MCP tool names (schema withheld)
+	GlobalNames       []string          // MCP names to list in the system-prompt block
+	Unlock            *actool.UnlockSet // shared call-gate; nil when no MCP tools
+	UnlockSkill       func(skillName string)
 }
 
 // ToolAugmentFunc is the ToolAugment hook. If set, it returns the EXTRA tools
@@ -91,6 +93,14 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 	if !pocReadToolsAvailable(out) {
 		def.POCReferences = ""
 	}
+	hasSkill := false
+	for _, tool := range out {
+		hasSkill = hasSkill || tool.Name() == "Skill"
+	}
+	if !hasSkill {
+		def.SkillPreflight = ""
+	}
+	def.ExecutionGuidance = managedSessionGuidance(out)
 	for i, t := range out {
 		out[i] = guardPanic(t)
 	}

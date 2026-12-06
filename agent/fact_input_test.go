@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/hexsen929/openai/db"
@@ -166,12 +167,25 @@ func TestRecordFactStrictFields(t *testing.T) {
 func TestRecordFactSchemaMatchesStrings(t *testing.T) {
 	props := factItemSchema()["properties"].(map[string]any)
 	summary := regexp.MustCompile(props["summary"].(map[string]any)["pattern"].(string))
-	for _, value := range []string{"", " ", "\t\r\n", "\u00a0\u0085", "\u2003\u3000", "conclusion", "  observed  ", "line one\nline two", " \n trailing\n ", "a\u2028b", "漏洞已确认"} {
+	id := regexp.MustCompile(factAssetIDSchema()["pattern"].(string))
+	for _, value := range []string{"", " ", "\t\r\n", "\v\f", "\u00a0\u0085", "\u2003\u3000", "conclusion", "  observed  ", "line one\nline two", " \n trailing\n ", "a\u2028b", "漏洞已确认", "\u200b", "\ufeff"} {
 		if got, want := summary.MatchString(value), strings.TrimSpace(value) != ""; got != want {
 			t.Errorf("summary %q: schema=%v runtime=%v", value, got, want)
 		}
 	}
-	id := regexp.MustCompile(factAssetIDSchema()["pattern"].(string))
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if !unicode.IsSpace(r) {
+			continue
+		}
+		whitespace := strings.Repeat(string(r), 3)
+		if summary.MatchString(whitespace) || !summary.MatchString(whitespace+"结论"+whitespace) {
+			t.Errorf("summary mishandles whitespace U+%04X", r)
+		}
+		value := whitespace + "+0012" + whitespace
+		if !id.MatchString(value) {
+			t.Errorf("asset ID rejects supported whitespace U+%04X", r)
+		}
+	}
 	for _, value := range []string{"1", "001", "+1", " +001 ", "\u200312\u3000", "", "0", "-1", "1.5", "a"} {
 		raw, _ := json.Marshal(value)
 		if got, want := id.MatchString(value), pid(raw) > 0; got != want {
@@ -199,6 +213,9 @@ func TestRecordFactSchemaPatternsAreAnchored(t *testing.T) {
 				if p, ok := child.(string); ok && k == "pattern" {
 					if !strings.HasPrefix(p, "^") || !strings.HasSuffix(p, "$") {
 						t.Errorf("%s.pattern is not anchored: %q", path, p)
+					}
+					if strings.ContainsFunc(p, unicode.IsControl) {
+						t.Errorf("%s.pattern contains literal control characters rejected by compatible gateways: %q", path, p)
 					}
 					continue
 				}

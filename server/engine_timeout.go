@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
@@ -19,9 +21,10 @@ import (
 //   ④ wait for running workers to drain (bounded by grace) → ⑤ one final planner round → ⑥ set the terminal state (guarded)
 
 const (
-	settleDrainGrace     = 90 * time.Second // upper bound for running workers to finish gracefully; beyond it, hard cancel
-	deadlinePollInterval = 2 * time.Second  // poll interval while the deadline is unstamped / the LLM is not ready
-	deadlineMaxSleep     = 30 * time.Second // longest single sleep (allows periodic terminal-state re-checks)
+	settleDrainGrace      = 90 * time.Second // upper bound for running workers to finish gracefully; beyond it, hard cancel
+	deadlinePollInterval  = 2 * time.Second  // poll interval while the deadline is unstamped / the LLM is not ready
+	deadlineMaxSleep      = 30 * time.Second // longest single sleep (allows periodic terminal-state re-checks)
+	freezeDetectThreshold = 60 * time.Second
 )
 
 // ---------- settling state ----------
@@ -86,10 +89,12 @@ func (e *Engine) inflightTotal() int64 {
 // map (stamped this session); falls back to the DB-loaded value (restart), seeding
 // the map. 0 = no timeout / not yet stamped.
 func (e *Engine) taskDeadline(t *Task) int64 {
-	if v, ok := e.deadline.Load(t.ID); ok {
-		return v.(int64)
-	}
 	deadlineAt := t.lifecycleSnapshot().DeadlineAt
+	if v, ok := e.deadline.Load(t.ID); ok {
+		if cached := v.(int64); cached >= deadlineAt {
+			return cached
+		}
+	}
 	if deadlineAt > 0 {
 		e.deadline.Store(t.ID, deadlineAt)
 		return deadlineAt
@@ -186,9 +191,53 @@ func (e *Engine) startDeadlineCoordinator(ctx context.Context, t *Task) {
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.deadlineCoordinator(loopCtx, t) })
 }
 
-// deadlineCoordinator waits until the task's absolute deadline, then runs the settle
-// sequence. Absolute wall clock: it keeps counting through pauses.
+// detectFreeze returns the excess time beyond the planned wait. Ignore normal
+// scheduling jitter and backward wall-clock corrections.
+func detectFreeze(planned, actual time.Duration) time.Duration {
+	if extra := actual - planned; extra >= freezeDetectThreshold {
+		return extra
+	}
+	return 0
+}
+
+// shiftDeadlineAfterFreeze persists lost execution time before the coordinator
+// judges the deadline. Unlike the private edition's in-memory-only shift, the
+// credited interval survives a restart. Paused and queued tasks are excluded.
+func (e *Engine) shiftDeadlineAfterFreeze(t *Task, since time.Time, shift time.Duration) error {
+	seconds := int64(shift / time.Second)
+	if t == nil || seconds <= 0 || e.m == nil || e.m.pg == nil || e.IsDeleting(t.ID) || e.isSettling(t.ID) {
+		return nil
+	}
+	e.m.taskStateMu.Lock()
+	defer e.m.taskStateMu.Unlock()
+	id, err := strconv.ParseInt(t.ID, 10, 64)
+	if err != nil {
+		return err
+	}
+	var deadline time.Time
+	err = e.m.pg.QueryRow(`UPDATE tasks
+		SET deadline_at = deadline_at + make_interval(secs => $2)
+		WHERE id=$1 AND deleted_at IS NULL AND deadline_at IS NOT NULL
+		  AND timeout_seconds > 0 AND first_run_at <= $3
+		  AND status NOT IN ('done','failed','timeout') AND NOT paused AND NOT queued
+		RETURNING deadline_at`, id, seconds, since).Scan(&deadline)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	t.updateLifecycle(func(state *taskLifecycleState) { state.DeadlineAt = deadline.Unix() })
+	e.deadline.Store(t.ID, deadline.Unix())
+	log.Printf("[deadline] task %s credited %s after a long scheduler suspension; deadline=%s", t.ID, time.Duration(seconds)*time.Second, deadline.Format(time.RFC3339))
+	return nil
+}
+
+// deadlineCoordinator waits until the task's deadline, then runs settlement.
+// A long host suspension is credited before judging the persisted deadline.
 func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
+	lastWake := time.Now().Round(0) // strip monotonic time, which may stop during host sleep
+	planned := time.Duration(0)
 	for {
 		select {
 		case <-ctx.Done():
@@ -198,8 +247,29 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 		if isTerminalStatus(e.m.TaskStatus(t.ID)) {
 			return // already finished (goals met / failed) — nothing to time out
 		}
+		if shift := detectFreeze(planned, time.Now().Round(0).Sub(lastWake)); shift > 0 {
+			if err := e.shiftDeadlineAfterFreeze(t, lastWake, shift); err != nil {
+				log.Printf("[deadline] task %s could not persist suspension credit: %v", t.ID, err)
+				// Retain the observation for retry rather than immediately timing
+				// out against the old deadline during a transient database outage.
+				if sleepCtx(ctx, deadlinePollInterval) {
+					return
+				}
+				planned += deadlinePollInterval
+				continue
+			}
+		}
+		lastWake = time.Now().Round(0)
+		if state := t.lifecycleSnapshot(); state.Paused || state.Queued || e.IsPaused(t.ID) {
+			planned = deadlinePollInterval
+			if sleepCtx(ctx, planned) {
+				return
+			}
+			continue
+		}
 		dl := e.taskDeadline(t)
 		if dl <= 0 {
+			planned = deadlinePollInterval
 			if sleepCtx(ctx, deadlinePollInterval) { // not yet stamped (task hasn't really run)
 				return
 			}
@@ -210,6 +280,7 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 			if nap > deadlineMaxSleep {
 				nap = deadlineMaxSleep
 			}
+			planned = nap
 			if sleepCtx(ctx, nap) {
 				return
 			}

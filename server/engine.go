@@ -107,10 +107,11 @@ type Engine struct {
 	// quiet-mode (#79): open-goal fingerprint recorded at the end of the last
 	// completed planning round, per task. Edge-triggered rounds are skipped
 	// while it is unchanged and work is still in flight.
-	goalFP   sync.Map // taskID -> string (sorted open-goal ids joined)
-	paused   sync.Map // taskID -> bool, user-paused (planner + workers idle but loops alive)
-	deleting sync.Map // taskID -> bool, delete barrier (no new task-owned writes)
-	dropCnt  sync.Map // taskID -> *int64, running count of dropped (unpersistable) activity records
+	goalFP     sync.Map // taskID -> string (sorted open-goal ids joined)
+	p0Reported sync.Map // taskID -> *sync.Map of open P0 intent IDs already surfaced
+	paused     sync.Map // taskID -> bool, user-paused (planner + workers idle but loops alive)
+	deleting   sync.Map // taskID -> bool, delete barrier (no new task-owned writes)
+	dropCnt    sync.Map // taskID -> *int64, running count of dropped (unpersistable) activity records
 
 	// deleteMu makes installing the delete barrier atomic with registering a new
 	// task operation. Once BeginDelete returns, every admitted writer is reflected
@@ -355,6 +356,7 @@ func (e *Engine) StopTask(taskID string) {
 	e.inflight.Delete(taskID)
 	e.coordStarted.Delete(taskID)
 	e.budgets.Delete(taskID)
+	e.p0Reported.Delete(taskID)
 	e.deleteMu.Lock()
 	e.deleting.Delete(taskID)
 	e.deleteMu.Unlock()
@@ -1082,21 +1084,29 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 func (e *Engine) claimSweepLoop(ctx context.Context, t *Task) {
 	ticker := time.NewTicker(db.IntentClaimHeartbeatInterval)
 	defer ticker.Stop()
+	p0Ticker := time.NewTicker(p0WatchInterval)
+	defer p0Ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-p0Ticker.C:
+			if !e.beginTaskOperation(t.ID) {
+				return
+			}
+			e.reportOverdueP0Intents(t)
+			e.decInflight(t.ID)
 		case <-ticker.C:
-		}
-		if !e.beginTaskOperation(t.ID) {
-			return
-		}
-		n, err := t.Store.ResetRunningIntents()
-		e.decInflight(t.ID)
-		if err != nil {
-			log.Printf("[engine] task %s expired-claim sweep failed: %v", t.ID, err)
-		} else if n > 0 {
-			log.Printf("[engine] task %s returned %d expired intent claims to open", t.ID, n)
+			if !e.beginTaskOperation(t.ID) {
+				return
+			}
+			n, err := t.Store.ResetRunningIntents()
+			e.decInflight(t.ID)
+			if err != nil {
+				log.Printf("[engine] task %s expired-claim sweep failed: %v", t.ID, err)
+			} else if n > 0 {
+				log.Printf("[engine] task %s returned %d expired intent claims to open", t.ID, n)
+			}
 		}
 	}
 }
