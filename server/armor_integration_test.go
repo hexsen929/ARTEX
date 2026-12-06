@@ -7,6 +7,7 @@ import (
 
 	"github.com/hexsen929/openai/agent"
 	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/kb"
 )
 
 func TestArmorSavedPresetsAndRuntimeContracts(t *testing.T) {
@@ -41,6 +42,11 @@ func TestArmorSavedPresetsAndRuntimeContracts(t *testing.T) {
 	path := "/api/armor/presets/" + i64s(preset.ID)
 	request(http.MethodPost, path+"/apply", nil)
 	request(http.MethodPut, "/api/settings", map[string]any{"armor_enabled": true})
+	original := kb.Entry{Code: "dump-fixture", Content: "提权", Path: "dump/reference.md", SourceEvidenceVersion: 7}
+	view := s.m.armorReferenceView(original)
+	if view.Content == original.Content || view.Code != original.Code || view.Path != original.Path || view.SourceEvidenceVersion != 7 || original.Content != "提权" {
+		t.Fatal("reference view changed source identity or failed to normalize its copy")
+	}
 	request(http.MethodPut, "/api/agents/worker/config", map[string]any{"armor": true})
 	request(http.MethodPut, "/api/agents/planner/config", map[string]any{"armor": true})
 	agent.SetArmorRuntime(s.m.ArmorPromptFor, s.m.ArmorEnabled)
@@ -66,6 +72,9 @@ func TestArmorSavedPresetsAndRuntimeContracts(t *testing.T) {
 		t.Fatal("Agent switch did not stop injection")
 	}
 	request(http.MethodPut, "/api/settings", map[string]any{"armor_enabled": false})
+	if s.m.armorReferenceView(original) != original {
+		t.Fatal("disabled armor changed the reference")
+	}
 	for _, endpoint := range []string{"/api/armor/status", "/api/armor/rules", "/api/armor/refusal-samples", "/api/armor/fallback"} {
 		request(http.MethodGet, endpoint, nil)
 	}

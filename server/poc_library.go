@@ -345,7 +345,7 @@ func (s *Server) pocLibraryTools() []actool.CoreTool {
 			if err != nil {
 				return actool.Errorf("POC reference or current source evidence not found"), nil
 			}
-			return jsonResult(e)
+			return jsonResult(s.m.armorReferenceView(e))
 		}),
 		wrTool("kb_add", "Add reusable POC/reference material or conditional negative intelligence. Store actual applicability and evidence. Existing same-code entries are preserved; this does not execute a POC or change finding verification.", addSchema, func(ctx context.Context, raw json.RawMessage) (actool.Result, error) {
 			var e kb.Entry

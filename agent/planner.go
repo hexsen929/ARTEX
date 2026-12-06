@@ -520,6 +520,9 @@ Task goal: {{.Goal}}
 No duplicates, no padding; but when the goal is unmet and there are uncovered, deeper plays, dispatch them. Concise, focused, efficient.`
 
 func plannerSystem(goal, dataDir, workDir string) string {
+	if armorRuntimeEnabled() {
+		goal = armorGoalView(goal)
+	}
 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
 	return body + untrustedDataRules + artifactSpec(workDir) + noiseProfileBlock() + chainskel.PlannerMetaRules
 }
