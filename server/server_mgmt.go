@@ -333,6 +333,9 @@ func (s *Server) pgListAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dtos := agentDTOs(ags)
+	for i := range dtos {
+		dtos[i].Armor = s.m.ArmorAgentEnabled(ags[i].Key)
+	}
 	// overlay per-agent binding counts (mcp/skill by id, tools by key) — best-effort.
 	if mcp, skill, tools, err := pg.AgentBindingCounts(); err == nil {
 		for i := range dtos {
@@ -464,6 +467,7 @@ func (s *Server) pgSaveAgentConfig(w http.ResponseWriter, r *http.Request) {
 		RunSeconds       *int  `json:"run_seconds"`
 		WebSearch        *bool `json:"web_search"`
 		InteractiveShell *bool `json:"interactive_shell"`
+		Armor            *bool `json:"armor"`
 		// llm_profile_id is tri-state: field omitted = leave unchanged; explicit null = unbind (follow task/global); number = bind that profile.
 		LLMProfileID json.RawMessage `json:"llm_profile_id"`
 		// P3 post-trigger handling policy (the three are optional as a group; providing any one writes the whole set; none provided = leave unchanged).
@@ -516,6 +520,12 @@ func (s *Server) pgSaveAgentConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.WebSearch != nil {
 		if err := pg.SetAgentWebSearch(a.Key, *req.WebSearch); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.Armor != nil {
+		if err := s.m.SetArmorAgent(a.Key, *req.Armor); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
@@ -595,7 +605,7 @@ func (s *Server) pgGetAgent(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, 200, map[string]any{
-		"agent": agentDTO(a), "prompt": cur, "variables": vars, "versions": vers,
+		"agent": s.armorAgentDTO(a), "prompt": cur, "variables": vars, "versions": vers,
 		"visibility":   map[string]any{"mcp": mcp, "skill": sk},
 		"llm_profiles": llmProfiles, // bindable LLM profile candidates
 

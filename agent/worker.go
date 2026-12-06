@@ -448,7 +448,7 @@ func workerSystemParts(proxyAddr, caCert, dataDir, runDir string) (staticPart, d
 
 func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
 	staticPart, dynamicHead := workerSystemParts(proxyAddr, caCert, dataDir, runDir)
-	return staticPart + dynamicHead
+	return staticPart + dynamicHead + armorBlock("worker")
 }
 
 // assembleWorkerSystem builds the worker's SystemPrompt segments and
@@ -462,11 +462,12 @@ func assembleWorkerSystem(staticPart, dynamicTail string, def DeferredInfo, spli
 	if !split {
 		return deferredSystem(staticPart+dynamicTail, def)
 	}
+	dynamicTail, policy := splitArmorPolicy(dynamicTail)
 	dyn := strings.TrimPrefix(dynamicTail+def.FindingGuidance+def.SkillIndex, "\n\n")
 	if block := actool.RenderDeferredToolsBlock(def.GlobalNames); block != "" {
 		dyn += "\n\n" + block
 	}
-	return []string{staticPart, dyn}, 1
+	return []string{staticPart, dyn + policy}, 1
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:
@@ -661,6 +662,10 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		}
 	}
 	dynamicTail += "\n\nStart executing the intent above: do only it, produce only facts, assets, findings, stop when done."
+	// Keep the operator policy after the per-intent instructions in both cache layouts.
+	if block := armorBlock("worker"); block != "" {
+		dynamicTail += block
+	}
 	system, boundary := assembleWorkerSystem(staticPart, dynamicTail, def, cachePrefixEnabled())
 	// The task-level deadline (injected via ctx) clamps this run's wall-clock budget +
 	// decides the wrap-up prompt (see taskclock.go).

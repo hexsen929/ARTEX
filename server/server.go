@@ -248,6 +248,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.loadPasswordVersion()
 	m.registerStartupSecretFingerprints(s.jwtKey)
 	s.initSideQuestions()
+	s.initArmorRuntime()
 	// Initialize managed foothold resources before wiring the runtime tool
 	// provider. Missing optional binaries degrade the tunnel subsystem without
 	// preventing the normal OpenAI server from starting.
@@ -1061,6 +1062,27 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/records/tasks", s.pgLLMTasks)
 	mux.HandleFunc("GET /api/llm/records/by-model", s.pgTokenByModel) // aggregate this task's token usage by model
 	mux.HandleFunc("GET /api/llm/records/{id}", s.pgGetLLMRecord)
+	mux.HandleFunc("GET /api/armor/status", s.armorStatus)
+	// 规则改写预览：运营粘贴一段文本，直接看会被改成什么样
+	mux.HandleFunc("POST /api/armor/normalize", s.armorNormalizePreview)
+	mux.HandleFunc("GET /api/armor/refusal-samples", s.armorRefusalSamples)
+	// 破甲 AI 增强：改写预览、从拒答样本提炼规则
+	mux.HandleFunc("POST /api/armor/ai-rewrite", s.armorAIRewrite)
+	mux.HandleFunc("POST /api/armor/ai-propose-rules", s.armorAIProposeRules)
+	// 扩展规则管理（在线加规则，不用改代码重编译）
+	mux.HandleFunc("GET /api/armor/rules", s.armorRulesList)
+	mux.HandleFunc("POST /api/armor/rules", s.armorRuleUpsert)
+	mux.HandleFunc("POST /api/armor/rules/toggle", s.armorRuleToggle)
+	mux.HandleFunc("DELETE /api/armor/rules", s.armorRuleDelete)
+	// 兜底模型（本地无反审查）：主模型三层尽败后接管执行
+	mux.HandleFunc("GET /api/armor/fallback", s.armorFallbackGet)
+	mux.HandleFunc("POST /api/armor/fallback", s.armorFallbackSet)
+	mux.HandleFunc("GET /api/armor/presets", s.armorPresetsList)
+	mux.HandleFunc("POST /api/armor/presets", s.armorPresetSave)
+	mux.HandleFunc("GET /api/armor/presets/{id}", s.armorPresetGet)
+	mux.HandleFunc("PUT /api/armor/presets/{id}", s.armorPresetUpdate)
+	mux.HandleFunc("DELETE /api/armor/presets/{id}", s.armorPresetDelete)
+	mux.HandleFunc("POST /api/armor/presets/{id}/apply", s.armorPresetApply)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	mux.HandleFunc("GET /api/settings/noise", s.noiseStatus) // current noise profile + per-host counters (no reset)
@@ -4120,6 +4142,9 @@ func (s *Server) settingsPayload() map[string]any {
 	}
 	limits := notifyLimits(s.m.pg)
 	return map[string]any{
+		"armor_enabled":            s.m.ArmorEnabled(),
+		"armor_prompt":             s.m.ArmorPrompt(),
+		"armor_preset_active":      s.m.ArmorPresetActive(),
 		"traffic_capture":          s.m.TrafficEnabled(),
 		"agent_traffic_binding":    s.m.pg.GetBool(settingAgentTrafficBinding, false),
 		"triage_profile_id":        s.triageProfileID(),
@@ -4200,9 +4225,11 @@ func (s *Server) pgDetectPython(w http.ResponseWriter, r *http.Request) {
 // off, agents get no proxy config, no traffic tools, and no proxy prompt content.
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		TrafficCapture      *bool `json:"traffic_capture"`
-		AgentTrafficBinding *bool `json:"agent_traffic_binding"`
-		LLMRecord           *bool `json:"llm_record"` // LLM recording switch (default off); takes effect immediately, no agent rebuild needed
+		ArmorEnabled        *bool   `json:"armor_enabled"`
+		ArmorPrompt         *string `json:"armor_prompt"`
+		TrafficCapture      *bool   `json:"traffic_capture"`
+		AgentTrafficBinding *bool   `json:"agent_traffic_binding"`
+		LLMRecord           *bool   `json:"llm_record"` // LLM recording switch (default off); takes effect immediately, no agent rebuild needed
 		// Web search. WebSearchEnabled/Backend toggle the tool + backend; BraveKey/TavilyKey/KeenableKey
 		// are optional — omit (null) to leave a stored key untouched, send "" to clear. The Keenable
 		// key is optional even when its backend is selected: empty uses the keyless public endpoint.
@@ -4287,6 +4314,18 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	// A masked placeholder echoed back keeps the stored secret, like null.
 	req.BraveKey, req.TavilyKey, req.KeenableKey = keepIfMasked(req.BraveKey), keepIfMasked(req.TavilyKey), keepIfMasked(req.KeenableKey)
 	req.WebSearchProxy, req.GlobalProxy = keepIfMasked(req.WebSearchProxy), keepIfMasked(req.GlobalProxy)
+	if req.ArmorEnabled != nil {
+		if err := s.m.SetArmorEnabled(*req.ArmorEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.ArmorPrompt != nil {
+		if err := s.m.SetArmorPrompt(*req.ArmorPrompt); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
 	if req.ConstraintsInjectPlanner != nil {
 		if err := s.m.pg.SetBool(settingConstraintsInjectPlanner, *req.ConstraintsInjectPlanner); err != nil {
 			writeErr(w, 500, err.Error())

@@ -104,7 +104,7 @@ func chatSystem(agentKey, dataDir, workDir string) string {
 	if isOrchestrationChatAgent(agentKey) {
 		return body
 	}
-	return body + chatWorkDirSpec(workDir) + noiseProfileBlock()
+	return body + chatWorkDirSpec(workDir) + noiseProfileBlock() + armorBlock(agentKey)
 }
 
 // chatBaseTools returns the built-in base tool set for a chat agent before

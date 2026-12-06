@@ -565,6 +565,7 @@ func activityDTOs(in []db.Activity) []ActivityDTO {
 // ---- Agent (frontend "Agent") — string id ----
 
 type AgentDTO struct {
+	Armor            bool   `json:"armor"`
 	ID               string `json:"id"`
 	Key              string `json:"key"`
 	Name             string `json:"name"`
