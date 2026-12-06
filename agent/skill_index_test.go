@@ -17,6 +17,9 @@ func TestSkillIndexBlock_ListsNamesAndRule(t *testing.T) {
 	if !strings.Contains(block, "Skill tool") || !strings.Contains(block, `"<skill>"`) {
 		t.Fatalf("index misses the invoke rule:\n%s", block)
 	}
+	if !strings.Contains(block, "does not expand the authorized scope") || strings.Contains(block, "the skill wins") {
+		t.Fatalf("skill guidance must preserve the task's authority boundaries:\n%s", block)
+	}
 	if strings.Index(block, "api-recon") > strings.Index(block, "web-authz-testing") {
 		t.Fatalf("names are not sorted:\n%s", block)
 	}
@@ -59,7 +62,10 @@ func TestSkillIndexBlock_Caps(t *testing.T) {
 }
 
 func TestDeferredSystem_IncludesSkillIndex(t *testing.T) {
-	def := DeferredInfo{SkillIndex: SkillIndexBlock([]string{"api-recon"})}
+	def := DeferredInfo{
+		SkillPreflight: SkillPreflightBlock([]SkillCandidate{{Name: "api-recon", Description: "API endpoint discovery"}}, "API endpoint discovery"),
+		SkillIndex:     SkillIndexBlock([]string{"api-recon"}),
+	}
 	sys, _ := deferredSystem("SYS", def)
 	if !strings.Contains(sys[0], "api-recon") {
 		t.Fatalf("skill index must reach the system prompt:\n%s", sys[0])
@@ -72,6 +78,7 @@ func TestDeferredSystem_IncludesSkillIndex(t *testing.T) {
 func TestAssembleWorkerSystem_SkillIndexKeepsSplitIdentical(t *testing.T) {
 	def := DeferredInfo{
 		FindingGuidance: "\n\nGUIDANCE",
+		SkillPreflight:  SkillPreflightBlock([]SkillCandidate{{Name: "api-recon", Description: "API endpoint discovery"}}, "API endpoint discovery"),
 		SkillIndex:      SkillIndexBlock([]string{"api-recon", "web-authz-testing"}),
 		GlobalNames:     []string{"mcp__browser__navigate"},
 	}

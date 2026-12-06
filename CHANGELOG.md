@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.4.40] - 2026-12-06
+
+### Added
+
+- Restore task-specific skill recommendations from the private edition, using only the current agent's assigned skills. Keep native Skill invocation, usage accounting and MCP unlocking.
+- Surface a high-priority intent that remains unclaimed for five minutes without making another LLM call.
+- Restore managed session bookkeeping guidance after tool binding, so edited prompts still point to the session and tunnel tools that are actually available.
+
+### Fixed
+
+- Count each real model HTTP request against the configured rate, including provider connection retries.
+- Credit long host suspensions to timed tasks and persist the shifted deadline; paused and queued tasks do not receive a second credit.
+- Keep task scope, approval requirements and platform instructions authoritative when using skill material.
+
+### Comparison
+
+- Document the private-edition comparison and port decisions in `docs/private-edition-comparison.md`.
+
 ## [2.4.39] - 2026-12-06
 
 ### Fixed

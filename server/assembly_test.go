@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	actool "github.com/Autumn-27/norma/tool"
@@ -43,7 +44,7 @@ func TestAssembleVisibleSkill(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(skillDir, skillName), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	md := "---\nname: t-assemble\ndescription: do the thing\n---\ndo the thing"
+	md := "---\nname: t-assemble\ndescription: assembly-needle workflow\n---\nPRIVATE_SKILL_BODY"
 	if err := os.WriteFile(filepath.Join(skillDir, skillName, "SKILL.md"), []byte(md), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -65,10 +66,14 @@ func TestAssembleVisibleSkill(t *testing.T) {
 	t.Cleanup(func() { _ = pg.SetAgentSkillVisibility(ag.ID, orig) })
 
 	// before: skill not visible → no Skill meta-tool
-	extra, _, cleanup := agent.ToolAugment()(context.Background(), "planner")
+	queryCtx := agent.WithToolQuery(context.Background(), "assembly-needle")
+	extra, def, cleanup := agent.ToolAugment()(queryCtx, "planner")
 	cleanup()
 	if hasSkillTool(extra) {
 		t.Fatalf("expected no Skill meta-tool before the skill is made visible")
+	}
+	if def.SkillPreflight != "" {
+		t.Fatalf("unassigned skill leaked into preflight: %q", def.SkillPreflight)
 	}
 
 	// make the skill visible to planner
@@ -78,10 +83,13 @@ func TestAssembleVisibleSkill(t *testing.T) {
 	t.Cleanup(func() { _ = pg.ToggleSkillVisibility(ag.ID, skillName, false) })
 
 	// after: the Skill meta-tool is packed in
-	extra, _, cleanup = agent.ToolAugment()(context.Background(), "planner")
+	extra, def, cleanup = agent.ToolAugment()(queryCtx, "planner")
 	defer cleanup()
 	if !hasSkillTool(extra) {
 		t.Fatalf("expected the Skill meta-tool after making the skill visible")
+	}
+	if !strings.Contains(def.SkillPreflight, skillName) || strings.Contains(def.SkillPreflight, "PRIVATE_SKILL_BODY") || strings.Contains(def.SkillPreflight, "assembly-needle workflow") {
+		t.Fatalf("preflight should name the assigned skill without copying its content: %q", def.SkillPreflight)
 	}
 
 	// AugmentTools appends extra to base without filtering base

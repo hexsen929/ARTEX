@@ -228,17 +228,24 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 			}
 		}
 		var skillNames []string
+		var skillCandidates []agent.SkillCandidate
 		if reg != nil {
 			for _, s := range reg.List() {
 				skillNames = append(skillNames, s.Name)
+				description := s.Description
+				if description == "" {
+					description = s.WhenToUse
+				}
+				skillCandidates = append(skillCandidates, agent.SkillCandidate{Name: s.Name, Description: description})
 			}
 		}
 		def := agent.DeferredInfo{
-			Deferred:    allNames,
-			GlobalNames: globalNames,
-			Unlock:      unlock,
-			UnlockSkill: unlockSkill,
-			SkillIndex:  agent.SkillIndexBlock(skillNames),
+			Deferred:       allNames,
+			GlobalNames:    globalNames,
+			Unlock:         unlock,
+			UnlockSkill:    unlockSkill,
+			SkillPreflight: agent.SkillPreflightBlock(skillCandidates, agent.ToolQueryFrom(ctx)),
+			SkillIndex:     agent.SkillIndexBlock(skillNames),
 		}
 		if len(references) > 0 && references[0] != nil {
 			def.POCReferences = references[0](ctx, agentKey)
