@@ -5,6 +5,23 @@ import (
 	"testing"
 )
 
+func TestChatSystemArmorForAutoAndCustomAgents(t *testing.T) {
+	old := ArmorResolver
+	defer func() { ArmorResolver = old }()
+	ArmorResolver = func(key string) string {
+		if key == "auto" || key == "synthetic_assistant" {
+			return "SYNTHETIC-CHAT-ARMOR"
+		}
+		return ""
+	}
+	for _, key := range []string{"auto", "synthetic_assistant"} {
+		got := chatSystem(key, "/tmp/openai/data", "/tmp/openai/session")
+		if strings.Count(got, "SYNTHETIC-CHAT-ARMOR") != 1 || !strings.HasSuffix(got, armorFooter) {
+			t.Fatalf("%s did not apply its saved armor policy exactly once", key)
+		}
+	}
+}
+
 // 破甲模式的注入闸：无 resolver / 文本空白 / 该 Agent 未开启 → 一律返回空串（不注入）；
 // 开启时才把文本原样内联，并带上代码固定的头尾（头部说明来路，尾部写明引擎层边界仍在）。
 func TestArmorBlockGating(t *testing.T) {
