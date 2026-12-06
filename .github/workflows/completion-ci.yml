@@ -98,7 +98,7 @@ jobs:
       - name: Task outbound IP and route regressions
         run: go test -race -count=1 -v ./server -run '^TestTaskEgress' -timeout=3m
       - name: Restored armor runtime and saved-preset regressions
-        run: go test -race -count=1 -p 1 ./agent ./goaltext ./server -run 'Armor|Refusal|NormalizeRequest|ConcurrentRules'
+        run: go test -race -count=1 -p 1 ./agent ./goaltext ./db ./server -run 'Armor|Refusal|NormalizeRequest|ConcurrentRules'
       - name: Expert capability and binding regressions
         run: go test -count=1 -p 1 ./agent ./intercept ./server -run 'TaskAgentLLM|Expert|TaskChatContext|DomainToolsDeclareNoTarget|Trace.*Snapshot'
       - name: JSONB Unicode and side-question checkpoint regressions
