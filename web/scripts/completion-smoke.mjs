@@ -143,7 +143,7 @@ await context.route("**/api/**", async (route) => {
   }
   else if (path === "/armor/presets/8/apply") { armorSettings = { ...armorSettings, armor_prompt: armorPresets[0].text, armor_preset_active: "8" }; data = { ok: true, ...armorSettings, name: armorPresets[0].name }; }
   else if (path === "/settings") {
-    if (method === "PUT") armorSettings = { ...armorSettings, ...input };
+    if (method === "PUT") armorSettings = { ...armorSettings, ...input, ...(input.armor_prompt != null ? { armor_preset_active: "" } : {}) };
     data = { notify_summary_max_runes: 300, notify_assets_max_shown: 3, ...armorSettings };
   }
   else if (path === "/notify/meta") data = { enabled: true, public_base_url: "", digest_interval_min: "5", kinds: [{ kind: "dingtalk", secret_keys: ["secret"], default_rate_per_min: 20 }], stats: { channels: channels.length, channels_on: channels.length, sent_today: 0, pending: 0, failed: 0, backlog_age_ms: 0 } };
@@ -524,6 +524,10 @@ try {
   await page.getByRole("combobox").filter({ hasText: "老魏破甲加强版" }).waitFor();
   await Promise.all([page.waitForResponse((response) => response.url().endsWith("/api/settings") && response.request().method() === "PUT"), setSwitch(page.locator("#armor-enabled"), false)]);
   assert.equal(armorSettings.armor_enabled, false, "master switch is persisted");
+  await page.getByRole("combobox").filter({ hasText: "老魏破甲加强版" }).click();
+  await clickResponse(page.getByRole("option", { name: "不使用预设（当前文本）", exact: true }), "/settings", "PUT");
+  assert.equal(armorSettings.armor_preset_active, "", "deselecting the preset persists its cleared marker");
+  assert.equal(armorSettings.armor_prompt, "SYNTHETIC-SAVED-ARMOR", "deselecting keeps the saved policy body");
   await armorText.fill("SYNTHETIC-EDITED-ARMOR");
   await clickResponse(page.getByRole("button", { name: "保存文本", exact: true }), "/settings", "PUT");
   assert.equal(armorSettings.armor_prompt, "SYNTHETIC-EDITED-ARMOR");

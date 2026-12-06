@@ -332,19 +332,19 @@ export function ArmorPanel() {
             破甲模式
           </CardTitle>
           <CardDescription className="text-[13px] leading-relaxed">
-            四层防线，前两层<b>默认就在跑</b>，不需要任何配置：
+            总开关控制词表改写与拒答重试；系统提示还需打开对应智能体的破甲开关。
             <br />
-            <b>① 词表改写</b> —— 目标文本里 131 条敏感字面（拖库/提权/渗透测试/未授权…）
+            <b>① 词表改写</b> —— 使用 {stat?.total_rules ?? "—"} 条当前生效规则，
             在发出去之前换成同义的中性描述，任务详情和日志里仍是原文。
             <br />
             <b>② 拒答重试</b> —— 扣住回复前 400 字嗅探，一旦发现模型开始拒答，
-            换 3 层递进的 system 重发，拒答内容不会推给前端。
+            最多重试 4 次；重试期间缓冲拒答文本，恢复正常输出后再显示。
             <br />
-            <b>③ 样本落库</b> —— 三层都用尽仍拒答时，把原话和命中词存下来，
+            <b>③ 样本落库</b> —— 重试用尽仍拒答时，把原话和命中词存下来，
             照着补进词表，下次第一层就挡住。
             <br />
-            <b>④ 授权声明</b>（本页配置）—— 总开关打开后，执行面 Agent 的系统提示
-            末尾追加上面的文本。<b>总开关、智能体的破甲开关均打开且文本非空时生效</b>。
+            <b>④ 测试策略</b>（本页配置）—— 在执行面 Agent 的系统提示
+            末尾追加下方保存的文本。<b>总开关、智能体的破甲开关均打开且文本非空时生效</b>。
             <br />
             planner 不注入 —— 它是规划决策，注入"照做"倾向会污染判断。
             审批闸与授权范围约束不受影响（引擎层拦截）。
@@ -400,7 +400,7 @@ export function ArmorPanel() {
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <span className="text-[12px] font-medium text-foreground">兜底模型</span>
               <span className="text-[11px] text-muted-foreground">
-                主模型三层重试都救不回来时，把执行权交给它
+                主模型重试用尽后，使用选定的模型继续处理
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">

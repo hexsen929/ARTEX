@@ -4227,6 +4227,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ArmorEnabled        *bool   `json:"armor_enabled"`
 		ArmorPrompt         *string `json:"armor_prompt"`
+		ArmorPresetActive   *string `json:"armor_preset_active"`
 		TrafficCapture      *bool   `json:"traffic_capture"`
 		AgentTrafficBinding *bool   `json:"agent_traffic_binding"`
 		LLMRecord           *bool   `json:"llm_record"` // LLM recording switch (default off); takes effect immediately, no agent rebuild needed
@@ -4277,6 +4278,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	if req.ArmorPresetActive != nil && strings.TrimSpace(*req.ArmorPresetActive) != "" {
+		writeErr(w, 400, "select a preset through its apply endpoint")
+		return
+	}
 	// Validated before any other field is written, so a bad value changes nothing.
 	var noise egress.Profile
 	if req.NoiseProfile != nil {
@@ -4322,6 +4327,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ArmorPrompt != nil {
 		if err := s.m.SetArmorPrompt(*req.ArmorPrompt); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.ArmorPresetActive != nil {
+		if err := s.m.pg.SetSetting(settingArmorPresetActive, ""); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

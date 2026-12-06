@@ -41,6 +41,11 @@ func TestArmorSavedPresetsAndRuntimeContracts(t *testing.T) {
 	t.Cleanup(func() { _ = s.m.pg.DeleteArmorPreset(preset.ID) })
 	path := "/api/armor/presets/" + i64s(preset.ID)
 	request(http.MethodPost, path+"/apply", nil)
+	request(http.MethodPut, "/api/settings", map[string]any{"armor_preset_active": ""})
+	if s.m.ArmorPresetActive() != "" || s.m.ArmorPrompt() != "SYNTHETIC-POLICY" {
+		t.Fatal("deselecting a preset lost the text or kept its active marker")
+	}
+	request(http.MethodPost, path+"/apply", nil)
 	request(http.MethodPut, "/api/settings", map[string]any{"armor_enabled": true})
 	original := kb.Entry{Code: "dump-fixture", Content: "提权", Path: "dump/reference.md", SourceEvidenceVersion: 7}
 	view := s.m.armorReferenceView(original)
