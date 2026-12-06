@@ -296,6 +296,26 @@ func (s *Server) historicalFindingReviewSelection(ctx context.Context) ([]int64,
 }
 func (s *Server) checkCaseReviewScope(ctx context.Context, name string, a findingCaseRequest) error {
 	conv := intercept.ConvIDFromContext(ctx)
+	// The read tool is also bindable to normal task agents. Historical reviews
+	// keep their sealed selection; other callers must carry a task attribution
+	// and use the same provenance check as the existing evidence readers.
+	historical := false
+	if conv > 0 {
+		var err error
+		historical, err = s.isHistoricalFindingReview(conv)
+		if err != nil {
+			return err
+		}
+	}
+	if !historical {
+		if name != "get_finding_record" {
+			return errors.New("finding case review tools require an explicit historical review session")
+		}
+		if agent.RunInfoFrom(ctx).TaskID <= 0 {
+			return errors.New("get_finding_record requires a task context or an explicit historical review session")
+		}
+		return s.agentFindingTrafficAccess(ctx, parseProfileID(a.FindingID), false)
+	}
 	row, err := s.m.pg.ValidateFindingCaseReview(ctx, conv)
 	if err != nil {
 		return err

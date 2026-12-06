@@ -101,6 +101,14 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 	var finalText string
 	var rerr error
 	var visibleText bool
+	loopGuard, _ := ctx.Value(workerLoopKey{}).(*workerLoopGuard)
+	stopLoop := func(err error) (string, harness.TerminalReason, error) {
+		cancelPoll(err)
+		flush()
+		rec(activityWithUsage(db.Activity{Kind: "result", IsError: true,
+			Summary: "Worker tool loop stopped", Detail: err.Error()}, lastUsage))
+		return finalText, harness.ReasonHookStopped, err
+	}
 	for ev, err := range s.Prompt(ctx, input) {
 		if err != nil {
 			flush()
@@ -128,6 +136,14 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 			gateDet.onToolUse(ev.ToolUse.ID, ev.ToolUse.Name, in)
 			rec(db.Activity{Kind: "tool_use", Tool: ev.ToolUse.Name, ToolUseID: ev.ToolUse.ID,
 				Summary: ev.ToolUse.Name + " " + firstLine(in, 200), Detail: in})
+			if loopGuard != nil {
+				if err := loopGuard.beforeTool(ev.ToolUse.ID, ev.ToolUse.Name, ev.ToolUse.Input); err != nil {
+					lastTool.done(ev.ToolUse.ID)
+					rec(db.Activity{Kind: "tool_result", Tool: ev.ToolUse.Name, ToolUseID: ev.ToolUse.ID,
+						IsError: true, Summary: "Blocked repeated tool calls", Detail: err.Error()})
+					return stopLoop(err)
+				}
+			}
 		case harness.KindToolResult:
 			if ev.ToolResult == nil {
 				continue
@@ -139,6 +155,11 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 			auditTrace.Complete(ev.ToolResult.ToolUseID, guard.SafeText(ctx, out), ev.ToolResult.IsError)
 			rec(db.Activity{Kind: "tool_result", Tool: toolNames[ev.ToolResult.ToolUseID], ToolUseID: ev.ToolResult.ToolUseID,
 				IsError: ev.ToolResult.IsError, Summary: firstLine(out, 200), Detail: out})
+			if loopGuard != nil {
+				if err := loopGuard.afterTool(ev.ToolResult.ToolUseID, toolNames[ev.ToolResult.ToolUseID], out, ev.ToolResult.IsError); err != nil {
+					return stopLoop(err)
+				}
+			}
 			if gRecs, sweepDetected := gateDet.onToolResultMulti(ev.ToolResult.ToolUseID, out, ev.ToolResult.IsError); len(gRecs) > 0 || sweepDetected {
 				if gateHooks.RecordGateConstant != nil {
 					for _, gRec := range gRecs {
