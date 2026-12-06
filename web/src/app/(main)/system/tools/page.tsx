@@ -13,6 +13,8 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
+import { ConfigValuesEditor } from "@/components/config-values-editor";
+import { StoredValueInput } from "@/components/stored-value-input";
 import { Separator } from "@/components/ui/separator";
 import {
   Select,
@@ -551,7 +553,7 @@ type ExecState = {
   code: string;
   method: string;
   url: string;
-  headers: string;
+  headers: Record<string, string>;
   body: string;
   timeout_ms: string;
   proxy: string;
@@ -575,7 +577,7 @@ function CustomToolDialog({
   const [description, setDescription] = React.useState("");
   const [kind, setKind] = React.useState<"shell" | "command" | "script" | "http">("shell");
   const [ex, setEx] = React.useState<ExecState>({
-    command: "", code: "", method: "GET", url: "", headers: "", body: "", timeout_ms: "", proxy: "", use_recording_proxy: false,
+    command: "", code: "", method: "GET", url: "", headers: {}, body: "", timeout_ms: "", proxy: "", use_recording_proxy: false,
   });
   const [schemaText, setSchemaText] = React.useState("");
   const [bound, setBound] = React.useState<string[]>([]);
@@ -592,7 +594,7 @@ function CustomToolDialog({
     setParamsText(""); setTestResult(null);
     if (edit === "new") {
       setKey(""); setDescription(""); setKind("shell");
-      setEx({ command: "", code: "", method: "GET", url: "", headers: "", body: "", timeout_ms: "", proxy: "", use_recording_proxy: false });
+      setEx({ command: "", code: "", method: "GET", url: "", headers: {}, body: "", timeout_ms: "", proxy: "", use_recording_proxy: false });
       setSchemaText(""); setBound([]); setDeferred(false); setEnabled(true);
       return;
     }
@@ -606,7 +608,7 @@ function CustomToolDialog({
       code: String(e.code ?? ""),
       method: String(e.method ?? "GET"),
       url: String(e.url ?? ""),
-      headers: e.headers ? JSON.stringify(e.headers, null, 2) : "",
+      headers: (e.headers ?? {}) as Record<string, string>,
       body: String(e.body ?? ""),
       timeout_ms: e.timeout_ms ? String(e.timeout_ms) : "",
       proxy: String(e.proxy ?? ""),
@@ -625,11 +627,7 @@ function CustomToolDialog({
     const t = ex.timeout_ms ? Number(ex.timeout_ms) : undefined;
     if (kind === "command") return { command: ex.command, timeout_ms: t };
     if (kind === "script") return { code: ex.code, timeout_ms: t };
-    let headers: Record<string, string> = {};
-    if (ex.headers.trim()) {
-      try { headers = JSON.parse(ex.headers); } catch { /* validated on save */ }
-    }
-    return { method: ex.method, url: ex.url, headers, body: ex.body, timeout_ms: t, proxy: ex.proxy, use_recording_proxy: ex.use_recording_proxy };
+    return { method: ex.method, url: ex.url, headers: ex.headers, body: ex.body, timeout_ms: t, proxy: ex.proxy, use_recording_proxy: ex.use_recording_proxy };
   }
 
   async function save() {
@@ -640,9 +638,6 @@ function CustomToolDialog({
     let schema: Record<string, unknown> = {};
     if (schemaText.trim()) {
       try { schema = JSON.parse(schemaText); } catch { toast.error(t("Invalid parameter JSON Schema")); return; }
-    }
-    if (kind === "http" && ex.headers.trim()) {
-      try { JSON.parse(ex.headers); } catch { toast.error(t("Invalid headers JSON")); return; }
     }
     if (kind === "http") {
       const props = (schema as { properties?: Record<string, unknown> }).properties;
@@ -680,9 +675,6 @@ function CustomToolDialog({
     let params: Record<string, unknown> = {};
     if (paramsText.trim()) {
       try { params = JSON.parse(paramsText); } catch { toast.error(t("Invalid test parameter JSON")); return; }
-    }
-    if (kind === "http" && ex.headers.trim()) {
-      try { JSON.parse(ex.headers); } catch { toast.error(t("Invalid headers JSON")); return; }
     }
     setTesting(true);
     setTestResult(null);
@@ -767,18 +759,23 @@ function CustomToolDialog({
                 </div>
               </div>
               <div className="grid gap-1.5">
-                <Label className="text-xs">{t("Headers (JSON, may contain {param})")}</Label>
-                <Textarea className="font-mono text-xs" rows={2} value={ex.headers}
-                  placeholder={'{"Authorization": "Bearer {token}"}'} onChange={(e) => setEx({ ...ex, headers: e.target.value })} />
+                <Label className="text-xs">{t("Headers")}</Label>
+                <ConfigValuesEditor key={tool?.key ?? "new"} id="tool-headers" value={ex.headers}
+                  reveal={tool ? { identity: `tool:${tool.key}:headers`, load: (key) => api.revealSecret({ resource: "tool", id: tool.key, field: "header", key }) } : undefined}
+                  onChange={(headers) => setEx({ ...ex, headers })} />
               </div>
               <div className="grid gap-1.5">
                 <Label className="text-xs">{t("Body (may contain {param})")}</Label>
-                <Textarea className="font-mono text-xs" rows={2} value={ex.body} onChange={(e) => setEx({ ...ex, body: e.target.value })} />
+                <StoredValueInput aria-label={t("Body (may contain {param})")} multiline value={ex.body}
+                  reveal={tool ? { identity: `tool:${tool.key}:body`, load: () => api.revealSecret({ resource: "tool", id: tool.key, field: "body" }) } : undefined}
+                  onValueChange={(body) => setEx({ ...ex, body })} />
               </div>
               <div className="flex items-center gap-4">
                 <div className="grid gap-1.5">
                   <Label className="text-xs">{t("Proxy URL (empty = direct)")}</Label>
-                  <Input className="font-mono text-xs w-56" value={ex.proxy} onChange={(e) => setEx({ ...ex, proxy: e.target.value })} />
+                  <StoredValueInput aria-label={t("Proxy URL (empty = direct)")} value={ex.proxy}
+                    reveal={tool ? { identity: `tool:${tool.key}:proxy`, load: () => api.revealSecret({ resource: "tool", id: tool.key, field: "proxy" }) } : undefined}
+                    onValueChange={(proxy) => setEx({ ...ex, proxy })} />
                 </div>
                 <label className="mt-4 flex items-center gap-2 text-sm">
                   <Checkbox checked={ex.use_recording_proxy} onCheckedChange={(v) => setEx({ ...ex, use_recording_proxy: !!v })} />

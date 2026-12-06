@@ -2,7 +2,7 @@ name: Validate and package OpenAI
 
 on:
   push:
-    branches: [codex/completion-20261202, codex/restore-proxy-intranet-20261202, codex/private-parity-repair-20261203, codex/private-advantages-20261206]
+    branches: [codex/completion-20261202, codex/restore-proxy-intranet-20261202, codex/private-parity-repair-20261203, codex/private-advantages-20261206, codex/fix-config-secret-display-20261207]
   workflow_dispatch:
     inputs:
       source_sha:
@@ -12,7 +12,7 @@ on:
       version:
         description: Three-part application version embedded in the package
         required: true
-        default: '2.4.40'
+        default: '2.4.41'
         type: string
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 5
     env:
       SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
-      VERSION: ${{ inputs.version || '2.4.40' }}
+      VERSION: ${{ inputs.version || '2.4.41' }}
     outputs:
       sha: ${{ steps.identity.outputs.sha }}
       tree: ${{ steps.identity.outputs.tree }}
@@ -95,6 +95,8 @@ jobs:
           go vet ./...
       - name: Capability bundle hashes and proxy marker regressions
         run: go test -count=1 ./server ./traffic -run '^(TestCapabilityBundle|TestSinkStripsAndMarks)'
+      - name: Configuration display and stored secret preservation regressions
+        run: go test -race -count=1 ./server -run 'TestMCPEnvDisplay|TestMCPMasked|TestSecretsNever|TestProxySecrets|TestCustomTool.*Secret|TestSecretReveal'
       - name: Task outbound IP and route regressions
         run: go test -race -count=1 -v ./server -run '^TestTaskEgress' -timeout=3m
       - name: Restored armor runtime and saved-preset regressions
@@ -190,6 +192,7 @@ jobs:
           node scripts/task-role-llm-smoke.mjs
           node scripts/intranet-smoke.mjs
           node scripts/proxy-restoration-smoke.mjs
+          node scripts/config-values-smoke.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

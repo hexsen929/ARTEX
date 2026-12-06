@@ -976,7 +976,7 @@ func (s *Server) pgListMCP(w http.ResponseWriter, r *http.Request) {
 		ms = []*db.MCPServer{}
 	}
 	for _, m := range ms {
-		m.Env = maskMCPEnv(m.Env)
+		m.Env = maskMCPEnv(m.Env, m.Transport)
 	}
 	writeJSON(w, 200, map[string]any{"servers": ms})
 }
@@ -1001,15 +1001,15 @@ func keepIfMasked(v *string) *string {
 	return v
 }
 
-// maskMCPEnv replaces every non-empty env value (API keys, auth headers) with
-// notify.MaskedPrefix so the API never returns it in clear.
-func maskMCPEnv(raw json.RawMessage) json.RawMessage {
+// maskMCPEnv hides stored credentials and unknown values. Known stdio runtime
+// paths and numeric limits remain editable; remote request headers stay hidden.
+func maskMCPEnv(raw json.RawMessage, transport string) json.RawMessage {
 	var env map[string]any
 	if json.Unmarshal(raw, &env) != nil || env == nil {
 		return json.RawMessage(`{}`)
 	}
 	for k, v := range env {
-		if v != "" {
+		if v != "" && !publicMCPEnvValue(transport, k, v) {
 			env[k] = notify.MaskedPrefix
 		}
 	}
