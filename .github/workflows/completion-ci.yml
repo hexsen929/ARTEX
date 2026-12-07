@@ -2,7 +2,7 @@ name: Validate and package OpenAI
 
 on:
   push:
-    branches: [codex/completion-20261202, codex/restore-proxy-intranet-20261202, codex/private-parity-repair-20261203, codex/private-advantages-20261206, codex/fix-config-secret-display-20261207, codex/fix-coverage-contract-20261207]
+    branches: [codex/completion-20261202, codex/restore-proxy-intranet-20261202, codex/private-parity-repair-20261203, codex/private-advantages-20261206, codex/fix-config-secret-display-20261207, codex/fix-coverage-contract-20261207, codex/fix-fact-intent-context-20261207]
   workflow_dispatch:
     inputs:
       source_sha:
@@ -12,7 +12,7 @@ on:
       version:
         description: Three-part application version embedded in the package
         required: true
-        default: '2.4.42'
+        default: '2.4.43'
         type: string
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 5
     env:
       SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
-      VERSION: ${{ inputs.version || '2.4.42' }}
+      VERSION: ${{ inputs.version || '2.4.43' }}
     outputs:
       sha: ${{ steps.identity.outputs.sha }}
       tree: ${{ steps.identity.outputs.tree }}
@@ -98,7 +98,7 @@ jobs:
       - name: Configuration display and stored secret preservation regressions
         run: go test -race -count=1 ./server -run 'TestMCPEnvDisplay|TestMCPMasked|TestSecretsNever|TestProxySecrets|TestCustomTool.*Secret|TestSecretReveal'
       - name: Task finding reads and runaway worker regressions
-        run: go test -race -count=1 -p 1 ./agent ./server -run 'TestWorkerLoop|TestFindingRecordReadable|TestFindingCaseReview|TestRecordCoveragePublishes|TestCoverageInputSchema'
+        run: go test -race -count=1 -p 1 ./agent ./server -run 'TestWorkerLoop|TestRecordFactGoalID|TestRecordFactForeignIntent|TestRecordFactMalformedArray|TestFindingRecordReadable|TestFindingCaseReview|TestRecordCoveragePublishes|TestCoverageInputSchema'
       - name: Task outbound IP and route regressions
         run: go test -race -count=1 -v ./server -run '^TestTaskEgress' -timeout=3m
       - name: Restored armor runtime and saved-preset regressions

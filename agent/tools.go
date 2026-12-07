@@ -2036,8 +2036,15 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	}
 	if intent > 0 {
 		node, err := t.ts.GetNode(intent)
-		if err != nil || node == nil || node.Kind != db.KindIntent {
-			return 0, fmt.Errorf("intent_id must be an intent of this task (related-task intents are read-only)")
+		if err != nil {
+			return 0, fmt.Errorf("could not validate intent_id=%d: %w", intent, err)
+		}
+		if node == nil || node.Kind != db.KindIntent {
+			detail := fmt.Sprintf("intent_id=%d was not found in this task; related-task intents are read-only", intent)
+			if node != nil {
+				detail = fmt.Sprintf("intent_id=%d is a %s node, not an intent", intent, node.Kind)
+			}
+			return 0, fmt.Errorf("intent_id must be an intent of this task: %s%s", detail, t.factIntentCorrection())
 		}
 	}
 	// Tie the claim to recorded work before storing it (#124 row 1). A fact the
@@ -2096,6 +2103,13 @@ func (t *ToolSet) runningIntent() int64 {
 	return node.ID
 }
 
+func (t *ToolSet) factIntentCorrection() string {
+	if current := t.runningIntent(); current > 0 {
+		return fmt.Sprintf("; current_intent_id=%d; omit intent_id to link this fact to the current intent automatically", current)
+	}
+	return ""
+}
+
 func (t *ToolSet) recordFact() actool.CoreTool {
 	return t.writeExpToolRaw("record_fact", "Write an exploration [fact/conclusion] into the exploration graph, linked to the intent that produced it (intent_id). Used to record exploration results — both [positive conclusions] like fingerprinting/enumeration, and [negative conclusions] like 'port closed'/'parameter not injectable'/'no login entry found'.\n"+
 		"⚠️Multiple observations from one exploration must be [consolidated into ONE fact], not split into many; whenever they can be merged into one fact, use one: summary = a one-sentence summary of this conclusion, detail = the related details (may contain multiple concrete items). Example: a fingerprinting intent → one fact {summary:'identified the tech stack and response characteristics of site X', detail:'nginx 1.25 / Vue3 / 200 / title=.. / body_len=..'}, rather than one fact each for status code, fingerprint, and title. One intent usually produces exactly one fact; splitting too finely bloats the graph endlessly.\n"+
@@ -2111,7 +2125,7 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			a, batch, err := decodeRecordFactInput(in)
 			if err != nil {
-				return actool.Errorf("invalid record_fact input: " + err.Error() + "; no facts were written"), nil
+				return actool.Errorf("invalid record_fact input: " + err.Error() + "; no facts were written" + t.factIntentCorrection()), nil
 			}
 			items := a.Facts
 			if !batch {
@@ -2152,6 +2166,9 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 			if len(errs) > 0 {
 				out["errors"] = errs
 				out["retry_instruction"] = "Retry only failed indices with complete facts, including summary. Successful indices were already saved; do not retry them."
+				if current := t.runningIntent(); current > 0 {
+					out["current_intent_id"] = current
+				}
 			}
 			result, err := jsonResult(out)
 			result.IsError = len(errs) > 0
