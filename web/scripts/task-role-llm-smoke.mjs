@@ -111,6 +111,7 @@ const agents = [
 const originalAgents = structuredClone(agents);
 const mutations = [];
 let createTaskBody;
+let rejectTaskCreation = false;
 let resolutionFails = false;
 function resolveRole(key) {
   const override = task.agent_llm_profiles?.[key];
@@ -129,6 +130,9 @@ await context.route("**/api/**", async (route) => {
   if (path === "/health") data = { ok: true, version: "2.4.34-synthetic", isolation: { mode: "degraded", reason: "Synthetic fixture" } };
   else if (path === "/tasks" && method === "POST") {
     createTaskBody = request.postDataJSON();
+    if (rejectTaskCreation) {
+      return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "goal names no target: include the URL/host/IP/path under test (or the literal marker [targetless] for target-less analysis tasks) so workers cannot be dispatched against an unrelated asset" }) });
+    }
     data = { ...task, id: "13", name: createTaskBody.name, description: createTaskBody.description, goal: createTaskBody.goal, agent_llm_profiles: createTaskBody.agent_llm_profiles };
   }
   else if (path === "/tasks") data = { tasks: [task], active: "" };
@@ -258,8 +262,16 @@ try {
   await created;
   assert.deepEqual(createTaskBody.agent_llm_profiles, { worker: 2 }, "new task sends the chosen role model in the creation request");
   await page.getByText(tr("Task created"), { exact: true }).waitFor();
+  rejectTaskCreation = true;
+  await page.getByRole("button", { name: tr("New task"), exact: true }).click();
+  await page.getByLabel(tr("Description"), { exact: true }).fill("Synthetic targetless validation error translation");
+  await page.getByLabel(tr("Goal"), { exact: true }).fill("A sufficiently long synthetic goal without a target.");
+  const rejected = page.waitForResponse((r) => r.url().endsWith("/api/tasks") && r.request().method() === "POST");
+  await page.getByRole("button", { name: tr("Create"), exact: true }).click();
+  await rejected;
+  await page.getByText("创建失败：任务名称、描述和目标中都未找到测试对象。请填写待测 URL、主机、IP 或路径；纯分析任务请加 [targetless]。", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  await writeFile(resolve(artifacts, "role-llm-verification.json"), JSON.stringify({ passed: true, checks: ["Chinese built-in labels and descriptions", "custom text preserved", "independent task role model save and reload", "new task sends the selected Worker profile at creation", "Agent binding isolation", "task chain bypass and rotation warning", "cancel discards draft", "reset to Agent defaults", "360px and desktop layout", "saved effective role models with empty common chain", "unsaved draft isolation", "resolution failure clears stale models", "viewing resolution performs no writes"], create_task_body: createTaskBody, mutations, page_errors: errors }, null, 2));
+  await writeFile(resolve(artifacts, "role-llm-verification.json"), JSON.stringify({ passed: true, checks: ["Chinese built-in labels and descriptions", "custom text preserved", "independent task role model save and reload", "new task sends the selected Worker profile at creation", "task-create target validation errors are translated", "Agent binding isolation", "task chain bypass and rotation warning", "cancel discards draft", "reset to Agent defaults", "360px and desktop layout", "saved effective role models with empty common chain", "unsaved draft isolation", "resolution failure clears stale models", "viewing resolution performs no writes"], create_task_body: createTaskBody, mutations, page_errors: errors }, null, 2));
 } finally {
   await context.close();
   await browser.close();

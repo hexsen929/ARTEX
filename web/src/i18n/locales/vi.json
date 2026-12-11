@@ -3604,5 +3604,18 @@
   "Hide": "Ẩn",
   "Could not read or copy the saved value.": "Không thể đọc hoặc sao chép giá trị đã lưu.",
   "One Name: Value per line. Leave blank to keep saved headers; use View to inspect them.": "Mỗi dòng một Name: Value. Để trống để giữ tiêu đề đã lưu; dùng Xem để kiểm tra.",
-  "Use View or Copy to inspect a saved password. Manage accounts in task details.": "Dùng Xem hoặc Sao chép để đọc mật khẩu đã lưu. Quản lý tài khoản trong chi tiết tác vụ."
+  "Use View or Copy to inspect a saved password. Manage accounts in task details.": "Dùng Xem hoặc Sao chép để đọc mật khẩu đã lưu. Quản lý tài khoản trong chi tiết tác vụ.",
+  "task goal is too short (minimum 80 characters): name the target and success condition in the task name, description, or goal, or add [targetless] for target-less analysis": "Mục tiêu tác vụ quá ngắn (tối thiểu 80 ký tự). Hãy nêu mục tiêu kiểm thử và điều kiện thành công trong tên, mô tả hoặc mục tiêu tác vụ, hoặc thêm [targetless] cho phân tích không có mục tiêu đích.",
+  "no target found in the task name, description, or goal: include the URL/host/IP/path under test, or add [targetless] for target-less analysis": "Không tìm thấy mục tiêu trong tên, mô tả hoặc mục tiêu tác vụ. Hãy thêm URL, máy chủ, IP hoặc đường dẫn cần kiểm thử; dùng [targetless] nếu phân tích không có mục tiêu đích.",
+  "No text summary.": "Không có phần tóm tắt dạng văn bản.",
+  "Terminal state: {reason}": "Trạng thái kết thúc: {reason}",
+  "Provider refusal": "Nhà cung cấp từ chối vì an toàn",
+  "Model/API failure": "Lỗi mô hình/API",
+  "The upstream model safety system declined this request, so no output was returned and the intent is incomplete. Rephrase it or switch models; retrying the unchanged request will likely be declined again.": "Hệ thống an toàn của mô hình thượng nguồn đã từ chối yêu cầu, không có nội dung trả về và ý định chưa hoàn tất. Hãy viết lại yêu cầu hoặc đổi mô hình; gửi lại nguyên văn có thể tiếp tục bị từ chối.",
+  "The model or API call failed and retries were exhausted, so this intent was barely explored. Inspect the underlying error before redispatching or switching tactics.": "Lệnh gọi mô hình hoặc API thất bại và đã hết lượt thử lại, nên ý định này gần như chưa được khảo sát. Hãy kiểm tra lỗi bên dưới trước khi phân công lại hoặc đổi chiến thuật.",
+  "Underlying error": "Lỗi gốc",
+  "Executed {count} model turns": "Số lượt gọi mô hình: {count}",
+  "Run duration: {duration}": "Thời lượng chạy: {duration}",
+  "No tool calls were made.": "Lượt này chưa gọi công cụ nào.",
+  "The upstream model safety router refused this request. Rephrase it or switch models before retrying.": "Bộ định tuyến an toàn của mô hình thượng nguồn đã từ chối yêu cầu. Hãy viết lại yêu cầu hoặc đổi mô hình trước khi thử lại."
 }

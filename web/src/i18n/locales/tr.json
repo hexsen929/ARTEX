@@ -3604,5 +3604,18 @@
   "Hide": "Gizle",
   "Could not read or copy the saved value.": "Kayıtlı değer okunamadı veya kopyalanamadı.",
   "One Name: Value per line. Leave blank to keep saved headers; use View to inspect them.": "Her satıra bir Name: Value yazın. Kayıtlı üstbilgileri korumak için boş bırakın; incelemek için Göster kullanın.",
-  "Use View or Copy to inspect a saved password. Manage accounts in task details.": "Kayıtlı parolayı Göster veya Kopyala ile inceleyin. Hesapları görev ayrıntılarında yönetin."
+  "Use View or Copy to inspect a saved password. Manage accounts in task details.": "Kayıtlı parolayı Göster veya Kopyala ile inceleyin. Hesapları görev ayrıntılarında yönetin.",
+  "task goal is too short (minimum 80 characters): name the target and success condition in the task name, description, or goal, or add [targetless] for target-less analysis": "Görev hedefi çok kısa (en az 80 karakter). Test hedefini ve başarı ölçütünü görev adında, açıklamasında veya hedefinde belirtin ya da hedef içermeyen analizler için [targetless] ekleyin.",
+  "no target found in the task name, description, or goal: include the URL/host/IP/path under test, or add [targetless] for target-less analysis": "Görev adı, açıklaması veya hedefinde test hedefi bulunamadı. Test edilen URL'yi, sunucuyu, IP'yi ya da yolu ekleyin veya hedefsiz analiz için [targetless] yazın.",
+  "No text summary.": "Metin özeti yok.",
+  "Terminal state: {reason}": "Son durum: {reason}",
+  "Provider refusal": "Sağlayıcı güvenlik reddi",
+  "Model/API failure": "Model/API hatası",
+  "The upstream model safety system declined this request, so no output was returned and the intent is incomplete. Rephrase it or switch models; retrying the unchanged request will likely be declined again.": "Üst modelin güvenlik sistemi bu isteği reddetti; çıktı dönmedi ve niyet tamamlanmadı. İsteği yeniden yazın veya modeli değiştirin; aynı isteği yeniden göndermek büyük olasılıkla yine reddedilir.",
+  "The model or API call failed and retries were exhausted, so this intent was barely explored. Inspect the underlying error before redispatching or switching tactics.": "Model veya API çağrısı başarısız oldu ve yeniden denemeler tükendi; bu niyet çok az araştırıldı. Yeniden dağıtmadan veya yöntemi değiştirmeden önce temel hatayı inceleyin.",
+  "Underlying error": "Temel hata",
+  "Executed {count} model turns": "Çalıştırılan model turu: {count}",
+  "Run duration: {duration}": "Çalışma süresi: {duration}",
+  "No tool calls were made.": "Hiçbir araç çağrısı yapılmadı.",
+  "The upstream model safety router refused this request. Rephrase it or switch models before retrying.": "Üst modelin güvenlik yönlendiricisi isteği reddetti. Yeniden denemeden önce isteği yeniden yazın veya modeli değiştirin."
 }

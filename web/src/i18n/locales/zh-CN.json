@@ -2611,7 +2611,7 @@
   "Worker #{id} paused": "执行器 #{id} 已暂停",
   "Worker #{id} resumed, waiting to be re-claimed": "执行器 #{id} 已恢复，等待重新领取",
   "Worker binding could not be checked. A fixed Worker model overrides rotation; verify Agent settings.": "无法检查执行器绑定。固定执行器模型会覆盖轮换配置，请核查智能体设置。",
-  "Worker execution session": "Worker 执行会话",
+  "Worker execution session": "执行器会话",
   "Worker has a fixed model binding, which overrides rotation. Set Worker’s model to follow the task in Agent settings to use these profiles.": "执行器已固定绑定模型，会覆盖轮换配置。请在智能体设置中将执行器模型设为跟随任务，以使用这些配置。",
   "Worker intent (legacy)": "Worker 意图（旧版）",
   "Worker operation failed: {error}": "执行器操作失败：{error}",
@@ -3604,5 +3604,18 @@
   "Hide": "隐藏",
   "Could not read or copy the saved value.": "读取或复制已保存的值失败。",
   "One Name: Value per line. Leave blank to keep saved headers; use View to inspect them.": "每行填写一个 Name: Value。留空保留原请求头，可点击“查看”读取。",
-  "Use View or Copy to inspect a saved password. Manage accounts in task details.": "点击“查看”或“复制”读取已保存的密码；在任务详情中管理账号。"
+  "Use View or Copy to inspect a saved password. Manage accounts in task details.": "点击“查看”或“复制”读取已保存的密码；在任务详情中管理账号。",
+  "task goal is too short (minimum 80 characters): name the target and success condition in the task name, description, or goal, or add [targetless] for target-less analysis": "任务目标过短（至少 80 个字符）。请在任务名称、描述或目标中写明测试对象和成功判据；纯分析任务请加 [targetless]。",
+  "no target found in the task name, description, or goal: include the URL/host/IP/path under test, or add [targetless] for target-less analysis": "任务名称、描述和目标中都未找到测试对象。请填写待测 URL、主机、IP 或路径；纯分析任务请加 [targetless]。",
+  "No text summary.": "本轮没有文本总结。",
+  "Terminal state: {reason}": "终止状态：{reason}",
+  "Provider refusal": "模型提供方安全策略拒绝",
+  "Model/API failure": "模型/API 调用失败",
+  "The upstream model safety system declined this request, so no output was returned and the intent is incomplete. Rephrase it or switch models; retrying the unchanged request will likely be declined again.": "上游模型的安全策略拒绝了这条请求，因此没有返回内容，本轮意图未完成。请改写请求或更换模型；原样重试很可能再次被拒绝。",
+  "The model or API call failed and retries were exhausted, so this intent was barely explored. Inspect the underlying error before redispatching or switching tactics.": "模型或 API 调用失败且重试已用尽，因此本意图几乎没有实际探索。请先检查底层错误，再决定重新分派或更换测试方向。",
+  "Underlying error": "底层错误",
+  "Executed {count} model turns": "模型调用轮数：{count}",
+  "Run duration: {duration}": "运行时长：{duration}",
+  "No tool calls were made.": "本轮没有调用任何工具。",
+  "The upstream model safety router refused this request. Rephrase it or switch models before retrying.": "上游模型路由的安全策略拒绝了这条请求。这不是任务目标范围校验错误；请改写请求或更换模型后再试。"
 }
