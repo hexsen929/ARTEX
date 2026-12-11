@@ -14,6 +14,70 @@ import (
 	"github.com/hexsen929/openai/db"
 )
 
+func TestCreateTaskAcceptsTaskAgentLLMProfiles(t *testing.T) {
+	g := newGateServer(t)
+	workerID, err := g.m.PG().SaveProfile(&db.LLMProfile{
+		Name: fmt.Sprintf("create-worker-%d", time.Now().UnixNano()), Format: "openai", Model: "worker-model", APIKey: "test-key",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chainID, err := g.m.PG().SaveProfile(&db.LLMProfile{
+		Name: fmt.Sprintf("create-chain-%d", time.Now().UnixNano()), Format: "openai", Model: "chain-model", APIKey: "test-key",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = g.m.PG().DeleteProfile(workerID)
+		_ = g.m.PG().DeleteProfile(chainID)
+	})
+
+	payload, err := json.Marshal(map[string]any{
+		"description":        "task role model create test",
+		"goal":               gateTestGoal,
+		"llm_profile_ids":    []int64{chainID},
+		"agent_llm_profiles": db.TaskAgentLLMProfiles{"worker": workerID, "planner": 0},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body := g.do(t, http.MethodPost, "/api/tasks", string(payload))
+	id, _ := body["id"].(string)
+	if code != http.StatusCreated || id == "" {
+		t.Fatalf("create task: HTTP %d: %v", code, body)
+	}
+	g.cleanupTask(t, id)
+	task, ok := g.m.Task(id)
+	if !ok {
+		t.Fatal("created task is not registered in the manager")
+	}
+	if task.AgentLLMProfiles["worker"] != workerID || task.AgentLLMProfiles["planner"] != 0 {
+		t.Fatalf("manager task roles = %+v", task.AgentLLMProfiles)
+	}
+	stored, err := g.m.PG().GetTask(mustTaskNum(t, id))
+	if err != nil || stored == nil || stored.AgentLLMProfiles["worker"] != workerID || stored.AgentLLMProfiles["planner"] != 0 {
+		t.Fatalf("stored task roles = %+v, %v", stored, err)
+	}
+	worker, err := g.s.resolveTaskRoleLLM(task, "worker")
+	if err != nil || worker.ProfileID == nil || *worker.ProfileID != workerID {
+		t.Fatalf("worker route = %+v, %v; want profile %d", worker, err, workerID)
+	}
+	planner, err := g.s.resolveTaskRoleLLM(task, "planner")
+	if err != nil || planner.ProfileID == nil || *planner.ProfileID != chainID {
+		t.Fatalf("planner route = %+v, %v; want task chain profile %d", planner, err, chainID)
+	}
+
+	for _, invalid := range []string{
+		`{"description":"bad role","goal":"` + gateTestGoal + `","agent_llm_profiles":{"auto":` + fmt.Sprint(workerID) + `}}`,
+		`{"description":"bad profile","goal":"` + gateTestGoal + `","agent_llm_profiles":{"worker":4611686018427387903}}`,
+	} {
+		if status, response := g.do(t, http.MethodPost, "/api/tasks", invalid); status != http.StatusBadRequest {
+			t.Fatalf("invalid task LLM roles accepted: HTTP %d: %v", status, response)
+		}
+	}
+}
+
 func TestTaskAgentLLMIsolationPrecedenceAndSettings(t *testing.T) {
 	m, err := NewManager(t.TempDir(), "")
 	if err != nil {

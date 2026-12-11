@@ -110,6 +110,7 @@ const agents = [
 ];
 const originalAgents = structuredClone(agents);
 const mutations = [];
+let createTaskBody;
 let resolutionFails = false;
 function resolveRole(key) {
   const override = task.agent_llm_profiles?.[key];
@@ -126,6 +127,10 @@ await context.route("**/api/**", async (route) => {
   if (method !== "GET") mutations.push({ path, method, body: request.postDataJSON() });
   let data = {};
   if (path === "/health") data = { ok: true, version: "2.4.34-synthetic", isolation: { mode: "degraded", reason: "Synthetic fixture" } };
+  else if (path === "/tasks" && method === "POST") {
+    createTaskBody = request.postDataJSON();
+    data = { ...task, id: "13", name: createTaskBody.name, description: createTaskBody.description, goal: createTaskBody.goal, agent_llm_profiles: createTaskBody.agent_llm_profiles };
+  }
   else if (path === "/tasks") data = { tasks: [task], active: "" };
   else if (path === "/tasks/12") data = task;
   else if (path === "/tasks/12/llm/resolution") {
@@ -146,7 +151,7 @@ await context.route("**/api/**", async (route) => {
   else if (path === "/companies" || path.includes("/intercept") || path === "/tasks/12/credentials") data = [];
   else if (path === "/stats") data = { tasks: 1, nodes: 0, edges: 0, anchors: 0, goals_total: 0, goals_met: 0 };
   if (request.headers().accept?.includes("text/event-stream")) return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": fixture\n\n" });
-  return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(data) });
+  return route.fulfill({ status: path === "/tasks" && method === "POST" ? 201 : 200, contentType: "application/json", body: JSON.stringify(data) });
 });
 const page = await context.newPage();
 page.setDefaultTimeout(15_000);
@@ -243,8 +248,18 @@ try {
   await page.getByText(tr("Could not load effective models"), { exact: true }).waitFor();
   assert.equal(await page.getByTestId("task-effective-model-planner").count(), 0, "failed resolution does not show stale selections");
   assert.equal(mutations.length, 2, "viewing effective models is read-only");
+  await page.goto(origin + "/function/tasks/");
+  await page.getByRole("button", { name: tr("New task"), exact: true }).click();
+  await page.getByLabel(tr("Description"), { exact: true }).fill("Synthetic task with a dedicated Worker model");
+  await page.getByLabel(tr("Goal"), { exact: true }).fill("Verify the synthetic creation form saves the selected Worker model.");
+  await choose("worker", "Synthetic profile 2 · model-2");
+  const created = page.waitForResponse((r) => r.url().endsWith("/api/tasks") && r.request().method() === "POST");
+  await page.getByRole("button", { name: tr("Create"), exact: true }).click();
+  await created;
+  assert.deepEqual(createTaskBody.agent_llm_profiles, { worker: 2 }, "new task sends the chosen role model in the creation request");
+  await page.getByText(tr("Task created"), { exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  await writeFile(resolve(artifacts, "role-llm-verification.json"), JSON.stringify({ passed: true, checks: ["Chinese built-in labels and descriptions", "custom text preserved", "independent task role model save and reload", "Agent binding isolation", "task chain bypass and rotation warning", "cancel discards draft", "reset to Agent defaults", "360px and desktop layout", "saved effective role models with empty common chain", "unsaved draft isolation", "resolution failure clears stale models", "viewing resolution performs no writes"], mutations, page_errors: errors }, null, 2));
+  await writeFile(resolve(artifacts, "role-llm-verification.json"), JSON.stringify({ passed: true, checks: ["Chinese built-in labels and descriptions", "custom text preserved", "independent task role model save and reload", "new task sends the selected Worker profile at creation", "Agent binding isolation", "task chain bypass and rotation warning", "cancel discards draft", "reset to Agent defaults", "360px and desktop layout", "saved effective role models with empty common chain", "unsaved draft isolation", "resolution failure clears stale models", "viewing resolution performs no writes"], create_task_body: createTaskBody, mutations, page_errors: errors }, null, 2));
 } finally {
   await context.close();
   await browser.close();
