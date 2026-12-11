@@ -2,10 +2,10 @@ package agent
 
 import (
 	"encoding/json"
-	"reflect"
 	"strings"
 	"testing"
 
+	actool "github.com/Autumn-27/norma/tool"
 	"github.com/hexsen929/openai/agent/chainskel"
 )
 
@@ -13,13 +13,11 @@ func TestIntentChainSchemaCoversSingleAndBatch(t *testing.T) {
 	schema := NewToolSet(nil, "planner").addIntent().InputSchema()
 	props := schema["properties"].(map[string]any)
 	item := props["intents"].(map[string]any)["items"].(map[string]any)
-	alternatives, ok := schema["anyOf"].([]any)
-	if !ok || len(alternatives) != 2 {
-		t.Fatalf("single/batch schema must require one supported input shape, got %#v", schema["anyOf"])
+	if !containsString(stringList(schema["required"]), "summary") {
+		t.Fatalf("summary must be required on every call: %#v", schema["required"])
 	}
-	if !reflect.DeepEqual(alternatives[0].(map[string]any)["required"], []string{"summary"}) ||
-		!reflect.DeepEqual(alternatives[1].(map[string]any)["required"], []string{"intents"}) {
-		t.Fatalf("empty add_intent input remains schema-valid: %#v", alternatives)
+	if _, ok := schema["anyOf"]; ok {
+		t.Fatal("provider-incompatible anyOf contract remains")
 	}
 	if props["summary"].(map[string]any)["minLength"] != 1 ||
 		props["intents"].(map[string]any)["minItems"] != 1 {
@@ -27,6 +25,23 @@ func TestIntentChainSchemaCoversSingleAndBatch(t *testing.T) {
 	}
 	if !containsString(stringList(item["required"]), "summary") {
 		t.Fatal("each batch item must require a summary")
+	}
+	for _, input := range []string{
+		"{}",
+		"{\"intents\":[{\"summary\":\"batch item\"}]}",
+		"{\"summary\":\"batch\",\"intents\":[{}]}",
+	} {
+		if err := actool.ValidateInput(schema, json.RawMessage(input)); err == nil {
+			t.Fatalf("invalid intent call passed schema validation: %s", input)
+		}
+	}
+	for _, input := range []string{
+		"{\"summary\":\"single direction\"}",
+		"{\"summary\":\"batch label\",\"intents\":[{\"summary\":\"first\"},{\"summary\":\"second\"}]}",
+	} {
+		if err := actool.ValidateInput(schema, json.RawMessage(input)); err != nil {
+			t.Fatalf("valid intent call failed schema validation: %s: %v", input, err)
+		}
 	}
 	for _, fields := range []map[string]any{props, item["properties"].(map[string]any)} {
 		if fields["chain_tags"] == nil {
@@ -65,18 +80,22 @@ func TestDecorateToolRepairsStoredAddIntentSchemaWithoutDroppingCustomFields(t *
 	if got["description"] != nil {
 		t.Fatalf("repair unexpectedly changed unrelated schema: %#v", got)
 	}
-	if decorated.Description() != "operator description" {
-		t.Fatal("repair changed the stored operator description")
+	if !strings.HasPrefix(decorated.Description(), "operator description") ||
+		!strings.Contains(decorated.Description(), "every call requires a non-empty top-level summary") {
+		t.Fatal("repair must preserve the stored description and add the required input contract")
 	}
 	props := got["properties"].(map[string]any)
 	if props["intents"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["acceptance"] == nil {
 		t.Fatal("repair dropped a stored custom property")
 	}
-	if props["summary"].(map[string]any)["description"] != "operator-edited summary" {
+	if !strings.HasPrefix(props["summary"].(map[string]any)["description"].(string), "operator-edited summary") {
 		t.Fatal("repair changed the stored summary description")
 	}
-	if _, ok := got["anyOf"]; !ok {
-		t.Fatal("stored schema override did not receive the single-or-batch contract")
+	if !containsString(stringList(got["required"]), "summary") {
+		t.Fatal("stored schema override does not require the batch label")
+	}
+	if got["anyOf"] != nil {
+		t.Fatal("stored schema retained a provider-incompatible anyOf")
 	}
 	item := props["intents"].(map[string]any)["items"].(map[string]any)
 	if !containsString(stringList(item["required"]), "summary") {

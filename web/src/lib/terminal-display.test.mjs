@@ -70,6 +70,27 @@ test("timeout diagnostics and run statistics are localized even when the run is 
   assert.ok(!shown?.includes("Last tool before interruption"));
 });
 
+test("a normal no-summary completion is localized and does not call its last tool an interruption", () => {
+  const summary = "(no text summary; terminal state completed: the model ended this turn normally but left no text summary; facts and assets are as recorded by this turn's tool calls)";
+  const detail = [
+    "- **Terminal state**: completed - the model ended this turn normally but left no text summary; facts and assets are as recorded by this turn's tool calls",
+    "- **Executed**: 10 model turns",
+    "- **Run duration**: 4m18s",
+    "- **Total tokens**: input 248975 / output 7724 / cache read 234794 / cache write 0",
+    "- **Last tool before interruption**: add_intent (returned normally)",
+  ].join("\n");
+
+  const shown = localizeTerminalTrace(summary, detail, false, translate);
+  assert.ok(shown?.includes("终止状态：正常结束 (completed)"));
+  assert.ok(shown?.includes("模型已正常结束本轮"));
+  assert.ok(shown?.includes("模型调用轮数：10"));
+  assert.ok(shown?.includes("运行时长：4m18s"));
+  assert.ok(shown?.includes("Token 总量：输入 248975"));
+  assert.ok(shown?.includes("本轮最后调用的工具：add_intent（正常返回）"));
+  assert.ok(!shown?.includes("Last tool before interruption"));
+  assert.ok(!shown?.includes("no text summary"));
+});
+
 test("a provider refusal is localized even when the run itself is not marked as an error", () => {
   const shown = localizeTerminalTrace(
     "(no text summary; provider refusal (stop_reason end_turn): the provider's safety system declined this request)",

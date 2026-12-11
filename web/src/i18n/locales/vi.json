@@ -3622,10 +3622,13 @@
   "The upstream model safety router refused this request. Rephrase it or switch models before retrying.": "Bộ định tuyến an toàn của mô hình thượng nguồn đã từ chối yêu cầu. Hãy viết lại yêu cầu hoặc đổi mô hình trước khi thử lại.",
   "Run timed out": "Lượt chạy đã hết thời gian",
   "Maximum turn limit reached": "Đã đạt giới hạn số lượt tối đa",
+  "Completed normally": "Hoàn tất bình thường",
   "Run budget cap reached ({reason}); wrap-up wrote back facts{progress}; no text summary this run": "Đã đạt giới hạn lượt chạy ({reason}); giai đoạn kết thúc đã ghi lại dữ kiện{progress}; lượt này không có tóm tắt văn bản.",
   "Run progress: {turns} turns{duration}": "Tiến độ chạy: {turns} lượt{duration}",
   "The run reached its wall-clock budget (MaxDuration); the in-flight tool is interrupted and the run settles in place, writing back identified facts and assets. The intent is marked exhausted.": "Lượt chạy đã đạt giới hạn thời gian (MaxDuration). Khi hết hạn, công cụ đang chạy sẽ bị ngắt; lượt chạy sẽ kết thúc tại chỗ và ghi lại dữ kiện cùng tài sản đã xác định. Ý định được đánh dấu là đã cạn.",
   "The run reached the turn cap (MaxTurns); the SDK ran a wrap-up and wrote back facts and assets. The intent is marked exhausted so the planner can continue in a different direction, rather than being treated as failed.": "Lượt chạy đã đạt giới hạn số lượt (MaxTurns); SDK đã tổng kết và ghi lại dữ kiện cùng tài sản. Ý định được đánh dấu là đã cạn để bộ lập kế hoạch có thể tiếp tục theo hướng khác thay vì coi là thất bại.",
   "Total tokens: input {input} / output {output} / cache read {cacheRead} / cache write {cacheWrite}": "Tổng token: đầu vào {input} / đầu ra {output} / đọc bộ nhớ đệm {cacheRead} / ghi bộ nhớ đệm {cacheWrite}",
-  "Last tool before interruption: {tool} (returned normally)": "Công cụ cuối trước khi gián đoạn: {tool} (đã trả về bình thường)"
+  "Last tool before interruption: {tool} (returned normally)": "Công cụ cuối trước khi gián đoạn: {tool} (đã trả về bình thường)",
+  "The model ended this turn normally but left no text summary; facts and assets are as recorded by this turn's tool calls.": "Mô hình đã kết thúc lượt này bình thường nhưng không để lại bản tóm tắt văn bản; dữ kiện và tài sản được ghi nhận qua các lần gọi công cụ của lượt này.",
+  "Last tool called: {tool} (returned normally)": "Công cụ cuối được gọi trong lượt này: {tool} (đã trả về bình thường)"
 }

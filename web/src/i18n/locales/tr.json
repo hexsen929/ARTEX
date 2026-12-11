@@ -3622,10 +3622,13 @@
   "The upstream model safety router refused this request. Rephrase it or switch models before retrying.": "Üst modelin güvenlik yönlendiricisi isteği reddetti. Yeniden denemeden önce isteği yeniden yazın veya modeli değiştirin.",
   "Run timed out": "Çalışma zaman aşımına uğradı",
   "Maximum turn limit reached": "En yüksek tur sınırına ulaşıldı",
+  "Completed normally": "Normal şekilde tamamlandı",
   "Run budget cap reached ({reason}); wrap-up wrote back facts{progress}; no text summary this run": "Çalışma sınırına ulaşıldı ({reason}); tamamlama aşamasında bulgular kaydedildi{progress}; bu çalışmada metin özeti yok.",
   "Run progress: {turns} turns{duration}": "Çalışma ilerlemesi: {turns} tur{duration}",
   "The run reached its wall-clock budget (MaxDuration); the in-flight tool is interrupted and the run settles in place, writing back identified facts and assets. The intent is marked exhausted.": "Çalışma süresi sınırına (MaxDuration) ulaşıldı. Süre dolduğunda devam eden araç kesilir, çalışma bulunduğu yerde tamamlanır ve belirlenen bulgular ile varlıklar kaydedilir. Niyet tükenmiş olarak işaretlenir.",
   "The run reached the turn cap (MaxTurns); the SDK ran a wrap-up and wrote back facts and assets. The intent is marked exhausted so the planner can continue in a different direction, rather than being treated as failed.": "Tur sınırına (MaxTurns) ulaşıldı. SDK tamamlama işlemini yürütüp bulguları ve varlıkları kaydetti. Niyet başarısız sayılmak yerine tükenmiş olarak işaretlenir; planlayıcı başka bir yönde devam edebilir.",
   "Total tokens: input {input} / output {output} / cache read {cacheRead} / cache write {cacheWrite}": "Toplam token: girdi {input} / çıktı {output} / önbellek okuma {cacheRead} / önbellek yazma {cacheWrite}",
-  "Last tool before interruption: {tool} (returned normally)": "Kesintiden önceki son araç: {tool} (normal döndü)"
+  "Last tool before interruption: {tool} (returned normally)": "Kesintiden önceki son araç: {tool} (normal döndü)",
+  "The model ended this turn normally but left no text summary; facts and assets are as recorded by this turn's tool calls.": "Model bu turu normal şekilde bitirdi ancak metin özeti bırakmadı; bulgular ve varlıklar bu turun araç çağrılarında kaydedildiği gibidir.",
+  "Last tool called: {tool} (returned normally)": "Bu turda çağrılan son araç: {tool} (normal döndü)"
 }

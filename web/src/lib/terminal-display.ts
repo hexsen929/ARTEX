@@ -28,13 +28,14 @@ export function localizeTerminalTrace(
 ): string | null {
   const source = `${summary}\n${raw}`;
   const refused = /provider refusal|safety system declined/i.test(source);
+  const noTextSummary = /\bno text summary\b/i.test(summary);
   const budgetSummaryPattern = new RegExp(
     "^\\(run budget cap reached \\((max_turns|timeout)\\); " +
       "wrap-up wrote back facts([^;]*); no text summary this run\\)$",
     "i",
   );
   const budgetSummary = budgetSummaryPattern.exec(summary.trim());
-  if (!isError && !refused && !budgetSummary) return null;
+  if (!isError && !refused && !budgetSummary && !noTextSummary) return null;
   const reason = /terminal state\*{0,2}\s*:?\s*`?([a-z][a-z0-9_]*)/i.exec(source)?.[1]?.toLowerCase();
   if (!reason) return null;
 
@@ -46,6 +47,8 @@ export function localizeTerminalTrace(
         ? translate("Run timed out")
         : reason === "max_turns"
           ? translate("Maximum turn limit reached")
+          : reason === "completed"
+            ? translate("Completed normally")
           : reason;
   const lines = [translate("No text summary."), translate("Terminal state: {reason}", { reason: `${reasonLabel} (${reason})` })];
   if (budgetSummary) {
@@ -73,6 +76,13 @@ export function localizeTerminalTrace(
     lines.push(
       translate(
         "The model or API call failed and retries were exhausted, so this intent was barely explored. Inspect the underlying error before redispatching or switching tactics.",
+      ),
+    );
+  }
+  if (noTextSummary && reason === "completed" && !refused) {
+    lines.push(
+      translate(
+        "The model ended this turn normally but left no text summary; facts and assets are as recorded by this turn's tool calls.",
       ),
     );
   }
@@ -113,10 +123,13 @@ export function localizeTerminalTrace(
       }),
     );
   }
-  const lastTool = /\*\*Last tool before interruption\*\*:\s*([^\s]+)\s+\(returned normally\)/i.exec(raw)?.[1];
+  const lastTool = noTextSummary
+    ? /\*\*Last tool before interruption\*\*:\s*([^\s]+)\s+\(returned normally\)/i.exec(raw)?.[1]
+    : null;
   if (lastTool) {
+    const label = reason === "completed" ? "Last tool called: {tool} (returned normally)" : "Last tool before interruption: {tool} (returned normally)";
     lines.push(
-      translate("Last tool before interruption: {tool} (returned normally)", {
+      translate(label, {
         tool: lastTool.replaceAll(String.fromCharCode(96), ""),
       }),
     );

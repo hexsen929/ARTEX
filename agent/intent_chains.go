@@ -23,6 +23,14 @@ func chainIntentSchema(schema map[string]any) map[string]any {
 			itemProperties[key] = value
 		}
 	}
+	if summary, ok := properties["summary"].(map[string]any); ok {
+		fixedSummary := cloneSchemaObject(summary)
+		fixedSummary["description"] = appendDescription(
+			summary["description"],
+			"One non-empty sentence describing the exploration direction.",
+		)
+		itemProperties["summary"] = fixedSummary
+	}
 	batch, _ := properties["intents"].(map[string]any)
 	batch["items"] = map[string]any{"type": "object", "properties": itemProperties, "required": []string{"summary"}}
 	return RepairAddIntentSchema(schema)
@@ -30,8 +38,8 @@ func chainIntentSchema(schema map[string]any) map[string]any {
 
 // RepairAddIntentSchema preserves the editable catalog's descriptions and
 // extensions while restoring the structural contract needed by add_intent:
-// callers must submit either one top-level summary or a non-empty batch whose
-// items each carry a summary. The database tool catalog is intentionally
+// callers must submit one top-level summary and, for batch calls, a non-empty
+// intents array whose items each carry a summary. The database tool catalog is
 // first-insert-only, so this repair must also run on stored overrides.
 func RepairAddIntentSchema(schema map[string]any, fallbacks ...map[string]any) map[string]any {
 	if len(schema) == 0 {
@@ -53,16 +61,17 @@ func RepairAddIntentSchema(schema map[string]any, fallbacks ...map[string]any) m
 	for _, key := range []string{"summary", "intents"} {
 		if _, ok := props[key]; !ok {
 			if fallback, exists := fallbackProperties[key]; exists {
-				if schema, ok := fallback.(map[string]any); ok && key == "summary" {
-					props[key] = nonEmptyStringSchema(schema)
-				} else {
-					props[key] = fallback
-				}
+				props[key] = fallback
 			}
 		}
 	}
 	if summary, ok := props["summary"].(map[string]any); ok {
-		props["summary"] = nonEmptyStringSchema(summary)
+		fixedSummary := nonEmptyStringSchema(summary)
+		fixedSummary["description"] = appendDescription(
+			fixedSummary["description"],
+			"Required for every call. For a batch, use this as the batch label.",
+		)
+		props["summary"] = fixedSummary
 	}
 	if batch, ok := props["intents"].(map[string]any); ok {
 		fixedBatch := cloneSchemaObject(batch)
@@ -99,24 +108,43 @@ func RepairAddIntentSchema(schema map[string]any, fallbacks ...map[string]any) m
 			if !containsString(required, "summary") {
 				required = append(required, "summary")
 			}
-			fixedItem["required"] = required
+			fixedItem["required"] = jsonStringArray(required)
 			fixedBatch["items"] = fixedItem
 		}
 		props["intents"] = fixedBatch
 	}
 	repaired["properties"] = props
-	// add_intent deliberately supports two input forms. Neither top-level field
-	// can be unconditionally required, but an empty object must not be a valid
-	// tool call.
-	repaired["anyOf"] = []any{
-		map[string]any{"required": []string{"summary"}},
-		map[string]any{"required": []string{"intents"}},
+	required := stringList(repaired["required"])
+	if !containsString(required, "summary") {
+		required = append(required, "summary")
 	}
+	repaired["required"] = jsonStringArray(required)
+	delete(repaired, "anyOf")
 	return repaired
+}
+
+func appendDescription(existing any, suffix string) string {
+	description, _ := existing.(string)
+	if strings.Contains(description, suffix) {
+		return description
+	}
+	if strings.TrimSpace(description) == "" {
+		return suffix
+	}
+	return strings.TrimSpace(description) + " " + suffix
+}
+
+func jsonStringArray(values []string) []any {
+	out := make([]any, len(values))
+	for i, value := range values {
+		out[i] = value
+	}
+	return out
 }
 
 func nonEmptyStringSchema(source map[string]any) map[string]any {
 	copy := cloneSchemaObject(source)
+	copy["type"] = "string"
 	copy["minLength"] = 1
 	return copy
 }

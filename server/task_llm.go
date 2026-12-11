@@ -516,7 +516,11 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 					}
 					pending = nil
 				}
-				if streamErr != nil && !committed && ctx.Err() == nil &&
+				// A malformed streamed tool input is rejected before the provider
+				// guard yields any tool-use block. Replaying cannot duplicate a
+				// tool side effect, even if the model emitted text/thinking first.
+				replaySafe := !committed || agent.IsMalformedToolInputError(streamErr)
+				if streamErr != nil && replaySafe && ctx.Err() == nil &&
 					attempt < retries && isRetryableStreamError(streamErr) {
 					backoff := backoffOf(attempt)
 					log.Printf("[task-llm] task %s pre-commit stream failure, retrying on the same provider after %v (%d/%d): %v",
@@ -664,6 +668,9 @@ func sameProviderRetryPolicy(r agent.RetryConfig) (retries int, backoff func(int
 func isRetryableStreamError(err error) bool {
 	if err == nil {
 		return false
+	}
+	if agent.IsMalformedToolInputError(err) {
+		return true
 	}
 	if isQuotaExhaustedError(err) {
 		return false

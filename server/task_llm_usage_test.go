@@ -237,6 +237,48 @@ func TestTaskLLMUncommittedStreamAttemptKeepsUsageWithoutReplay(t *testing.T) {
 	}
 }
 
+type malformedThenOKProvider struct {
+	calls int
+}
+
+func (p *malformedThenOKProvider) Stream(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	return func(yield func(llm.StreamEvent, error) bool) {
+		p.calls++
+		if p.calls == 1 {
+			if !yield(llm.StreamEvent{Type: llm.SEThinkingDelta, Text: "first attempt"}, nil) {
+				return
+			}
+			yield(llm.StreamEvent{}, &agent.MalformedToolInputError{ToolName: "add_intent", Reason: "truncated JSON"})
+			return
+		}
+		yield(llm.StreamEvent{Type: llm.SETextDelta, Text: "recovered"}, nil)
+	}
+}
+
+func (p *malformedThenOKProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	return accumulateStreamForTest(ctx, p.Stream, req)
+}
+
+func TestTaskLLMMalformedToolInputRetriesWithoutRunningTool(t *testing.T) {
+	defer withZeroRetryBackoff()()
+	provider := &malformedThenOKProvider{}
+	hooks := taskLLMStreamHooks{
+		current: func(context.Context) (taskLLMSelection, error) {
+			return taskLLMSelection{profileID: 11, provider: provider}, nil
+		},
+	}
+	events, err := collectTaskLLMStream(streamTaskLLM(context.Background(), "7", llm.CompletionRequest{}, hooks))
+	if err != nil {
+		t.Fatalf("a recoverable malformed tool response should retry: %v", err)
+	}
+	if provider.calls != 2 {
+		t.Fatalf("provider calls=%d, want one retry after the malformed tool response", provider.calls)
+	}
+	if len(events) != 2 || events[0].Type != llm.SEThinkingDelta || events[1].Text != "recovered" {
+		t.Fatalf("events=%+v", events)
+	}
+}
+
 func TestTaskLLMOpaqueThinkingCommitsStream(t *testing.T) {
 	defer withZeroRetryBackoff()()
 	for _, kind := range []llm.StreamEventType{llm.SEThinkingSignature, llm.SERedactedThinking, llm.SEToolUseSignature} {
