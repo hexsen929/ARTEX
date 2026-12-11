@@ -2031,10 +2031,14 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid task-level intercept rules: "+err.Error())
 		return
 	}
+	agentLLMProfiles := db.TaskAgentLLMProfiles{}
+	if req.AgentLLMProfiles != nil {
+		agentLLMProfiles = req.AgentLLMProfiles.Clone()
+	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
 		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
-		AgentLLMProfiles: req.AgentLLMProfiles,
+		AgentLLMProfiles: agentLLMProfiles,
 		TimeoutSeconds:   req.TimeoutSeconds, PlanHeartbeatSeconds: req.PlanHeartbeatSeconds, PlanQuietMode: req.PlanQuietMode,
 		CoverageEnabled: req.CoverageEnabled,
 		InterceptRules:  interceptRules,
