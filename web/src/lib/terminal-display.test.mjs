@@ -43,6 +43,33 @@ test("intent titles localize only the fixed English goal prefix", () => {
   assert.equal(localizeKnownIntentTitle("人工编写的普通意图标题", translate), "人工编写的普通意图标题");
 });
 
+test("timeout diagnostics and run statistics are localized even when the run is exhausted, not an error", () => {
+  const summary = [
+    "(run budget cap reached (timeout); wrap-up wrote back facts, ran for 31 turns / ",
+    "22m35s; no text summary this run)",
+  ].join("");
+  const detail = [
+    "- **Terminal state**: timeout - reached this run's wall-clock budget (MaxDuration):",
+    "at the deadline the in-flight tool is interrupted and the run settles in place, writing back",
+    "the identified facts and assets; the intent is marked exhausted",
+    "- **Executed**: 31 model turns",
+    "- **Run duration**: 22m35s",
+    "- **Total tokens**: input 3043025 / output 15385 / cache read 0 / cache write 0",
+    "- **Last tool before interruption**: insert_assets (returned normally)",
+  ].join("\n");
+
+  const shown = localizeTerminalTrace(summary, detail, false, translate);
+  assert.ok(shown?.includes("本轮达到运行上限（运行超时）"));
+  assert.ok(shown?.includes("本轮已达到运行时限"));
+  assert.ok(shown?.includes("模型调用轮数：31"));
+  assert.ok(shown?.includes("运行时长：22m35s"));
+  assert.ok(shown?.includes("Token 总量：输入 3043025"));
+  assert.ok(shown?.includes("中断前最后一个工具：insert_assets（正常返回）"));
+  assert.ok(!shown?.includes("run budget cap reached"));
+  assert.ok(!shown?.includes("wall-clock budget"));
+  assert.ok(!shown?.includes("Last tool before interruption"));
+});
+
 test("a provider refusal is localized even when the run itself is not marked as an error", () => {
   const shown = localizeTerminalTrace(
     "(no text summary; provider refusal (stop_reason end_turn): the provider's safety system declined this request)",

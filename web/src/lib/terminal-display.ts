@@ -28,12 +28,41 @@ export function localizeTerminalTrace(
 ): string | null {
   const source = `${summary}\n${raw}`;
   const refused = /provider refusal|safety system declined/i.test(source);
-  if (!isError && !refused) return null;
+  const budgetSummaryPattern = new RegExp(
+    "^\\(run budget cap reached \\((max_turns|timeout)\\); " +
+      "wrap-up wrote back facts([^;]*); no text summary this run\\)$",
+    "i",
+  );
+  const budgetSummary = budgetSummaryPattern.exec(summary.trim());
+  if (!isError && !refused && !budgetSummary) return null;
   const reason = /terminal state\*{0,2}\s*:?\s*`?([a-z][a-z0-9_]*)/i.exec(source)?.[1]?.toLowerCase();
   if (!reason) return null;
 
-  const reasonLabel = refused ? translate("Provider refusal") : reason === "model_error" ? translate("Model/API failure") : reason;
+  const reasonLabel = refused
+    ? translate("Provider refusal")
+    : reason === "model_error"
+      ? translate("Model/API failure")
+      : reason === "timeout"
+        ? translate("Run timed out")
+        : reason === "max_turns"
+          ? translate("Maximum turn limit reached")
+          : reason;
   const lines = [translate("No text summary."), translate("Terminal state: {reason}", { reason: `${reasonLabel} (${reason})` })];
+  if (budgetSummary) {
+    const progress = /,\s*ran for (\d+) turns(?:\s*\/\s*(.+))?/i.exec(budgetSummary[2]);
+    const progressText = progress
+      ? translate("Run progress: {turns} turns{duration}", {
+          turns: progress[1],
+          duration: progress[2] ? " / " + progress[2].trim() : "",
+        })
+      : "";
+    lines.push(
+      translate("Run budget cap reached ({reason}); wrap-up wrote back facts{progress}; no text summary this run", {
+        reason: reasonLabel,
+        progress: progressText ? "，" + progressText : "",
+      }),
+    );
+  }
   if (refused) {
     lines.push(
       translate(
@@ -55,10 +84,43 @@ export function localizeTerminalTrace(
     }
     lines.push(`${translate("Underlying error")}: ${underlying}`);
   }
+  if (reason === "timeout") {
+    lines.push(
+      translate(
+        "The run reached its wall-clock budget (MaxDuration); the in-flight tool is interrupted and the run settles in place, writing back identified facts and assets. The intent is marked exhausted.",
+      ),
+    );
+  } else if (reason === "max_turns") {
+    lines.push(
+      translate(
+        "The run reached the turn cap (MaxTurns); the SDK ran a wrap-up and wrote back facts and assets. The intent is marked exhausted so the planner can continue in a different direction, rather than being treated as failed.",
+      ),
+    );
+  }
   const turns = /\*\*Executed\*\*:\s*(\d+) model turns/i.exec(raw)?.[1];
   if (turns) lines.push(translate("Executed {count} model turns", { count: turns }));
   const duration = /\*\*Run duration\*\*:\s*([^\n]+)/i.exec(raw)?.[1];
   if (duration) lines.push(translate("Run duration: {duration}", { duration }));
+  const tokenLine = /\*\*Total tokens\*\*:\s*([^\n]+)/i.exec(raw)?.[1];
+  const tokenValues = tokenLine?.match(/[\d,]+/g);
+  if (tokenValues?.length === 4) {
+    lines.push(
+      translate("Total tokens: input {input} / output {output} / cache read {cacheRead} / cache write {cacheWrite}", {
+        input: tokenValues[0],
+        output: tokenValues[1],
+        cacheRead: tokenValues[2],
+        cacheWrite: tokenValues[3],
+      }),
+    );
+  }
+  const lastTool = /\*\*Last tool before interruption\*\*:\s*([^\s]+)\s+\(returned normally\)/i.exec(raw)?.[1];
+  if (lastTool) {
+    lines.push(
+      translate("Last tool before interruption: {tool} (returned normally)", {
+        tool: lastTool.replaceAll(String.fromCharCode(96), ""),
+      }),
+    );
+  }
   if (/\*\*Tool calls\*\*:\s*the run ended before any tool call was made/i.test(raw)) {
     lines.push(translate("No tool calls were made."));
   }
