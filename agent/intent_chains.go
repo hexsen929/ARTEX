@@ -25,7 +25,134 @@ func chainIntentSchema(schema map[string]any) map[string]any {
 	}
 	batch, _ := properties["intents"].(map[string]any)
 	batch["items"] = map[string]any{"type": "object", "properties": itemProperties, "required": []string{"summary"}}
-	return schema
+	return RepairAddIntentSchema(schema)
+}
+
+// RepairAddIntentSchema preserves the editable catalog's descriptions and
+// extensions while restoring the structural contract needed by add_intent:
+// callers must submit either one top-level summary or a non-empty batch whose
+// items each carry a summary. The database tool catalog is intentionally
+// first-insert-only, so this repair must also run on stored overrides.
+func RepairAddIntentSchema(schema map[string]any, fallbacks ...map[string]any) map[string]any {
+	if len(schema) == 0 {
+		return schema
+	}
+	repaired := make(map[string]any, len(schema)+1)
+	for key, value := range schema {
+		repaired[key] = value
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	props := make(map[string]any, len(properties)+2)
+	for key, value := range properties {
+		props[key] = value
+	}
+	var fallbackProperties map[string]any
+	if len(fallbacks) > 0 && fallbacks[0] != nil {
+		fallbackProperties, _ = fallbacks[0]["properties"].(map[string]any)
+	}
+	for _, key := range []string{"summary", "intents"} {
+		if _, ok := props[key]; !ok {
+			if fallback, exists := fallbackProperties[key]; exists {
+				if schema, ok := fallback.(map[string]any); ok && key == "summary" {
+					props[key] = nonEmptyStringSchema(schema)
+				} else {
+					props[key] = fallback
+				}
+			}
+		}
+	}
+	if summary, ok := props["summary"].(map[string]any); ok {
+		props["summary"] = nonEmptyStringSchema(summary)
+	}
+	if batch, ok := props["intents"].(map[string]any); ok {
+		fixedBatch := cloneSchemaObject(batch)
+		fixedBatch["minItems"] = 1
+		item, hasItemSchema := fixedBatch["items"].(map[string]any)
+		if !hasItemSchema {
+			if fallbackBatch, ok := fallbackProperties["intents"].(map[string]any); ok {
+				if fallbackItem, ok := fallbackBatch["items"].(map[string]any); ok {
+					item = fallbackItem
+					hasItemSchema = true
+				}
+			}
+		}
+		if hasItemSchema {
+			fixedItem := cloneSchemaObject(item)
+			itemProps, _ := item["properties"].(map[string]any)
+			fixedItemProps := make(map[string]any, len(itemProps)+1)
+			for key, value := range itemProps {
+				fixedItemProps[key] = value
+			}
+			if summary, ok := fixedItemProps["summary"].(map[string]any); ok {
+				fixedItemProps["summary"] = nonEmptyStringSchema(summary)
+			} else if fallbackBatch, ok := fallbackProperties["intents"].(map[string]any); ok {
+				if fallbackItem, ok := fallbackBatch["items"].(map[string]any); ok {
+					if fallbackSummary, exists := fallbackItem["properties"].(map[string]any)["summary"]; exists {
+						if schema, ok := fallbackSummary.(map[string]any); ok {
+							fixedItemProps["summary"] = nonEmptyStringSchema(schema)
+						}
+					}
+				}
+			}
+			fixedItem["properties"] = fixedItemProps
+			required := stringList(fixedItem["required"])
+			if !containsString(required, "summary") {
+				required = append(required, "summary")
+			}
+			fixedItem["required"] = required
+			fixedBatch["items"] = fixedItem
+		}
+		props["intents"] = fixedBatch
+	}
+	repaired["properties"] = props
+	// add_intent deliberately supports two input forms. Neither top-level field
+	// can be unconditionally required, but an empty object must not be a valid
+	// tool call.
+	repaired["anyOf"] = []any{
+		map[string]any{"required": []string{"summary"}},
+		map[string]any{"required": []string{"intents"}},
+	}
+	return repaired
+}
+
+func nonEmptyStringSchema(source map[string]any) map[string]any {
+	copy := cloneSchemaObject(source)
+	copy["minLength"] = 1
+	return copy
+}
+
+func cloneSchemaObject(source map[string]any) map[string]any {
+	copy := make(map[string]any, len(source)+1)
+	for key, value := range source {
+		copy[key] = value
+	}
+	return copy
+}
+
+func stringList(value any) []string {
+	switch values := value.(type) {
+	case []string:
+		return append([]string(nil), values...)
+	case []any:
+		out := make([]string, 0, len(values))
+		for _, value := range values {
+			if item, ok := value.(string); ok {
+				out = append(out, item)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
 
 type intentStuckContextKey struct{}
