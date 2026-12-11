@@ -83,6 +83,7 @@ var errWorkControlConflict = errors.New("work control conflict")
 // rerun would only fail the same way.
 func retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
 	return reason == harness.ReasonModelError && !isTaskLLMRuntimeError(err) &&
+		!agent.IsMalformedToolInputError(err) &&
 		!errors.Is(err, agent.ErrNoaBudget) && !errors.Is(err, agent.ErrEmptyAgentResult) &&
 		!errors.Is(err, agent.ErrWorkerToolLoop)
 }

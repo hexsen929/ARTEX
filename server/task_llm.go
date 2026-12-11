@@ -396,6 +396,9 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 			resetLLMFailStreak(taskID, selection.profileID)
 			return msg, sr, total, nil
 		}
+		if agent.IsMalformedToolInputError(callErr) {
+			return llm.Message{}, "", total, &taskLLMError{taskID: taskID, cause: callErr}
+		}
 		// Non-quota failures on a chain profile escalate after a consecutive
 		// streak (#99): same advance path as quota exhaust, truthful reason.
 		if selection.profileID != 0 && !isQuotaExhaustedError(callErr) && ctx.Err() == nil {
@@ -532,6 +535,10 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 					continue
 				}
 				break
+			}
+			if agent.IsMalformedToolInputError(streamErr) {
+				yield(llm.StreamEvent{}, &taskLLMError{taskID: taskID, cause: streamErr})
+				return
 			}
 			if streamErr == nil {
 				resetLLMFailStreak(taskID, selection.profileID)
