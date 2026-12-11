@@ -20,6 +20,7 @@ test("model-error trace is localized while its raw provider error remains visibl
 
   const shown = localizeTerminalTrace(summary, detail, true, translate);
   assert.ok(shown?.includes("终止状态：模型/API 调用失败 (model_error)"));
+  assert.ok(shown?.includes("模型服务返回 HTTP 403"));
   assert.ok(shown?.includes("anthropic: status 403"), "preserves the raw provider response for debugging");
   assert.ok(shown?.includes("本轮没有调用任何工具。"));
   assert.ok(!shown?.includes("Underlying error"));

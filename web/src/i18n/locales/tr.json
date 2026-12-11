@@ -3614,6 +3614,7 @@
   "The upstream model safety system declined this request, so no output was returned and the intent is incomplete. Rephrase it or switch models; retrying the unchanged request will likely be declined again.": "Üst modelin güvenlik sistemi bu isteği reddetti; çıktı dönmedi ve niyet tamamlanmadı. İsteği yeniden yazın veya modeli değiştirin; aynı isteği yeniden göndermek büyük olasılıkla yine reddedilir.",
   "The model or API call failed and retries were exhausted, so this intent was barely explored. Inspect the underlying error before redispatching or switching tactics.": "Model veya API çağrısı başarısız oldu ve yeniden denemeler tükendi; bu niyet çok az araştırıldı. Yeniden dağıtmadan veya yöntemi değiştirmeden önce temel hatayı inceleyin.",
   "Underlying error": "Temel hata",
+  "The model provider returned HTTP 403. Check the API key, account/model access, and the provider's routing policy.": "Model sağlayıcısı HTTP 403 döndürdü (istek reddedildi). API anahtarını, hesap/model erişimini ve sağlayıcının yönlendirme politikasını kontrol edin.",
   "Executed {count} model turns": "Çalıştırılan model turu: {count}",
   "Run duration: {duration}": "Çalışma süresi: {duration}",
   "No tool calls were made.": "Hiçbir araç çağrısı yapılmadı.",

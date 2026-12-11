@@ -3614,6 +3614,7 @@
   "The upstream model safety system declined this request, so no output was returned and the intent is incomplete. Rephrase it or switch models; retrying the unchanged request will likely be declined again.": "上游模型的安全策略拒绝了这条请求，因此没有返回内容，本轮意图未完成。请改写请求或更换模型；原样重试很可能再次被拒绝。",
   "The model or API call failed and retries were exhausted, so this intent was barely explored. Inspect the underlying error before redispatching or switching tactics.": "模型或 API 调用失败且重试已用尽，因此本意图几乎没有实际探索。请先检查底层错误，再决定重新分派或更换测试方向。",
   "Underlying error": "底层错误",
+  "The model provider returned HTTP 403. Check the API key, account/model access, and the provider's routing policy.": "模型服务返回 HTTP 403（拒绝请求）。请检查 API Key、账号/模型权限及服务商路由策略。",
   "Executed {count} model turns": "模型调用轮数：{count}",
   "Run duration: {duration}": "运行时长：{duration}",
   "No tool calls were made.": "本轮没有调用任何工具。",

@@ -43,7 +43,12 @@ export function localizeTerminalTrace(
   }
 
   const underlying = /\*\*Underlying error\*\*:\s*`([^`\n]*)`/i.exec(raw)?.[1];
-  if (underlying) lines.push(`${translate("Underlying error")}: ${underlying}`);
+  if (underlying) {
+    if (/\bstatus\s+403\b/i.test(underlying)) {
+      lines.push(translate("The model provider returned HTTP 403. Check the API key, account/model access, and the provider's routing policy."));
+    }
+    lines.push(`${translate("Underlying error")}: ${underlying}`);
+  }
   const turns = /\*\*Executed\*\*:\s*(\d+) model turns/i.exec(raw)?.[1];
   if (turns) lines.push(translate("Executed {count} model turns", { count: turns }));
   const duration = /\*\*Run duration\*\*:\s*([^\n]+)/i.exec(raw)?.[1];
