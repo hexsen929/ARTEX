@@ -53,6 +53,7 @@ import { useSideQuestions } from "@/hooks/use-side-questions";
 import { api, openSSE } from "@/lib/api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
 import { formatBytes, formatDurationMs, formatTokens } from "@/lib/format";
+import { localizeKnownIntentTitle } from "@/lib/terminal-display";
 import { MOCK } from "@/lib/mock/enabled";
 import { isBtwCommand } from "@/lib/side-questions";
 import { taskAssetSourceLabel, taskAssetTypeLabel } from "@/lib/task-assets";
@@ -1155,7 +1156,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
         try {
           const p = JSON.parse(node.payload);
           parsedPayload = p;
-          if (p?.summary) title = String(p.summary);
+          if (p?.summary) title = localizeKnownIntentTitle(String(p.summary), t);
         } catch {
           title = node.payload.trim() || title;
         }

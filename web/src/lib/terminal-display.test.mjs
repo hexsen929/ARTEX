@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { localizeKnownProviderText, localizeTerminalTrace } from "./terminal-display.ts";
+import { localizeKnownIntentTitle, localizeKnownProviderText, localizeTerminalTrace } from "./terminal-display.ts";
 
 const zh = JSON.parse(await readFile(new URL("../i18n/locales/zh-CN.json", import.meta.url), "utf8"));
 const translate = (key, vars = {}) =>
@@ -33,6 +33,14 @@ test("provider safety refusal is explained without changing other model output",
     "上游模型路由的安全策略拒绝了这条请求。这不是任务目标范围校验错误；请改写请求或更换模型后再试。",
   );
   assert.equal(localizeKnownProviderText("ordinary model answer", translate), "ordinary model answer");
+});
+
+test("intent titles localize only the fixed English goal prefix", () => {
+  assert.equal(
+    localizeKnownIntentTitle("serves goal #31109: 在直连出口测试接口权限", translate),
+    "对应目标 #31109： 在直连出口测试接口权限",
+  );
+  assert.equal(localizeKnownIntentTitle("人工编写的普通意图标题", translate), "人工编写的普通意图标题");
 });
 
 test("a provider refusal is localized even when the run itself is not marked as an error", () => {

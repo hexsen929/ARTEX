@@ -2612,6 +2612,7 @@
   "Worker #{id} resumed, waiting to be re-claimed": "Çalışan #{id} sürdürüldü, yeniden üstlenilmeyi bekliyor",
   "Worker binding could not be checked. A fixed Worker model overrides rotation; verify Agent settings.": "Çalışan bağlaması denetlenemedi. Sabit bir Çalışan modeli rotasyonu geçersiz kılar; Ajan ayarlarını doğrulayın.",
   "Worker execution session": "Çalışan yürütme oturumu",
+  "Serves goal #{id}:": "Şu hedefe hizmet eder #{id}:",
   "Worker has a fixed model binding, which overrides rotation. Set Worker’s model to follow the task in Agent settings to use these profiles.": "Çalışanın sabit bir model bağlaması var ve bu, rotasyonu geçersiz kılıyor. Bu profilleri kullanmak için Ajan ayarlarında Çalışanın modelini görevi izleyecek şekilde ayarlayın.",
   "Worker intent (legacy)": "Çalışan niyeti (eski)",
   "Worker operation failed: {error}": "Çalışan işlemi başarısız: {error}",

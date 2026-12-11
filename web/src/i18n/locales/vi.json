@@ -2612,6 +2612,7 @@
   "Worker #{id} resumed, waiting to be re-claimed": "Worker #{id} đã tiếp tục, đang chờ được nhận lại",
   "Worker binding could not be checked. A fixed Worker model overrides rotation; verify Agent settings.": "Không thể kiểm tra liên kết Worker. Mô hình Worker cố định ghi đè luân phiên; hãy kiểm chứng cài đặt Agent.",
   "Worker execution session": "Phiên thực thi worker",
+  "Serves goal #{id}:": "Phục vụ mục tiêu #{id}:",
   "Worker has a fixed model binding, which overrides rotation. Set Worker’s model to follow the task in Agent settings to use these profiles.": "Worker có liên kết mô hình cố định, ghi đè luân phiên. Đặt mô hình của Worker theo tác vụ trong cài đặt Agent để dùng các hồ sơ này.",
   "Worker intent (legacy)": "Ý định worker (cũ)",
   "Worker operation failed: {error}": "Thao tác worker thất bại: {error}",

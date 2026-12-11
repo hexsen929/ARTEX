@@ -2612,6 +2612,7 @@
   "Worker #{id} resumed, waiting to be re-claimed": "执行器 #{id} 已恢复，等待重新领取",
   "Worker binding could not be checked. A fixed Worker model overrides rotation; verify Agent settings.": "无法检查执行器绑定。固定执行器模型会覆盖轮换配置，请核查智能体设置。",
   "Worker execution session": "执行器会话",
+  "Serves goal #{id}:": "对应目标 #{id}：",
   "Worker has a fixed model binding, which overrides rotation. Set Worker’s model to follow the task in Agent settings to use these profiles.": "执行器已固定绑定模型，会覆盖轮换配置。请在智能体设置中将执行器模型设为跟随任务，以使用这些配置。",
   "Worker intent (legacy)": "Worker 意图（旧版）",
   "Worker operation failed: {error}": "执行器操作失败：{error}",
