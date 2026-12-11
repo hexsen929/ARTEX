@@ -214,7 +214,7 @@ func TestTaskLLMUncommittedStreamAttemptKeepsUsageWithoutReplay(t *testing.T) {
 		fail:    1,
 		failErr: errors.New("anthropic: overloaded_error"),
 		// Buffered, non-committing events of the failed attempt.
-		failEvents: []llm.StreamEvent{{Type: llm.SEThinkingDelta}, {Type: llm.SEToolInputJSON}},
+		failEvents: []llm.StreamEvent{{Type: llm.SEToolInputJSON}},
 	}
 	r := runLogicalCall(t.Context(), true, "p12-uncommitted", singleProfileHooks(p, agent.RetryConfig{StreamAttempts: 1, StreamInterval: time.Millisecond}))
 	if r.err != nil {
@@ -234,6 +234,51 @@ func TestTaskLLMUncommittedStreamAttemptKeepsUsageWithoutReplay(t *testing.T) {
 		if ev.Type == llm.SEThinkingDelta || ev.Type == llm.SEToolInputJSON {
 			t.Fatalf("buffered event of the failed attempt was delivered: %+v", r.events)
 		}
+	}
+}
+
+type malformedThenOKProvider struct {
+	calls int
+}
+
+func (p *malformedThenOKProvider) Stream(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	return func(yield func(llm.StreamEvent, error) bool) {
+		p.calls++
+		if p.calls == 1 {
+			yield(llm.StreamEvent{}, &agent.MalformedToolInputError{ToolName: "add_intent", Reason: "truncated JSON"})
+			return
+		}
+		if !yield(llm.StreamEvent{Type: llm.SEToolUseStart, ToolName: "add_intent"}, nil) {
+			return
+		}
+		if !yield(llm.StreamEvent{Type: llm.SEToolInputJSON, Text: "{\"summary\":\"recovered direction\"}"}, nil) {
+			return
+		}
+		yield(llm.StreamEvent{Type: llm.SEMessageStop}, nil)
+	}
+}
+
+func (p *malformedThenOKProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	return accumulateStreamForTest(ctx, p.Stream, req)
+}
+
+func TestTaskLLMMalformedToolInputRetriesWithoutRunningTool(t *testing.T) {
+	defer withZeroRetryBackoff()()
+	provider := &malformedThenOKProvider{}
+	hooks := taskLLMStreamHooks{
+		current: func(context.Context) (taskLLMSelection, error) {
+			return taskLLMSelection{profileID: 11, provider: provider}, nil
+		},
+	}
+	events, err := collectTaskLLMStream(streamTaskLLM(context.Background(), "7", llm.CompletionRequest{}, hooks))
+	if err != nil {
+		t.Fatalf("a recoverable malformed tool response should retry: %v", err)
+	}
+	if provider.calls != 2 {
+		t.Fatalf("provider calls=%d, want one retry after the malformed tool response", provider.calls)
+	}
+	if len(events) != 3 || events[0].Type != llm.SEToolUseStart || events[1].Type != llm.SEToolInputJSON || events[2].Type != llm.SEMessageStop {
+		t.Fatalf("events=%+v", events)
 	}
 }
 

@@ -150,6 +150,16 @@ import { useActiveCompanyID } from "@/stores/company/company-store";
 // description, so re-uploads append under the same block instead of adding a new header.
 const UPLOAD_MARKER = "[Uploaded Files (Absolute Paths)]";
 
+function taskCreationErrorText(message: string): string {
+  if (message.startsWith("goal names no target:")) {
+    return t("no target found in the task name, description, or goal: include the URL/host/IP/path under test, or add [targetless] for target-less analysis");
+  }
+  if (message.startsWith("task goal is too short") || message.startsWith("goal is too short to carry a testable objective")) {
+    return t("task goal is too short (minimum 80 characters): name the target and success condition in the task name, description, or goal, or add [targetless] for target-less analysis");
+  }
+  return t(message);
+}
+
 // appendUploads folds newly-uploaded files' ABSOLUTE paths into the description as a
 // Read/Bash-friendly manifest — the worker opens them by path. Keeps one marked block:
 // first upload adds the header, later uploads append bullets under it.
@@ -3272,7 +3282,7 @@ function CreateTaskSheet({
       setOpen(false);
       onCreated();
     } catch (e) {
-      toast.error(t("Create failed: {error}", { error: (e as Error).message }));
+      toast.error(t("Create failed: {error}", { error: taskCreationErrorText((e as Error).message) }));
     } finally {
       setCreating(false);
     }

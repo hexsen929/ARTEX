@@ -456,6 +456,7 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
+	provider = &toolInputGuardProvider{inner: provider}
 	inner := wrapCallTimeout(memoryPrivateProvider{inner: provider}, c)
 	if c.NoRefusalGuard {
 		return inner, nil

@@ -2,7 +2,7 @@ name: Validate and package OpenAI
 
 on:
   push:
-    branches: [codex/completion-20261202, codex/restore-proxy-intranet-20261202, codex/private-parity-repair-20261203, codex/private-advantages-20261206, codex/fix-config-secret-display-20261207, codex/fix-coverage-contract-20261207, codex/fix-fact-intent-context-20261207, codex/create-task-role-models-20261211]
+    branches: [codex/completion-20261202, codex/restore-proxy-intranet-20261202, codex/private-parity-repair-20261203, codex/private-advantages-20261206, codex/fix-config-secret-display-20261207, codex/fix-coverage-contract-20261207, codex/fix-fact-intent-context-20261207, codex/create-task-role-models-20261211, codex/task-create-i18n-20261211]
   workflow_dispatch:
     inputs:
       source_sha:
@@ -180,6 +180,7 @@ jobs:
           npx --no-install tsc --noEmit
           for check in polling replay upload traffic-stream sse auth tamper-hooks i18n navigation chat-filter bash openai-compatible; do npm run "test:$check"; done
           node --test src/lib/runtime-status.test.mjs
+          node --test src/lib/terminal-display.test.mjs
           npm run build:static
       - name: Install disposable browser fixture runtime
         run: |

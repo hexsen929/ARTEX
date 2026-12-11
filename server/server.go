@@ -1994,7 +1994,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if err := goalGateCheck(req.Goal); err != nil {
+	if err := goalGateCheck(req.Goal, req.Name, req.Description); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}

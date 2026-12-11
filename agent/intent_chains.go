@@ -23,9 +23,164 @@ func chainIntentSchema(schema map[string]any) map[string]any {
 			itemProperties[key] = value
 		}
 	}
+	if summary, ok := properties["summary"].(map[string]any); ok {
+		fixedSummary := cloneSchemaObject(summary)
+		fixedSummary["description"] = appendDescription(
+			summary["description"],
+			"One non-empty sentence describing the exploration direction.",
+		)
+		itemProperties["summary"] = fixedSummary
+	}
 	batch, _ := properties["intents"].(map[string]any)
 	batch["items"] = map[string]any{"type": "object", "properties": itemProperties, "required": []string{"summary"}}
-	return schema
+	return RepairAddIntentSchema(schema)
+}
+
+// RepairAddIntentSchema preserves the editable catalog's descriptions and
+// extensions while restoring the structural contract needed by add_intent:
+// callers must submit one top-level summary and, for batch calls, a non-empty
+// intents array whose items each carry a summary. The database tool catalog is
+// first-insert-only, so this repair must also run on stored overrides.
+func RepairAddIntentSchema(schema map[string]any, fallbacks ...map[string]any) map[string]any {
+	if len(schema) == 0 {
+		return schema
+	}
+	repaired := make(map[string]any, len(schema)+1)
+	for key, value := range schema {
+		repaired[key] = value
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	props := make(map[string]any, len(properties)+2)
+	for key, value := range properties {
+		props[key] = value
+	}
+	var fallbackProperties map[string]any
+	if len(fallbacks) > 0 && fallbacks[0] != nil {
+		fallbackProperties, _ = fallbacks[0]["properties"].(map[string]any)
+	}
+	for _, key := range []string{"summary", "intents"} {
+		if _, ok := props[key]; !ok {
+			if fallback, exists := fallbackProperties[key]; exists {
+				props[key] = fallback
+			}
+		}
+	}
+	if summary, ok := props["summary"].(map[string]any); ok {
+		fixedSummary := nonEmptyStringSchema(summary)
+		fixedSummary["description"] = appendDescription(
+			fixedSummary["description"],
+			"Required for every call. For a batch, use this as the batch label.",
+		)
+		props["summary"] = fixedSummary
+	}
+	if batch, ok := props["intents"].(map[string]any); ok {
+		fixedBatch := cloneSchemaObject(batch)
+		fixedBatch["minItems"] = 1
+		item, hasItemSchema := fixedBatch["items"].(map[string]any)
+		if !hasItemSchema {
+			if fallbackBatch, ok := fallbackProperties["intents"].(map[string]any); ok {
+				if fallbackItem, ok := fallbackBatch["items"].(map[string]any); ok {
+					item = fallbackItem
+					hasItemSchema = true
+				}
+			}
+		}
+		if hasItemSchema {
+			fixedItem := cloneSchemaObject(item)
+			itemProps, _ := item["properties"].(map[string]any)
+			fixedItemProps := make(map[string]any, len(itemProps)+1)
+			for key, value := range itemProps {
+				fixedItemProps[key] = value
+			}
+			if summary, ok := fixedItemProps["summary"].(map[string]any); ok {
+				fixedItemProps["summary"] = nonEmptyStringSchema(summary)
+			} else if fallbackBatch, ok := fallbackProperties["intents"].(map[string]any); ok {
+				if fallbackItem, ok := fallbackBatch["items"].(map[string]any); ok {
+					if fallbackSummary, exists := fallbackItem["properties"].(map[string]any)["summary"]; exists {
+						if schema, ok := fallbackSummary.(map[string]any); ok {
+							fixedItemProps["summary"] = nonEmptyStringSchema(schema)
+						}
+					}
+				}
+			}
+			fixedItem["properties"] = fixedItemProps
+			required := stringList(fixedItem["required"])
+			if !containsString(required, "summary") {
+				required = append(required, "summary")
+			}
+			fixedItem["required"] = jsonStringArray(required)
+			fixedBatch["items"] = fixedItem
+		}
+		props["intents"] = fixedBatch
+	}
+	repaired["properties"] = props
+	required := stringList(repaired["required"])
+	if !containsString(required, "summary") {
+		required = append(required, "summary")
+	}
+	repaired["required"] = jsonStringArray(required)
+	delete(repaired, "anyOf")
+	return repaired
+}
+
+func appendDescription(existing any, suffix string) string {
+	description, _ := existing.(string)
+	if strings.Contains(description, suffix) {
+		return description
+	}
+	if strings.TrimSpace(description) == "" {
+		return suffix
+	}
+	return strings.TrimSpace(description) + " " + suffix
+}
+
+func jsonStringArray(values []string) []any {
+	out := make([]any, len(values))
+	for i, value := range values {
+		out[i] = value
+	}
+	return out
+}
+
+func nonEmptyStringSchema(source map[string]any) map[string]any {
+	copy := cloneSchemaObject(source)
+	copy["type"] = "string"
+	copy["minLength"] = 1
+	return copy
+}
+
+func cloneSchemaObject(source map[string]any) map[string]any {
+	copy := make(map[string]any, len(source)+1)
+	for key, value := range source {
+		copy[key] = value
+	}
+	return copy
+}
+
+func stringList(value any) []string {
+	switch values := value.(type) {
+	case []string:
+		return append([]string(nil), values...)
+	case []any:
+		out := make([]string, 0, len(values))
+		for _, value := range values {
+			if item, ok := value.(string); ok {
+				out = append(out, item)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
 
 type intentStuckContextKey struct{}

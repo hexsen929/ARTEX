@@ -168,6 +168,10 @@ func DecorateTool(t actool.CoreTool, desc string, schema map[string]any) actool.
 	if t.Name() == "record_fact" {
 		schema = RepairRecordFactSchema(schema)
 	}
+	if t.Name() == "add_intent" {
+		schema = RepairAddIntentSchema(schema, t.InputSchema())
+		desc += "\n\nInput contract: every call requires a non-empty top-level summary. For a batch, use it as the batch label and also provide a non-empty intents array with a summary on every item."
+	}
 	return &overriddenTool{CoreTool: t, desc: desc, schema: schema}
 }
 

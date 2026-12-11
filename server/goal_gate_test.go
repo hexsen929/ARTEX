@@ -34,4 +34,13 @@ func TestGoalGateCheck(t *testing.T) {
 			t.Errorf("%s: expected error, got none", name)
 		}
 	}
+
+	description := "Test target: https://example.test/admin"
+	goal := strings.Repeat("verify ", 20) + "the administrative interface for unauthorized access and record reproducible evidence."
+	if err := goalGateCheck(goal, description); err != nil {
+		t.Fatalf("target in the task description should satisfy the goal gate: %v", err)
+	}
+	if err := goalGateCheck("find bugs", description); err == nil {
+		t.Fatal("a target in the description must not replace the minimum goal length")
+	}
 }

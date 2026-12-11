@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	actool "github.com/Autumn-27/norma/tool"
 	"github.com/hexsen929/openai/agent/chainskel"
 )
 
@@ -12,6 +13,36 @@ func TestIntentChainSchemaCoversSingleAndBatch(t *testing.T) {
 	schema := NewToolSet(nil, "planner").addIntent().InputSchema()
 	props := schema["properties"].(map[string]any)
 	item := props["intents"].(map[string]any)["items"].(map[string]any)
+	if !containsString(stringList(schema["required"]), "summary") {
+		t.Fatalf("summary must be required on every call: %#v", schema["required"])
+	}
+	if _, ok := schema["anyOf"]; ok {
+		t.Fatal("provider-incompatible anyOf contract remains")
+	}
+	if props["summary"].(map[string]any)["minLength"] != 1 ||
+		props["intents"].(map[string]any)["minItems"] != 1 {
+		t.Fatal("single summary and batch must reject empty values")
+	}
+	if !containsString(stringList(item["required"]), "summary") {
+		t.Fatal("each batch item must require a summary")
+	}
+	for _, input := range []string{
+		"{}",
+		"{\"intents\":[{\"summary\":\"batch item\"}]}",
+		"{\"summary\":\"batch\",\"intents\":[{}]}",
+	} {
+		if err := actool.ValidateInput(schema, json.RawMessage(input)); err == nil {
+			t.Fatalf("invalid intent call passed schema validation: %s", input)
+		}
+	}
+	for _, input := range []string{
+		"{\"summary\":\"single direction\"}",
+		"{\"summary\":\"batch label\",\"intents\":[{\"summary\":\"first\"},{\"summary\":\"second\"}]}",
+	} {
+		if err := actool.ValidateInput(schema, json.RawMessage(input)); err != nil {
+			t.Fatalf("valid intent call failed schema validation: %s: %v", input, err)
+		}
+	}
 	for _, fields := range []map[string]any{props, item["properties"].(map[string]any)} {
 		if fields["chain_tags"] == nil {
 			t.Fatal("chain tags missing from a supported intent input shape")
@@ -23,6 +54,52 @@ func TestIntentChainSchemaCoversSingleAndBatch(t *testing.T) {
 	_, err := NewToolSet(nil, "planner").addOneIntent(intentItem{Summary: "fixture", ChainTags: []string{"not-a-category"}})
 	if err == nil || !strings.Contains(err.Error(), "chain_tags") {
 		t.Fatal("invalid tag was not rejected before storage", err)
+	}
+}
+
+func TestDecorateToolRepairsStoredAddIntentSchemaWithoutDroppingCustomFields(t *testing.T) {
+	base := NewToolSet(nil, "planner").addIntent()
+	stored := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"summary": map[string]any{"type": "string", "description": "operator-edited summary"},
+			"intents": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"summary":    map[string]any{"type": "string", "description": "operator-edited item summary"},
+						"acceptance": map[string]any{"type": "string"},
+					},
+				},
+			},
+		},
+	}
+	decorated := DecorateTool(base, "operator description", stored)
+	got := decorated.InputSchema()
+	if got["description"] != nil {
+		t.Fatalf("repair unexpectedly changed unrelated schema: %#v", got)
+	}
+	if !strings.HasPrefix(decorated.Description(), "operator description") ||
+		!strings.Contains(decorated.Description(), "every call requires a non-empty top-level summary") {
+		t.Fatal("repair must preserve the stored description and add the required input contract")
+	}
+	props := got["properties"].(map[string]any)
+	if props["intents"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["acceptance"] == nil {
+		t.Fatal("repair dropped a stored custom property")
+	}
+	if !strings.HasPrefix(props["summary"].(map[string]any)["description"].(string), "operator-edited summary") {
+		t.Fatal("repair changed the stored summary description")
+	}
+	if !containsString(stringList(got["required"]), "summary") {
+		t.Fatal("stored schema override does not require the batch label")
+	}
+	if got["anyOf"] != nil {
+		t.Fatal("stored schema retained a provider-incompatible anyOf")
+	}
+	item := props["intents"].(map[string]any)["items"].(map[string]any)
+	if !containsString(stringList(item["required"]), "summary") {
+		t.Fatal("stored batch schema does not require each item's summary")
 	}
 }
 

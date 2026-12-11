@@ -396,6 +396,9 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 			resetLLMFailStreak(taskID, selection.profileID)
 			return msg, sr, total, nil
 		}
+		if agent.IsMalformedToolInputError(callErr) {
+			return llm.Message{}, "", total, &taskLLMError{taskID: taskID, cause: callErr}
+		}
 		// Non-quota failures on a chain profile escalate after a consecutive
 		// streak (#99): same advance path as quota exhaust, truthful reason.
 		if selection.profileID != 0 && !isQuotaExhaustedError(callErr) && ctx.Err() == nil {
@@ -516,7 +519,10 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 					}
 					pending = nil
 				}
-				if streamErr != nil && !committed && ctx.Err() == nil &&
+				// The provider guard withholds malformed tool input. Retry only
+				// before other model output has already been committed.
+				replaySafe := !committed
+				if streamErr != nil && replaySafe && ctx.Err() == nil &&
 					attempt < retries && isRetryableStreamError(streamErr) {
 					backoff := backoffOf(attempt)
 					log.Printf("[task-llm] task %s pre-commit stream failure, retrying on the same provider after %v (%d/%d): %v",
@@ -528,6 +534,10 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 					continue
 				}
 				break
+			}
+			if agent.IsMalformedToolInputError(streamErr) {
+				yield(llm.StreamEvent{}, &taskLLMError{taskID: taskID, cause: streamErr})
+				return
 			}
 			if streamErr == nil {
 				resetLLMFailStreak(taskID, selection.profileID)
@@ -664,6 +674,9 @@ func sameProviderRetryPolicy(r agent.RetryConfig) (retries int, backoff func(int
 func isRetryableStreamError(err error) bool {
 	if err == nil {
 		return false
+	}
+	if agent.IsMalformedToolInputError(err) {
+		return true
 	}
 	if isQuotaExhaustedError(err) {
 		return false
