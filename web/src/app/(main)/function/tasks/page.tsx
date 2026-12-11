@@ -50,6 +50,7 @@ import { toast } from "sonner";
 import { AssetInterceptRulesEditor } from "@/components/asset-intercept-rules-editor";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
+import { TaskAgentLLMProfilesControl } from "@/components/task-agent-llm-profiles";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
 import { TaskTemplateControls } from "@/components/task-template-controls";
 import {
@@ -136,6 +137,7 @@ import type {
   DeleteTaskResult,
   LLMProfile,
   Task,
+  TaskAgentLLMProfiles,
   TaskArchive,
   TaskArchiveState,
   TaskCategory,
@@ -3165,6 +3167,7 @@ function CreateTaskSheet({
   const [companyIDs, setCompanyIDs] = React.useState<number[]>([]);
   const [llmProfileIDs, setLLMProfileIDs] = React.useState<string[]>([]);
   const [llmRotate, setLLMRotate] = React.useState(false);
+  const [agentLLMProfiles, setAgentLLMProfiles] = React.useState<TaskAgentLLMProfiles>({});
   const [creating, setCreating] = React.useState(false);
   const [timeoutMin, setTimeoutMin] = React.useState(""); // task-level timeout (minutes); empty/0 = no limit
   const [heartbeatMin, setHeartbeatMin] = React.useState("10"); // planner heartbeat (minutes); default 10, minimum 10 (matching the backend)
@@ -3233,6 +3236,7 @@ function CreateTaskSheet({
         goal: goal.trim(),
         llmProfileIds: llmProfileIDs.map(Number),
         llmRotate,
+        agentLLMProfiles,
         sourceTaskIds: sourceTaskIDs,
         companyIds: companyIDs,
         timeoutSeconds: timeoutSec,
@@ -3256,6 +3260,7 @@ function CreateTaskSheet({
       setCompanyIDs([]);
       setLLMProfileIDs([]);
       setLLMRotate(false);
+      setAgentLLMProfiles({});
       setTimeoutMin("");
       setHeartbeatMin("10");
       setSeedFirstIntent(false);
@@ -3430,6 +3435,12 @@ function CreateTaskSheet({
                 {t("Reorder profiles to choose worker rotation order or failover priority. Saving the chain resets exhausted profiles.")}
               </FieldDescription>
             </Field>
+            <TaskAgentLLMProfilesControl
+              profiles={profiles}
+              value={agentLLMProfiles}
+              onChange={setAgentLLMProfiles}
+              disabled={creating}
+            />
             <Field>
               <FieldLabel htmlFor="task-credentials">{t("Test accounts (optional)")}</FieldLabel>
               <div className="grid gap-2">

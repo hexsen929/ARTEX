@@ -462,6 +462,7 @@ export const api = {
     goal: string;
     llmProfileIds?: number[];
     llmRotate?: boolean;
+    agentLLMProfiles?: TaskAgentLLMProfiles;
     sourceTaskIds?: string[];
     companyIds?: number[];
     timeoutSeconds?: number;
@@ -478,6 +479,7 @@ export const api = {
       goal: input.goal,
       llm_profile_ids: input.llmProfileIds ?? [],
       llm_rotate: input.llmRotate ?? false,
+      agent_llm_profiles: input.agentLLMProfiles ?? {},
       source_task_ids: input.sourceTaskIds ?? [],
       company_ids: input.companyIds ?? [],
       timeout_seconds: input.timeoutSeconds ?? 0,

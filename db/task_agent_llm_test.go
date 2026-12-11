@@ -1,6 +1,63 @@
 package db
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+	"time"
+)
+
+func TestCreateTaskStoresAgentLLMProfilesAtomically(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	defer d.Close()
+
+	suffix := time.Now().UnixNano()
+	workerID, err := d.SaveProfile(&LLMProfile{Name: fmt.Sprintf("create role worker %d", suffix), Format: "openai", Model: "worker-model", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plannerID, err := d.SaveProfile(&LLMProfile{Name: fmt.Sprintf("create role planner %d", suffix), Format: "openai", Model: "planner-model", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = d.DeleteProfile(workerID)
+		_ = d.DeleteProfile(plannerID)
+	})
+
+	roles := TaskAgentLLMProfiles{"worker": workerID, "planner": 0}
+	task, err := d.CreateTaskWithOptions("task creation role config", "goal", TaskCreateOptions{
+		LLMProfileIDs:    []int64{plannerID},
+		AgentLLMProfiles: roles,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	if task.AgentLLMProfiles["worker"] != workerID || task.AgentLLMProfiles["planner"] != 0 {
+		t.Fatalf("created task role settings = %+v", task.AgentLLMProfiles)
+	}
+	loaded, err := d.GetTask(task.ID)
+	if err != nil || loaded == nil {
+		t.Fatalf("reload task = %+v, %v", loaded, err)
+	}
+	if loaded.AgentLLMProfiles["worker"] != workerID || loaded.AgentLLMProfiles["planner"] != 0 {
+		t.Fatalf("persisted role settings = %+v", loaded.AgentLLMProfiles)
+	}
+
+	if _, err := d.CreateTaskWithOptions("invalid task role config", "goal", TaskCreateOptions{
+		AgentLLMProfiles: TaskAgentLLMProfiles{"worker": workerID, "unknown": plannerID},
+	}); err == nil {
+		t.Fatal("unsupported task role was accepted")
+	}
+	if _, err := d.CreateTaskWithOptions("missing task role profile", "goal", TaskCreateOptions{
+		AgentLLMProfiles: TaskAgentLLMProfiles{"worker": 1<<62 - 1},
+	}); err == nil {
+		t.Fatal("missing role profile was accepted")
+	}
+}
 
 func TestTaskAgentLLMMigrationPreservesExistingTaskAndBinding(t *testing.T) {
 	dsn := scratchDSN(t, "task_agent_llm")

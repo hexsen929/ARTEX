@@ -163,6 +163,7 @@ type TaskCreateOptions struct {
 	SourceTaskIDs        []int64
 	CompanyIDs           []int64
 	LLMProfileIDs        []int64
+	AgentLLMProfiles     TaskAgentLLMProfiles
 	TimeoutSeconds       int
 	PlanHeartbeatSeconds int
 	// PlanQuietMode is the per-task quiet-mode switch; nil = default on (#86).
@@ -193,11 +194,31 @@ func (d *DB) CreateTaskWithOptions(description, goal string, opts TaskCreateOpti
 		return nil, err
 	}
 	opts.CompanyIDs = companyIDs
+	roleProfiles := opts.AgentLLMProfiles.Clone()
+	if err := roleProfiles.Validate(); err != nil {
+		return nil, err
+	}
+	roleProfilesJSON, err := json.Marshal(roleProfiles)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := d.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	// Role profiles live in JSONB rather than a foreign-key table, so verify and
+	// lock their rows in the same transaction that creates the task. This keeps a
+	// selected role from becoming a stale profile between validation and commit.
+	for _, profileID := range roleProfiles {
+		if profileID == 0 {
+			continue
+		}
+		var found int64
+		if err := tx.QueryRow(`SELECT id FROM llm_profiles WHERE id=$1 FOR KEY SHARE`, profileID).Scan(&found); err != nil {
+			return nil, fmt.Errorf("LLM profile #%d unavailable: %w", profileID, err)
+		}
+	}
 	var expID int64
 	if err := tx.QueryRow(`INSERT INTO explorations(description, goal) VALUES ($1,$2) RETURNING id`, description, goal).Scan(&expID); err != nil {
 		return nil, err
@@ -251,8 +272,9 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 		SourceTaskIDs:  append([]int64(nil), opts.SourceTaskIDs...),
 		CompanyIDs:     append([]int64(nil), opts.CompanyIDs...),
 		TimeoutSeconds: opts.TimeoutSeconds, PlanHeartbeatSeconds: opts.PlanHeartbeatSeconds,
-		PlanQuietMode:   quietMode,
-		CoverageEnabled: coverageEnabled,
+		PlanQuietMode:    quietMode,
+		CoverageEnabled:  coverageEnabled,
+		AgentLLMProfiles: roleProfiles.Clone(),
 	}
 	rotate := false
 	if opts.LLMRotate != nil {
@@ -265,6 +287,14 @@ INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_prof
 VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12)
 RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, quietMode, coverageEnabled, rotate, t.TargetGate).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
 		return nil, err
+	}
+	// Leave legacy migration-prefix databases usable when no role override was
+	// requested: older schemas do not have this column yet. A non-empty role map
+	// is written before commit, atomically with task creation, on the current schema.
+	if len(roleProfiles) > 0 {
+		if _, err := tx.Exec(`UPDATE tasks SET agent_llm_profiles=$2::jsonb WHERE id=$1`, t.ID, string(roleProfilesJSON)); err != nil {
+			return nil, err
+		}
 	}
 	if err := insertTaskRelations(tx, t.ID, opts.SourceTaskIDs); err != nil {
 		return nil, err
