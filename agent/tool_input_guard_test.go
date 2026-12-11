@@ -60,6 +60,26 @@ func TestToolInputGuardRejectsTruncatedAddIntentWithoutDispatchingIt(t *testing.
 	}
 }
 
+func TestToolInputGuardDoesNotExposeArgumentsUntilToolStreamCompletes(t *testing.T) {
+	fixture := &toolInputGuardFixture{events: []llm.StreamEvent{
+		{Type: llm.SEToolUseStart, ToolID: "call-1", ToolName: "add_intent"},
+		{Type: llm.SEToolInputJSON, Text: "{\"summary\":\"direction that never"},
+	}}
+	provider := &toolInputGuardProvider{inner: fixture}
+	var sawToolUse bool
+	var gotErr error
+	for event, err := range provider.Stream(t.Context(), llm.CompletionRequest{}) {
+		if err != nil {
+			gotErr = err
+			break
+		}
+		sawToolUse = sawToolUse || event.Type == llm.SEToolUseStart
+	}
+	if !IsMalformedToolInputError(gotErr) || sawToolUse {
+		t.Fatalf("tool_use=%v err=%v; incomplete arguments must be rejected before dispatch", sawToolUse, gotErr)
+	}
+}
+
 func TestToolInputGuardAcceptsSingleAndBatchCalls(t *testing.T) {
 	for _, raw := range []string{
 		"{\"summary\":\"single direction\"}",

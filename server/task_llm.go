@@ -519,10 +519,9 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 					}
 					pending = nil
 				}
-				// A malformed streamed tool input is rejected before the provider
-				// guard yields any tool-use block. Replaying cannot duplicate a
-				// tool side effect, even if the model emitted text/thinking first.
-				replaySafe := !committed || agent.IsMalformedToolInputError(streamErr)
+				// The provider guard withholds malformed tool input. Retry only
+				// before other model output has already been committed.
+				replaySafe := !committed
 				if streamErr != nil && replaySafe && ctx.Err() == nil &&
 					attempt < retries && isRetryableStreamError(streamErr) {
 					backoff := backoffOf(attempt)
