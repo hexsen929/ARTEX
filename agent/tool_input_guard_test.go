@@ -84,6 +84,7 @@ func TestToolInputGuardAcceptsSingleAndBatchCalls(t *testing.T) {
 	for _, raw := range []string{
 		"{\"summary\":\"single direction\"}",
 		"{\"summary\":\"two directions\",\"intents\":[{\"summary\":\"first\"},{\"summary\":\"second\"}]}",
+		"{\"intents\":[{\"summary\":\"first\"},{\"summary\":\"second\"}]}",
 	} {
 		t.Run(raw, func(t *testing.T) {
 			fixture := &toolInputGuardFixture{events: []llm.StreamEvent{

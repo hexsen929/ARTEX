@@ -155,13 +155,19 @@ func validateToolInput(name string, raw []byte) error {
 	if err := json.Unmarshal(raw, &input); err != nil || input == nil {
 		return &MalformedToolInputError{ToolName: name, Reason: "expected a JSON object"}
 	}
-	var summary string
-	if err := json.Unmarshal(input["summary"], &summary); err != nil || strings.TrimSpace(summary) == "" {
-		return &MalformedToolInputError{ToolName: name, Reason: "a non-empty top-level summary is required"}
-	}
 	batch, exists := input["intents"]
 	if !exists {
+		var summary string
+		if err := json.Unmarshal(input["summary"], &summary); err != nil || strings.TrimSpace(summary) == "" {
+			return &MalformedToolInputError{ToolName: name, Reason: "a non-empty top-level summary is required"}
+		}
 		return nil
+	}
+	if summaryJSON, hasSummary := input["summary"]; hasSummary {
+		var summary string
+		if err := json.Unmarshal(summaryJSON, &summary); err != nil || strings.TrimSpace(summary) == "" {
+			return &MalformedToolInputError{ToolName: name, Reason: "top-level batch summary must not be empty when provided"}
+		}
 	}
 	var items []json.RawMessage
 	if err := json.Unmarshal(batch, &items); err != nil || len(items) == 0 {
