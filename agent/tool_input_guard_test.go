@@ -115,6 +115,32 @@ func TestToolInputGuardAcceptsSingleAndBatchCalls(t *testing.T) {
 	}
 }
 
+func TestToolInputGuardMatchesInterleavedOpenAIToolArgumentsByIndex(t *testing.T) {
+	fixture := &toolInputGuardFixture{events: []llm.StreamEvent{
+		{Type: llm.SEToolUseStart, ToolIndex: 0, ToolID: "call-0", ToolName: "add_intent"},
+		{Type: llm.SEToolUseStart, ToolIndex: 1, ToolID: "call-1", ToolName: "add_intent"},
+		{Type: llm.SEToolInputJSON, ToolIndex: 0, Text: "{\"summary\":\"first\"}"},
+		{Type: llm.SEToolInputJSON, ToolIndex: 1, Text: "{\"summary\":\"second\"}"},
+		{Type: llm.SEMessageDelta, StopReason: "tool_calls"},
+		{Type: llm.SEMessageStop},
+	}}
+	var got []llm.StreamEvent
+	var gotErr error
+	for event, err := range (&toolInputGuardProvider{inner: fixture}).Stream(t.Context(), llm.CompletionRequest{}) {
+		if err != nil {
+			gotErr = err
+			break
+		}
+		got = append(got, event)
+	}
+	if gotErr != nil {
+		t.Fatalf("valid interleaved tool calls rejected: %v", gotErr)
+	}
+	if len(got) != len(fixture.events) {
+		t.Fatalf("events=%+v", got)
+	}
+}
+
 func TestToolInputGuardRejectsIncompleteAndEmptyAddIntent(t *testing.T) {
 	for _, input := range []string{"", "{}", "{\"summary\":\"   \"}", "{\"summary\":\"batch\",\"intents\":[]}"} {
 		if err := validateToolInput("add_intent", []byte(input)); !IsMalformedToolInputError(err) {

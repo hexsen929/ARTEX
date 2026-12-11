@@ -38,6 +38,8 @@ func (p *toolInputGuardProvider) Stream(ctx context.Context, req llm.CompletionR
 		var buffered []llm.StreamEvent
 		var calls []*streamToolInput
 		var current *streamToolInput
+		byIndex := map[int]*streamToolInput{}
+		indexed := false
 		flush := func() bool {
 			for _, event := range buffered {
 				if !yield(event, nil) {
@@ -47,6 +49,8 @@ func (p *toolInputGuardProvider) Stream(ctx context.Context, req llm.CompletionR
 			buffered = nil
 			calls = nil
 			current = nil
+			byIndex = map[int]*streamToolInput{}
+			indexed = false
 			return true
 		}
 
@@ -63,8 +67,12 @@ func (p *toolInputGuardProvider) Stream(ctx context.Context, req llm.CompletionR
 				return
 			}
 			if event.Type == llm.SEToolUseStart {
+				if event.ToolIndex != 0 {
+					indexed = true
+				}
 				call := &streamToolInput{name: event.ToolName}
 				calls = append(calls, call)
+				byIndex[event.ToolIndex] = call
 				current = call
 				buffered = append(buffered, event)
 				continue
@@ -79,8 +87,12 @@ func (p *toolInputGuardProvider) Stream(ctx context.Context, req llm.CompletionR
 			buffered = append(buffered, event)
 			switch event.Type {
 			case llm.SEToolInputJSON:
-				if current != nil {
-					current.args.WriteString(event.Text)
+				call := current
+				if indexed {
+					call = byIndex[event.ToolIndex]
+				}
+				if call != nil {
+					call.args.WriteString(event.Text)
 				}
 			case llm.SEMessageStop:
 				for _, call := range calls {
