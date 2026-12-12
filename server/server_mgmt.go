@@ -2460,6 +2460,20 @@ func normalizeModelHost(host string) (kind, normalized string, ok bool) {
 	return t.Kind, t.Host, true
 }
 
+// isExplicitLoopbackModelHost identifies a URL whose authority explicitly
+// names this machine. It intentionally does not infer trust from DNS: an
+// arbitrary public hostname that resolves to 127.0.0.1 remains blocked.
+func isExplicitLoopbackModelHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if addr, err := netip.ParseAddr(host); err == nil {
+		// Do not unmap alternate IPv4 spellings before this decision: the
+		// exception is for an operator-written loopback literal, not a numeric
+		// hostname that happens to normalize to one.
+		return addr.IsLoopback()
+	}
+	return host == "localhost" || strings.HasSuffix(host, ".localhost")
+}
+
 func urlEffectivePort(u *url.URL) (int, bool) {
 	if p := u.Port(); p != "" {
 		n, err := strconv.Atoi(p)
@@ -2556,9 +2570,6 @@ func (s *Server) isBlockedModelAddr(addr netip.Addr, allowPrivate bool) bool {
 	addr = addr.Unmap().WithZone("")
 	if v4, ok := modelEmbeddedIPv4(addr); ok {
 		addr = v4
-	}
-	if s != nil && s.allowLoopbackModels && addr.IsLoopback() {
-		return false
 	}
 	shared := prefixesContain(modelSharedPrefixes, addr)
 	if !intercept.IsNonPublicAddr(addr) && !shared && !prefixesContain(modelReservedPrefixes, addr) {
@@ -2663,32 +2674,41 @@ func (g *modelURLGuard) validateURL(ctx context.Context, rawURL, role string) (*
 	}
 	hostPort := net.JoinHostPort(normHost, strconv.Itoa(port))
 	allowPrivate := g.privateEndpoints[hostPort]
+	// Only the endpoint explicitly entered by the operator receives the local
+	// service exception. Redirect destinations and outbound proxies keep the
+	// strict public/explicit-allow-list policy.
+	localHost := role == "endpoint" && isExplicitLoopbackModelHost(u.Hostname())
 
 	if kind == intercept.TargetIP {
 		addr, err := netip.ParseAddr(normHost)
-		if err != nil || g.s.isBlockedModelAddr(addr, allowPrivate) {
+		if err != nil || g.s.isBlockedModelAddr(addr, allowPrivate || localHost) {
 			return nil, &modelURLRefusalError{msg: fmt.Sprintf("%s URL host is not allowed", role)}
 		}
-		if allowPrivate {
+		if allowPrivate || localHost {
 			g.allowDialAddr(addr, port)
 		}
 		return u, nil
-	}
-	if !allowPrivate && !(g.s != nil && g.s.allowLoopbackModels) && (normHost == "localhost" || strings.HasSuffix(normHost, ".localhost")) {
-		return nil, &modelURLRefusalError{msg: fmt.Sprintf("%s URL host is not allowed", role)}
 	}
 	addrs, err := g.s.lookupModelIPs(ctx, normHost)
 	if err != nil || len(addrs) == 0 {
 		return nil, &modelURLRefusalError{msg: fmt.Sprintf("failed to resolve %s host", role)}
 	}
 	for _, addr := range addrs {
-		if g.s.isBlockedModelAddr(addr, allowPrivate) {
+		// A localhost name is trusted only when every answer is loopback. This
+		// prevents a poisoned resolver from turning localhost into an RFC1918
+		// target while still allowing both 127.0.0.1 and ::1 results.
+		if localHost && !addr.Unmap().IsLoopback() {
+			return nil, &modelURLRefusalError{msg: fmt.Sprintf("%s URL host is not allowed", role)}
+		}
+		if g.s.isBlockedModelAddr(addr, allowPrivate || localHost) {
 			return nil, &modelURLRefusalError{msg: fmt.Sprintf("%s URL host is not allowed", role)}
 		}
 	}
-	if allowPrivate {
+	if allowPrivate || localHost {
 		for _, addr := range addrs {
-			g.allowDialAddr(addr, port)
+			if allowPrivate || addr.Unmap().IsLoopback() {
+				g.allowDialAddr(addr, port)
+			}
 		}
 	}
 	return u, nil
@@ -2920,7 +2940,9 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 200, map[string]any{"ok": false, "error": refusal.Error()})
 				return
 			}
-			lastErr = "request failed: " + err.Error()
+			// url.Error and dial errors include the endpoint host/IP. Do not echo
+			// those details from a user-supplied model URL into the API response.
+			lastErr = "request failed; check that the endpoint and proxy are reachable"
 			continue
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
