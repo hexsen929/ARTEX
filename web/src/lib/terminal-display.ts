@@ -50,6 +50,7 @@ export function localizeTerminalTrace(
           : reason === "completed"
             ? translate("Completed normally")
           : reason;
+  const underlying = /\*\*Underlying error\*\*:\s*`([^`\n]*)`/i.exec(raw)?.[1];
   const lines = [translate("No text summary."), translate("Terminal state: {reason}", { reason: `${reasonLabel} (${reason})` })];
   if (budgetSummary) {
     const progress = /,\s*ran for (\d+) turns(?:\s*\/\s*(.+))?/i.exec(budgetSummary[2]);
@@ -72,12 +73,6 @@ export function localizeTerminalTrace(
         "The upstream model safety system declined this request, so no output was returned and the intent is incomplete. Rephrase it or switch models; retrying the unchanged request will likely be declined again.",
       ),
     );
-  } else if (reason === "model_error") {
-    lines.push(
-      translate(
-        "The model or API call failed and retries were exhausted, so this intent was barely explored. Inspect the underlying error before redispatching or switching tactics.",
-      ),
-    );
   }
   if (noTextSummary && reason === "completed" && !refused) {
     lines.push(
@@ -87,7 +82,6 @@ export function localizeTerminalTrace(
     );
   }
 
-  const underlying = /\*\*Underlying error\*\*:\s*`([^`\n]*)`/i.exec(raw)?.[1];
   if (underlying) {
     if (/\bstatus\s+403\b/i.test(underlying)) {
       lines.push(translate("The model provider returned HTTP 403. Check the API key, account/model access, and the provider's routing policy."));

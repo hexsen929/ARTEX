@@ -135,6 +135,13 @@ func TestTerminalTextNonAbortReasons(t *testing.T) {
 	if !strings.Contains(summary, "model_error") || !strings.Contains(detail, "429 rate limited") {
 		t.Fatalf("model_error detail incomplete: %q\n%s", summary, detail)
 	}
+	summary, detail = terminalText(context.Background(), &harness.Terminal{
+		Reason: harness.ReasonModelError,
+		Err:    &MalformedToolInputError{ToolName: "record_fact", Reason: "truncated JSON"},
+	}, trace)
+	if strings.Contains(summary, "barely explored") || !strings.Contains(detail, "tool call returned incomplete or invalid arguments") || !strings.Contains(detail, "record_fact") {
+		t.Fatalf("malformed tool input was described as a transport failure: %q\n%s", summary, detail)
+	}
 }
 
 func TestAbortCausesAreWellFormed(t *testing.T) {

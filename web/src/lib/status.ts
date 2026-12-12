@@ -38,7 +38,7 @@ const intent: Record<string, StatusMeta> = {
   running: { label: t("Running"), tone: "blue" },
   paused: { label: t("Paused"), tone: "amber" },
   done: { label: t("Completed"), tone: "green" },
-  // blocked = model/API/network failures exhausted the retries; this intent barely explored anything (not an interception).
+  // blocked = model/API failure or an unrecoverable tool-input error; prior calls may have completed (not an interception).
   blocked: { label: t("Error"), tone: "red" },
   // exhausted = the step/time budget cut the run short midway, only partial results written back (not "direction exhausted").
   exhausted: { label: t("Budget exhausted"), tone: "violet" },

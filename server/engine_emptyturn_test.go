@@ -22,7 +22,7 @@ func TestEmptyAgentResultDoesNotReplayWorker(t *testing.T) {
 	}
 }
 
-func TestIncompleteResponsesToolStreamIsGuardedAndRetriedWithoutDispatch(t *testing.T) {
+func TestIncompleteResponsesToolStreamIsGuardedWithoutRepeatingTheRequest(t *testing.T) {
 	defer withZeroRetryBackoff()()
 	var calls atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +39,7 @@ func TestIncompleteResponsesToolStreamIsGuardedAndRetriedWithoutDispatch(t *test
 		return taskLLMSelection{provider: provider, retry: agent.RetryConfig{StreamAttempts: 2}}, nil
 	}}
 	events, err := collectTaskLLMStream(streamTaskLLM(t.Context(), "offline-responses-fixture", llm.CompletionRequest{Messages: []llm.Message{llm.UserText("Reply OK")}}, hooks))
-	if !agent.IsMalformedToolInputError(err) || len(events) != 0 || calls.Load() != 3 {
+	if !agent.IsMalformedToolInputError(err) || len(events) != 0 || calls.Load() != 1 {
 		t.Fatalf("events=%+v error=%v requests=%d", events, err, calls.Load())
 	}
 	if retryableWorkerModelError(harness.ReasonModelError, err) {

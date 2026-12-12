@@ -4,6 +4,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Unreleased
 
+- Feed malformed tool arguments back through a safe tool error when empty input cannot perform an action, so the model can correct the call in the same run; keep unsafe fallbacks blocked.
 - Allow explicitly configured loopback model endpoints for local OpenAI-compatible servers; keep private LAN endpoints, proxies, and redirects behind the existing safeguards.
 
 ## [2.4.40] - 2026-12-06

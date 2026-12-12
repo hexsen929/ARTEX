@@ -26,6 +26,19 @@ test("model-error trace is localized while its raw provider error remains visibl
   assert.ok(!shown?.includes("Underlying error"));
 });
 
+test("malformed tool arguments do not get described as a barely explored transport failure", () => {
+  const summary = "(no text summary; terminal state model_error: a tool call returned incomplete or invalid arguments and was not executed)";
+  const error = 'model returned incomplete arguments for tool "record_fact" (truncated JSON); the tool was not run';
+  const detail = [
+    "- **Terminal state**: `model_error` - a tool call returned incomplete or invalid arguments and was not executed",
+    `- **Underlying error**: \`${error}\``,
+  ].join("\n");
+
+  const shown = localizeTerminalTrace(summary, detail, true, translate);
+  assert.ok(shown?.includes(error));
+  assert.ok(!shown?.includes("几乎没有实际探索"));
+});
+
 test("provider safety refusal is explained without changing other model output", () => {
   const raw = "This request was declined by the router's safety guard. Please rephrase it.";
   assert.equal(

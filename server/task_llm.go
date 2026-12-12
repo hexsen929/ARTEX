@@ -676,7 +676,11 @@ func isRetryableStreamError(err error) bool {
 		return false
 	}
 	if agent.IsMalformedToolInputError(err) {
-		return true
+		// Replaying the identical request cannot repair malformed arguments. The
+		// provider guard routes safe empty-input fallbacks through the harness so
+		// the model can correct them as a normal tool-result turn; unsafe tools
+		// remain blocked and surface this error without burning same-prompt retries.
+		return false
 	}
 	if isQuotaExhaustedError(err) {
 		return false

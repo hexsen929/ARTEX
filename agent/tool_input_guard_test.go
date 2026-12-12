@@ -32,7 +32,22 @@ func (p *toolInputGuardFixture) Complete(context.Context, llm.CompletionRequest)
 	return llm.Message{}, "", llm.Usage{}, errors.New("unexpected Complete")
 }
 
-func TestToolInputGuardRejectsTruncatedAddIntentWithoutDispatchingIt(t *testing.T) {
+type toolInputGuardCompleteFixture struct {
+	message llm.Message
+	stop    string
+	usage   llm.Usage
+	err     error
+}
+
+func (p toolInputGuardCompleteFixture) Stream(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	return func(func(llm.StreamEvent, error) bool) {}
+}
+
+func (p toolInputGuardCompleteFixture) Complete(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	return p.message, p.stop, p.usage, p.err
+}
+
+func TestToolInputGuardReturnsSafeEmptyArgumentsForModelCorrection(t *testing.T) {
 	fixture := &toolInputGuardFixture{events: []llm.StreamEvent{
 		{Type: llm.SEThinkingDelta, Text: "planning"},
 		{Type: llm.SEToolUseStart, ToolID: "call-1", ToolName: "add_intent"},
@@ -41,28 +56,25 @@ func TestToolInputGuardRejectsTruncatedAddIntentWithoutDispatchingIt(t *testing.
 		{Type: llm.SEMessageStop},
 	}}
 	var got []llm.StreamEvent
-	var gotErr error
 	for event, err := range (&toolInputGuardProvider{inner: fixture}).Stream(
 		t.Context(),
 		llm.CompletionRequest{},
 	) {
 		if err != nil {
-			gotErr = err
-			break
+			t.Fatalf("safe empty-argument fallback should reach the normal tool validator: %v", err)
 		}
 		got = append(got, event)
 	}
-	if !IsMalformedToolInputError(gotErr) {
-		t.Fatalf("error=%v, want MalformedToolInputError", gotErr)
-	}
-	if len(got) != 1 || got[0].Type != llm.SEThinkingDelta {
-		t.Fatalf("the invalid tool call or its stop event escaped the guard: %+v", got)
+	if len(got) != len(fixture.events) || got[0].Type != llm.SEThinkingDelta ||
+		got[1].Type != llm.SEToolUseStart || got[1].ToolName != "add_intent" ||
+		got[2].Type != llm.SEToolInputJSON || got[2].Text != `{}` {
+		t.Fatalf("the malformed call was not safely reduced to an empty tool input: %+v", got)
 	}
 }
 
 func TestToolInputGuardDoesNotExposeArgumentsUntilToolStreamCompletes(t *testing.T) {
 	fixture := &toolInputGuardFixture{events: []llm.StreamEvent{
-		{Type: llm.SEToolUseStart, ToolID: "call-1", ToolName: "add_intent"},
+		{Type: llm.SEToolUseStart, ToolID: "call-1", ToolName: "fixture_optional"},
 		{Type: llm.SEToolInputJSON, Text: "{\"summary\":\"direction that never"},
 	}}
 	provider := &toolInputGuardProvider{inner: fixture}
@@ -77,6 +89,68 @@ func TestToolInputGuardDoesNotExposeArgumentsUntilToolStreamCompletes(t *testing
 	}
 	if !IsMalformedToolInputError(gotErr) || sawToolUse {
 		t.Fatalf("tool_use=%v err=%v; incomplete arguments must be rejected before dispatch", sawToolUse, gotErr)
+	}
+}
+
+func TestToolInputGuardBlocksMalformedArgumentsWhenEmptyObjectCouldExecute(t *testing.T) {
+	fixture := &toolInputGuardFixture{events: []llm.StreamEvent{
+		{Type: llm.SEToolUseStart, ToolID: "call-1", ToolName: "fixture_optional"},
+		{Type: llm.SEToolInputJSON, Text: `{"optional":"truncated`},
+		{Type: llm.SEMessageDelta, StopReason: "tool_calls"},
+		{Type: llm.SEMessageStop},
+	}}
+	request := llm.CompletionRequest{Tools: []llm.ToolSchema{{
+		Name:        "fixture_optional",
+		InputSchema: map[string]any{"type": "object"},
+	}}}
+	var got []llm.StreamEvent
+	var gotErr error
+	for event, err := range (&toolInputGuardProvider{inner: fixture}).Stream(t.Context(), request) {
+		if err != nil {
+			gotErr = err
+			break
+		}
+		got = append(got, event)
+	}
+	if !IsMalformedToolInputError(gotErr) || len(got) != 0 {
+		t.Fatalf("events=%+v error=%v; an empty object that could execute must stay blocked", got, gotErr)
+	}
+}
+
+func TestToolInputGuardUsesSchemaRejectionAsSafeRepairPath(t *testing.T) {
+	fixture := &toolInputGuardFixture{events: []llm.StreamEvent{
+		{Type: llm.SEToolUseStart, ToolID: "call-1", ToolName: "Bash"},
+		{Type: llm.SEToolInputJSON, Text: `{"command":"unfinished`},
+		{Type: llm.SEMessageDelta, StopReason: "tool_calls"},
+		{Type: llm.SEMessageStop},
+	}}
+	request := llm.CompletionRequest{Tools: []llm.ToolSchema{{
+		Name:        "Bash",
+		InputSchema: map[string]any{"type": "object", "required": []any{"command"}},
+	}}}
+	var got []llm.StreamEvent
+	for event, err := range (&toolInputGuardProvider{inner: fixture}).Stream(t.Context(), request) {
+		if err != nil {
+			t.Fatalf("required-field validation should return a recoverable tool input: %v", err)
+		}
+		got = append(got, event)
+	}
+	if len(got) != 4 || got[0].Type != llm.SEToolUseStart || got[1].Type != llm.SEToolInputJSON || got[1].Text != `{}` {
+		t.Fatalf("malformed arguments were not safely replaced: %+v", got)
+	}
+}
+
+func TestToolInputGuardCompleteReturnsSafeEmptyInputToHandler(t *testing.T) {
+	inner := toolInputGuardCompleteFixture{
+		message: llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{
+			Type: llm.BlockToolUse, Name: "record_fact", Input: []byte(`{"facts":[`),
+		}}},
+		stop:  "tool_use",
+		usage: llm.Usage{InputTokens: 7, OutputTokens: 2},
+	}
+	message, stop, usage, err := (&toolInputGuardProvider{inner: inner}).Complete(t.Context(), llm.CompletionRequest{})
+	if err != nil || stop != "tool_use" || usage.InputTokens != 7 || len(message.Content) != 1 || string(message.Content[0].Input) != `{}` {
+		t.Fatalf("message=%+v stop=%q usage=%+v err=%v", message, stop, usage, err)
 	}
 }
 
