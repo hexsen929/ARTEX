@@ -202,8 +202,6 @@ func TestOllamaListModels(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
-	s.allowLoopbackModels = true
-
 	call := func(baseURL string) (bool, []string) {
 		body, _ := json.Marshal(map[string]any{"provider": "ollama", "base_url": baseURL, "api_key": ""})
 		req := httptest.NewRequest(http.MethodPost, "/api/llm/models", bytes.NewReader(body))

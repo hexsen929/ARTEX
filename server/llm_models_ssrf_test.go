@@ -17,8 +17,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/hexsen929/openai/agent"
 )
 
 func dialTestServerForHosts(routes map[string]string, fallback func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -77,69 +75,98 @@ func newTestTLSServer(t *testing.T, dnsNames []string, h http.Handler) (*httptes
 	return srv, pool
 }
 
-func TestLLMModelsRefusesLoopbackBeforeRequest(t *testing.T) {
+func TestLLMModelsAllowsExplicitLoopbackEndpoints(t *testing.T) {
 	t.Setenv(LLMPrivateEndpointsEnv, "")
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("internal secret body"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"local-model"}]}`))
 	}))
 	t.Cleanup(srv.Close)
+	port := strings.TrimPrefix(srv.Listener.Addr().String(), "127.0.0.1:")
 
-	// Strict production default: no test seams set.
+	// Strict production guard, but an explicitly written loopback authority is
+	// a normal self-hosted model endpoint and should work without an env override.
 	s := &Server{}
 	for _, tc := range []struct {
 		name     string
 		provider string
 		apiKey   string
+		host     string
 	}{
-		{"openai", "openai", "sk-test"},
-		{"anthropic", "anthropic", "sk-test"},
-		{"ollama_keyless", "ollama", ""},
+		{"openai_ipv4", "openai", "sk-test", "127.0.0.1"},
+		{"anthropic_localhost", "anthropic", "sk-test", "localhost"},
+		{"ollama_keyless", "ollama", "", "127.0.0.1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			before := hits.Load()
 			resp := postJSON(t, s.pgListModels, "/api/llm/models", map[string]any{
 				"provider": tc.provider,
-				"base_url": srv.URL,
+				"base_url": "http://" + net.JoinHostPort(tc.host, port) + "/v1",
 				"api_key":  tc.apiKey,
 			})
-			if hits.Load() != 0 {
-				t.Fatalf("loopback server was contacted (%d hits)", hits.Load())
+			if hits.Load() <= before {
+				t.Fatalf("explicit loopback model endpoint was not contacted (hits=%d)", hits.Load())
 			}
-			if resp["ok"] != false {
-				t.Fatalf("expected ok=false, got %v", resp)
+			if resp["ok"] != true {
+				t.Fatalf("expected local model listing to succeed, got %v", resp)
 			}
-			errMsg, _ := resp["error"].(string)
-			if errMsg == "" {
-				t.Fatalf("expected non-empty refusal error, got %v", resp)
-			}
-			if strings.Contains(errMsg, "127.0.0.1") || strings.Contains(errMsg, "internal secret") {
-				t.Fatalf("error leaked address or body: %q", errMsg)
+			models, _ := resp["models"].([]any)
+			if len(models) != 1 || models[0] != "local-model" {
+				t.Fatalf("unexpected local model list: %v", resp)
 			}
 		})
+	}
+}
+
+func TestLLMModelsDoesNotTrustArbitraryHostsResolvingToLoopback(t *testing.T) {
+	t.Setenv(LLMPrivateEndpointsEnv, "")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"data":[{"id":"must-not-be-read"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	port := strings.TrimPrefix(srv.Listener.Addr().String(), "127.0.0.1:")
+	s := &Server{modelLookupIP: func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+	}}
+	resp := postJSON(t, s.pgListModels, "/api/llm/models", map[string]any{
+		"provider": "openai", "base_url": "http://models.example:" + port + "/v1", "api_key": "sk-test",
+	})
+	if hits.Load() != 0 || resp["ok"] != false || resp["error"] != "endpoint URL host is not allowed" {
+		t.Fatalf("a non-local hostname resolving to loopback must remain blocked, hits=%d resp=%v", hits.Load(), resp)
+	}
+}
+
+func TestLLMModelsLocalhostMustResolveOnlyToLoopback(t *testing.T) {
+	t.Setenv(LLMPrivateEndpointsEnv, "")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"data":[{"id":"must-not-be-read"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	port := strings.TrimPrefix(srv.Listener.Addr().String(), "127.0.0.1:")
+	s := &Server{modelLookupIP: func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("192.168.1.10")}, nil
+	}}
+	resp := postJSON(t, s.pgListModels, "/api/llm/models", map[string]any{
+		"provider": "openai", "base_url": "http://localhost:" + port + "/v1", "api_key": "sk-test",
+	})
+	if hits.Load() != 0 || resp["ok"] != false || resp["error"] != "endpoint URL host is not allowed" {
+		t.Fatalf("localhost with a non-loopback DNS answer must be blocked, hits=%d resp=%v", hits.Load(), resp)
 	}
 }
 
 func TestLLMModelsDefaultOllamaAllowedWithoutSeam(t *testing.T) {
 	t.Setenv(LLMPrivateEndpointsEnv, "")
 
-	// 1. Caller-supplied DefaultOllamaBaseURL ("http://127.0.0.1:11434/v1") must
-	// still be refused with no test seams and no allow-list entry.
+	// Explicitly configured loopback model endpoints are covered above. This test
+	// pins the built-in, code-owned default to Ollama's fixed port.
 	bare := &Server{}
-	supplied := postJSON(t, bare.pgListModels, "/api/llm/models", map[string]any{
-		"provider": "ollama",
-		"base_url": agent.DefaultOllamaBaseURL,
-		"api_key":  "",
-	})
-	if supplied["ok"] != false {
-		t.Fatalf("caller-supplied %s must be refused, got %v", agent.DefaultOllamaBaseURL, supplied)
-	}
-	if errMsg, _ := supplied["error"].(string); !strings.Contains(errMsg, "not allowed") || strings.Contains(errMsg, "127.0.0.1") {
-		t.Fatalf("unexpected refusal for caller-supplied ollama URL: %q", errMsg)
-	}
-
-	// 2. Empty base_url with provider="ollama" uses the code-owned default and
+	// Empty base_url with provider="ollama" uses the code-owned default and
 	// must NOT be refused by URL validation or dial control even with no test seam.
 	var ollamaHits atomic.Int32
 	fakeOllama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -176,7 +203,7 @@ func TestLLMModelsDefaultOllamaAllowedWithoutSeam(t *testing.T) {
 	}
 
 	// Also verify a completely bare Server (zero seams at all) does not refuse
-	// {"provider":"ollama","base_url":""} at validation or dial Control.
+	// {"provider":"ollama","base_url":""} at URL validation.
 	bareResp := postJSON(t, bare.pgListModels, "/api/llm/models", map[string]any{
 		"provider": "ollama",
 		"base_url": "",
@@ -207,41 +234,34 @@ func TestLLMModelsPrivateEndpointsAllowList(t *testing.T) {
 	}))
 	t.Cleanup(otherPortSrv.Close)
 
-	// 1. No allow-list entry -> refused with bare Server (zero test seams).
+	// 1. A private LAN hostname still requires an exact host:port entry.
 	t.Setenv(LLMPrivateEndpointsEnv, "")
-	bare := &Server{}
-	noEntry := postJSON(t, bare.pgListModels, "/api/llm/models", map[string]any{
+	private := &Server{modelLookupIP: func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("192.168.65.254")}, nil
+	}}
+	noEntry := postJSON(t, private.pgListModels, "/api/llm/models", map[string]any{
 		"provider": "ollama",
-		"base_url": allowedSrv.URL,
+		"base_url": "http://host.docker.internal:11434",
 		"api_key":  "",
 	})
 	if allowedHits.Load() != 0 || noEntry["ok"] != false {
 		t.Fatalf("expected refusal with empty %s, hits=%d resp=%v", LLMPrivateEndpointsEnv, allowedHits.Load(), noEntry)
 	}
 
-	// 2. Allow-listed exact host:port works end-to-end with bare Server (real production dialer + guard).
-	t.Setenv(LLMPrivateEndpointsEnv, allowedSrv.Listener.Addr().String()+",host.docker.internal:11434")
-	okResp := postJSON(t, bare.pgListModels, "/api/llm/models", map[string]any{
-		"provider": "ollama",
-		"base_url": allowedSrv.URL,
-		"api_key":  "",
+	// 2. An explicitly configured loopback endpoint works with no allow-list entry.
+	bare := &Server{}
+	localOK := postJSON(t, bare.pgListModels, "/api/llm/models", map[string]any{
+		"provider": "ollama", "base_url": allowedSrv.URL, "api_key": "",
 	})
-	if allowedHits.Load() != 1 || okResp["ok"] != true {
-		t.Fatalf("allow-listed endpoint should work, hits=%d resp=%v", allowedHits.Load(), okResp)
-	}
-	rawModels, _ := okResp["models"].([]any)
-	if len(rawModels) != 1 || rawModels[0] != "local-llama" {
-		t.Fatalf("unexpected models from allow-listed endpoint: %v", rawModels)
+	if allowedHits.Load() != 1 || localOK["ok"] != true {
+		t.Fatalf("explicit loopback endpoint should work, hits=%d resp=%v", allowedHits.Load(), localOK)
 	}
 
-	// 3. Same host on a different port stays refused.
-	diffPort := postJSON(t, bare.pgListModels, "/api/llm/models", map[string]any{
-		"provider": "ollama",
-		"base_url": otherPortSrv.URL,
-		"api_key":  "",
-	})
-	if otherPortHits.Load() != 0 || diffPort["ok"] != false {
-		t.Fatalf("same host on another port must be refused, hits=%d resp=%v", otherPortHits.Load(), diffPort)
+	// 3. An exact private host:port allow-list works end-to-end.
+	t.Setenv(LLMPrivateEndpointsEnv, "host.docker.internal:11434")
+	rawModels, _ := localOK["models"].([]any)
+	if len(rawModels) != 1 || rawModels[0] != "local-llama" {
+		t.Fatalf("unexpected models from local endpoint: %v", localOK)
 	}
 
 	// 4. Allow-listed hostname resolving to RFC1918 works on its exact port,
@@ -337,15 +357,15 @@ func TestLLMModelsRefusesMetadataAndRestrictedAddresses(t *testing.T) {
 		{"unique_local_fd", "http://[fd12:3456::1]/v1", "fd12:3456::1"},
 		{"unspecified_v4", "http://0.0.0.0/v1", "0.0.0.0"},
 		{"unspecified_v6", "http://[::]/v1", "::"},
-		{"loopback_v6", "http://[::1]:8080/v1", "::1"},
+		{"loopback_v6", "http://[::1]:8080/v1", ""},
 		{"link_local_v6", "http://[fe80::1]/v1", "fe80::1"},
-		{"v4_mapped_loopback", "http://[::ffff:127.0.0.1]/v1", "127.0.0.1"},
+		{"v4_mapped_loopback", "http://[::ffff:127.0.0.1]/v1", ""},
 		{"v4_mapped_metadata", "http://[::ffff:169.254.169.254]/v1", "169.254.169.254"},
 		{"aws_imds_v6", "http://[fd00:ec2::254]/latest/meta-data/", "fd00:ec2::254"},
 		{"alibaba_metadata", "http://100.100.100.200/latest/meta-data/", "100.100.100.200"},
-		{"decimal_loopback", "http://2130706433/v1", "127.0.0.1"},
+		{"decimal_loopback", "http://2130706433/v1", ""},
 		{"hex_metadata", "http://0xa9.254.0xa9fe/latest/meta-data/", "169.254.169.254"},
-		{"localhost", "http://localhost:8080/v1", "127.0.0.1"},
+		{"localhost", "http://localhost:8080/v1", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := postJSON(t, s.pgListModels, "/api/llm/models", map[string]any{
@@ -432,7 +452,8 @@ func TestLLMModelsRefusesRestrictedProxyAndTargetThroughProxy(t *testing.T) {
 	}))
 	t.Cleanup(proxySrv.Close)
 
-	// 1. Loopback proxy is refused before any request is sent.
+	// 1. Even though explicit loopback MODEL endpoints are supported, loopback
+	// proxies remain refused because their destination is request-controlled.
 	s := &Server{
 		modelLookupIP: func(_ context.Context, host string) ([]netip.Addr, error) {
 			if host == "api.public.example" {

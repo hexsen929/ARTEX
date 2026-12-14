@@ -262,7 +262,7 @@ func (p *malformedThenOKProvider) Complete(ctx context.Context, req llm.Completi
 	return accumulateStreamForTest(ctx, p.Stream, req)
 }
 
-func TestTaskLLMMalformedToolInputRetriesWithoutRunningTool(t *testing.T) {
+func TestTaskLLMMalformedToolInputDoesNotRepeatTheSameRequest(t *testing.T) {
 	defer withZeroRetryBackoff()()
 	provider := &malformedThenOKProvider{}
 	hooks := taskLLMStreamHooks{
@@ -271,13 +271,13 @@ func TestTaskLLMMalformedToolInputRetriesWithoutRunningTool(t *testing.T) {
 		},
 	}
 	events, err := collectTaskLLMStream(streamTaskLLM(context.Background(), "7", llm.CompletionRequest{}, hooks))
-	if err != nil {
-		t.Fatalf("a recoverable malformed tool response should retry: %v", err)
+	if !agent.IsMalformedToolInputError(err) {
+		t.Fatalf("error=%v, want malformed tool input", err)
 	}
-	if provider.calls != 2 {
-		t.Fatalf("provider calls=%d, want one retry after the malformed tool response", provider.calls)
+	if provider.calls != 1 {
+		t.Fatalf("provider calls=%d, want no identical retry", provider.calls)
 	}
-	if len(events) != 3 || events[0].Type != llm.SEToolUseStart || events[1].Type != llm.SEToolInputJSON || events[2].Type != llm.SEMessageStop {
+	if len(events) != 0 {
 		t.Fatalf("events=%+v", events)
 	}
 }

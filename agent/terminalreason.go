@@ -34,7 +34,7 @@ var reasonHint = map[harness.TerminalReason]string{
 	harness.ReasonCompleted:         "the model ended this turn normally but left no text summary; facts and assets are as recorded by this turn's tool calls",
 	harness.ReasonMaxTurns:          "reached the turn cap (MaxTurns): the SDK ran the wrap-up and wrote back facts and assets; the intent is marked exhausted so the planner can continue in a different direction, rather than being treated as failed",
 	harness.ReasonTimeout:           "reached this run's wall-clock budget (MaxDuration): at the deadline the in-flight tool is interrupted and the run settles in place, writing back the identified facts and assets; the intent is marked exhausted",
-	harness.ReasonModelError:        "the model or API call failed (network, auth, rate limiting, provider 5xx, etc.) and retries were exhausted, so the intent is marked blocked — a transport-layer failure means this intent was barely explored; check its execution (get_worker_trace) before deciding whether to redispatch or switch tactics",
+	harness.ReasonModelError:        "the model/API call failed or returned tool arguments that could not be safely recovered; earlier tool calls may have completed, so inspect the execution trace before retrying or changing tactics",
 	harness.ReasonBlockingLimit:     "context length hit the hard cap and the request was intercepted before being sent; narrow the intent's granularity or compress tool output",
 	harness.ReasonPromptTooLong:     "the prompt was too long and context-compaction retries were exhausted; cannot continue",
 	harness.ReasonImageError:        "the current model does not support this turn's multimodal content; switch to a vision-capable model or avoid returning images from tools",
@@ -61,6 +61,10 @@ func terminalText(ctx context.Context, term *harness.Terminal, tr *runTrace) (st
 	// ReasonCompleted. Only the recorded stop reason tells the two apart.
 	stop := LastStopReason(ctx)
 	refused := reason == harness.ReasonCompleted && IsRefusalStop(stop)
+	hint := terminalReasonHint(reason)
+	if reason == harness.ReasonModelError && IsMalformedToolInputError(term.Err) {
+		hint = "a tool call returned incomplete or invalid arguments and was not executed; earlier tool calls may have completed, so inspect the trace before retrying"
+	}
 
 	var sum string
 	if aborted {
@@ -85,7 +89,6 @@ func terminalText(ctx context.Context, term *harness.Terminal, tr *runTrace) (st
 	} else if refused {
 		sum = "(no text summary; provider refusal (stop_reason " + stop + "): " + firstLine(refusalHint, 80) + ")"
 	} else {
-		hint := terminalReasonHint(reason)
 		sum = "(no text summary; terminal state " + terminalReasonLabel(reason) + ": " + firstLine(hint, 80) + ")"
 	}
 
@@ -96,7 +99,7 @@ func terminalText(ctx context.Context, term *harness.Terminal, tr *runTrace) (st
 	if refused {
 		fmt.Fprintf(&b, "- **Terminal state**: `%s`, but the last model call ended with stop_reason `%s` - %s\n", displayReason, stop, refusalHint)
 	} else {
-		fmt.Fprintf(&b, "- **Terminal state**: `%s` - %s\n", displayReason, terminalReasonHint(reason))
+		fmt.Fprintf(&b, "- **Terminal state**: `%s` - %s\n", displayReason, hint)
 	}
 	if aborted {
 		code, _, why, ok := AbortReason(ctx)
