@@ -41,6 +41,7 @@ func (p *toolInputGuardProvider) Stream(ctx context.Context, req llm.CompletionR
 		var current *streamToolInput
 		byIndex := map[int]*streamToolInput{}
 		indexed := false
+		terminalSeen := false
 		flush := func() bool {
 			var current *streamToolInput
 			startIndex := 0
@@ -84,12 +85,22 @@ func (p *toolInputGuardProvider) Stream(ctx context.Context, req llm.CompletionR
 			current = nil
 			byIndex = map[int]*streamToolInput{}
 			indexed = false
+			terminalSeen = false
 			return true
 		}
 
 		for event, err := range p.inner.Stream(ctx, req) {
 			if err != nil {
 				if len(calls) > 0 {
+					if terminalSeen {
+						if inputErr := prepareToolInputs(calls, req.Tools); inputErr != nil {
+							yield(llm.StreamEvent{}, inputErr)
+							return
+						}
+						buffered = appendToolTurnEnd(buffered)
+						flush()
+						return
+					}
 					if prepareInterruptedToolInputs(calls, req.Tools) {
 						buffered = appendToolTurnEnd(buffered)
 						flush()
@@ -133,6 +144,7 @@ func (p *toolInputGuardProvider) Stream(ctx context.Context, req llm.CompletionR
 					call.args.WriteString(event.Text)
 				}
 			case llm.SEMessageStop:
+				terminalSeen = true
 				if err := prepareToolInputs(calls, req.Tools); err != nil {
 					yield(llm.StreamEvent{}, err)
 					return
@@ -141,7 +153,11 @@ func (p *toolInputGuardProvider) Stream(ctx context.Context, req llm.CompletionR
 					return
 				}
 			case llm.SEMessageDelta:
-				if event.StopReason == "tool_use" || event.StopReason == "tool_calls" {
+				if event.StopReason != "" {
+					// Some adapters, including OpenAI Responses, signal a
+					// completed message with message_delta and then end the
+					// stream without a separate message_stop event.
+					terminalSeen = true
 					if err := prepareToolInputs(calls, req.Tools); err != nil {
 						yield(llm.StreamEvent{}, err)
 						return
@@ -150,6 +166,15 @@ func (p *toolInputGuardProvider) Stream(ctx context.Context, req llm.CompletionR
 			}
 		}
 		if len(calls) > 0 {
+			if terminalSeen {
+				if err := prepareToolInputs(calls, req.Tools); err != nil {
+					yield(llm.StreamEvent{}, err)
+					return
+				}
+				buffered = appendToolTurnEnd(buffered)
+				flush()
+				return
+			}
 			if prepareInterruptedToolInputs(calls, req.Tools) {
 				buffered = appendToolTurnEnd(buffered)
 				flush()
@@ -240,7 +265,7 @@ func canSafelyRepairToolInput(name string, schemas []llm.ToolSchema) bool {
 func appendToolTurnEnd(events []llm.StreamEvent) []llm.StreamEvent {
 	hasStopReason, hasMessageStop := false, false
 	for _, event := range events {
-		if event.Type == llm.SEMessageDelta && (event.StopReason == "tool_use" || event.StopReason == "tool_calls") {
+		if event.Type == llm.SEMessageDelta && event.StopReason != "" {
 			hasStopReason = true
 		}
 		if event.Type == llm.SEMessageStop {

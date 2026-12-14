@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"iter"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/Autumn-27/norma/llm"
@@ -137,6 +141,110 @@ func TestToolInputGuardUsesSchemaRejectionAsSafeRepairPath(t *testing.T) {
 	}
 	if len(got) != 4 || got[0].Type != llm.SEToolUseStart || got[1].Type != llm.SEToolInputJSON || got[1].Text != `{}` {
 		t.Fatalf("malformed arguments were not safely replaced: %+v", got)
+	}
+}
+
+func TestToolInputGuardPreservesCompletedResponsesArgumentsWithoutMessageStop(t *testing.T) {
+	// Norma's OpenAI Responses adapter represents response.completed as a
+	// message_delta (stop_reason=end_turn) and does not emit message_stop. That
+	// is a successful completed response, not a truncated stream.
+	fixture := &toolInputGuardFixture{events: []llm.StreamEvent{
+		{Type: llm.SEToolUseStart, ToolID: "skill-1", ToolName: "Skill"},
+		{Type: llm.SEToolInputJSON, Text: `{"name":"openai-intent-cleanup"}`},
+		{Type: llm.SEToolUseStart, ToolID: "traffic-1", ToolName: "traffic_search"},
+		{Type: llm.SEToolInputJSON, Text: `{"host":"www.runcrate.ai"}`},
+		{Type: llm.SEToolUseStart, ToolID: "bash-1", ToolName: "Bash"},
+		{Type: llm.SEToolInputJSON, Text: `{"command":"pwd"}`},
+		{Type: llm.SEMessageDelta, StopReason: "end_turn"},
+	}}
+	request := llm.CompletionRequest{Tools: []llm.ToolSchema{
+		{Name: "Skill", InputSchema: map[string]any{"type": "object", "required": []any{"name"}}},
+		{Name: "traffic_search", InputSchema: map[string]any{"type": "object", "required": []any{"host"}}},
+		{Name: "Bash", InputSchema: map[string]any{"type": "object", "required": []any{"command"}}},
+	}}
+	var got []llm.StreamEvent
+	for event, err := range (&toolInputGuardProvider{inner: fixture}).Stream(t.Context(), request) {
+		if err != nil {
+			t.Fatalf("complete Responses call returned an error: %v", err)
+		}
+		got = append(got, event)
+	}
+	var names, arguments []string
+	for _, event := range got {
+		switch event.Type {
+		case llm.SEToolUseStart:
+			names = append(names, event.ToolName)
+		case llm.SEToolInputJSON:
+			arguments = append(arguments, event.Text)
+		}
+	}
+	wantNames := []string{"Skill", "traffic_search", "Bash"}
+	wantArguments := []string{`{"name":"openai-intent-cleanup"}`, `{"host":"www.runcrate.ai"}`, `{"command":"pwd"}`}
+	if !reflect.DeepEqual(names, wantNames) || !reflect.DeepEqual(arguments, wantArguments) {
+		t.Fatalf("tool names=%v arguments=%v, want %v / %v", names, arguments, wantNames, wantArguments)
+	}
+}
+
+func TestOpenAIResponsesCompletedBatchArgumentsSurviveToolInputGuard(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/responses" {
+			t.Errorf("request path=%q, want /responses", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `event: response.output_item.added
+data: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","call_id":"skill-1","name":"Skill","arguments":""}}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"name\":\"openai-intent-cleanup\"}"}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","call_id":"traffic-1","name":"traffic_search","arguments":""}}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","output_index":2,"delta":"{\"host\":\"www.runcrate.ai\"}"}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","output_index":3,"item":{"type":"function_call","call_id":"bash-1","name":"Bash","arguments":""}}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","output_index":3,"delta":"{\"command\":\"pwd\"}"}
+
+event: response.completed
+data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":10,"output_tokens":5,"input_tokens_details":{"cached_tokens":0}}}}
+
+`)
+	}))
+	defer server.Close()
+
+	provider, err := llm.NewProvider(llm.Config{Format: llm.FormatOpenAIResponses, BaseURL: server.URL, Model: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider = &toolInputGuardProvider{inner: provider}
+	request := llm.CompletionRequest{Tools: []llm.ToolSchema{
+		{Name: "Skill", InputSchema: map[string]any{"type": "object", "required": []any{"name"}}},
+		{Name: "traffic_search", InputSchema: map[string]any{"type": "object", "required": []any{"host"}}},
+		{Name: "Bash", InputSchema: map[string]any{"type": "object", "required": []any{"command"}}},
+	}}
+	var names, arguments []string
+	var stop string
+	for event, err := range provider.Stream(t.Context(), request) {
+		if err != nil {
+			t.Fatalf("Responses stream error: %v", err)
+		}
+		switch event.Type {
+		case llm.SEToolUseStart:
+			names = append(names, event.ToolName)
+		case llm.SEToolInputJSON:
+			arguments = append(arguments, event.Text)
+		case llm.SEMessageDelta:
+			stop = event.StopReason
+		}
+	}
+	wantNames := []string{"Skill", "traffic_search", "Bash"}
+	wantArguments := []string{`{"name":"openai-intent-cleanup"}`, `{"host":"www.runcrate.ai"}`, `{"command":"pwd"}`}
+	if !reflect.DeepEqual(names, wantNames) || !reflect.DeepEqual(arguments, wantArguments) || stop != "end_turn" {
+		t.Fatalf("tool names=%v arguments=%v stop=%q, want %v / %v / end_turn", names, arguments, stop, wantNames, wantArguments)
 	}
 }
 
