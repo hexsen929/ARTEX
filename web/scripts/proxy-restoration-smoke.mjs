@@ -106,6 +106,16 @@ await context.route("**/api/**", async (route) => {
       data = { ...poolResponse(), accepted: nodes.length, rejected: 0, added: nodes.length };
     }
   }
+  else if (method === "POST" && path === "/proxy-pool/check") {
+    const ids = input.node_ids ?? proxyConfig.nodes.map((node) => node.id);
+    if (!Array.isArray(ids) || ids.some((id) => !proxyConfig.nodes.some((node) => node.id === id))) {
+      status = 404; data = { error: "Synthetic proxy check references an unknown node" };
+    } else {
+      proxyStatus = { ...proxyStatus, health: ids.map((id) => ({ id, checked_at: now, healthy: true, delay_ms: 12, failures: 0 })) };
+      status = 202;
+      data = poolResponse();
+    }
+  }
   else if (method === "POST" && path === "/proxy-pool/control") {
     if (!proxyConfig.enabled) { status = 409; data = { error: "Synthetic disabled pool cannot run controls" }; }
     else if (input.action === "pin" && proxyConfig.nodes.some((node) => node.id === input.node_id && !node.disabled)) {
@@ -281,7 +291,9 @@ try {
   assert.equal(proxyStatus.enabled, true);
   assert.equal(proxyConfig.nodes.find((node) => node.id === nodeSOCKS.id).disabled, true);
   await advanced.locator("summary").click();
-  await clickResponse(page.getByTestId("proxy-pool-check"), "/proxy-pool/control");
+  await clickResponse(socks.getByTestId("proxy-pool-node-check"), "/proxy-pool/check", "POST", 202);
+  assert.deepEqual(changes("/proxy-pool/check").at(-1).input, { node_ids: [nodeSOCKS.id] }, "a disabled node can be tested by itself without checking its peers");
+  await clickResponse(page.getByTestId("proxy-pool-check-all"), "/proxy-pool/check", "POST", 202);
   await togglePool(false);
 
   const importedURL = new URL("socks5://imported-proxy.example:12080");
