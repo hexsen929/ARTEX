@@ -70,6 +70,10 @@ func (s *Server) registerProxyPoolRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/proxy-pool/subscriptions", s.proxyPoolSubscription)
 	mux.HandleFunc("POST /api/proxy-pool/subscriptions/{id}/refresh", s.proxyPoolSubscriptionRefresh)
 	mux.HandleFunc("DELETE /api/proxy-pool/subscriptions/{id}", s.proxyPoolSubscriptionDelete)
+	mux.HandleFunc("POST /api/proxy-pool/check", s.proxyPoolCheck)
+	mux.HandleFunc("POST /api/proxy-pool/nodes/{id}/check", s.proxyPoolNodeCheck)
+	mux.HandleFunc("GET /api/proxy-pool/nodes/{id}/credentials", s.proxyPoolNodeCredentials)
+	mux.HandleFunc("DELETE /api/proxy-pool/nodes", s.proxyPoolNodesDelete)
 	mux.HandleFunc("DELETE /api/proxy-pool/nodes/{id}", s.proxyPoolNodeDelete)
 	mux.HandleFunc("PUT /api/proxy-pool/nodes/{id}", s.proxyPoolNodeConfigure)
 	mux.HandleFunc("POST /api/proxy-pool/control", s.proxyPoolControl)
@@ -113,12 +117,16 @@ func (s *Server) proxyPoolNodeConfigure(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		Disabled *bool   `json:"disabled"`
 		Name     *string `json:"name"`
+		Username *string `json:"username"`
+		Password *string `json:"password"`
+		Cipher   *string `json:"cipher"`
+		UUID     *string `json:"uuid"`
 	}
 	if !proxyPoolDecode(w, r, &req) {
 		return
 	}
-	if req.Disabled == nil && req.Name == nil {
-		writeErr(w, 400, "node name or disabled state is required")
+	if req.Disabled == nil && req.Name == nil && req.Username == nil && req.Password == nil && req.Cipher == nil && req.UUID == nil {
+		writeErr(w, 400, "node update is required")
 		return
 	}
 	c := s.proxyPool.Config()
@@ -137,6 +145,18 @@ func (s *Server) proxyPoolNodeConfigure(w http.ResponseWriter, r *http.Request) 
 		if req.Name != nil {
 			c.Nodes[i].Name = strings.TrimSpace(*req.Name)
 		}
+		if req.Username != nil {
+			c.Nodes[i].Username = *req.Username
+		}
+		if req.Password != nil {
+			c.Nodes[i].Password = *req.Password
+		}
+		if req.Cipher != nil {
+			c.Nodes[i].Cipher = *req.Cipher
+		}
+		if req.UUID != nil {
+			c.Nodes[i].UUID = *req.UUID
+		}
 	}
 	if !found {
 		writeErr(w, 404, "proxy node not found")
@@ -147,6 +167,66 @@ func (s *Server) proxyPoolNodeConfigure(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, 200, proxyPoolResponse(s.proxyPool))
+}
+
+func (s *Server) proxyPoolNodeCredentials(w http.ResponseWriter, r *http.Request) {
+	if !s.requireProxyPool(w) {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	id := r.PathValue("id")
+	for _, n := range s.proxyPool.Config().Nodes {
+		if n.ID == id {
+			writeJSON(w, 200, map[string]string{"username": n.Username, "password": n.Password, "cipher": n.Cipher, "uuid": n.UUID})
+			return
+		}
+	}
+	writeErr(w, 404, "proxy node not found")
+}
+
+func (s *Server) proxyPoolNodeCheck(w http.ResponseWriter, r *http.Request) {
+	if !s.requireProxyPool(w) {
+		return
+	}
+	if err := s.proxyPool.StartChecks([]string{r.PathValue("id")}); err != nil {
+		code := 400
+		if err.Error() == "proxy node not found" {
+			code = 404
+		} else if strings.Contains(err.Error(), "already being checked") {
+			code = 409
+		}
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, 202, proxyPoolResponse(s.proxyPool))
+}
+
+func (s *Server) proxyPoolCheck(w http.ResponseWriter, r *http.Request) {
+	if !s.requireProxyPool(w) {
+		return
+	}
+	var req struct {
+		NodeIDs []string `json:"node_ids"`
+	}
+	if !proxyPoolDecode(w, r, &req) {
+		return
+	}
+	if len(req.NodeIDs) > proxypool.MaxNodes {
+		writeErr(w, 400, "too many proxy nodes to check")
+		return
+	}
+	if err := s.proxyPool.StartChecks(req.NodeIDs); err != nil {
+		code := 400
+		if err.Error() == "proxy node not found" {
+			code = 404
+		} else if strings.Contains(err.Error(), "already being checked") {
+			code = 409
+		}
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, 202, proxyPoolResponse(s.proxyPool))
 }
 
 func (s *Server) proxyPoolStatus(w http.ResponseWriter, r *http.Request) {
@@ -394,25 +474,61 @@ func (s *Server) proxyPoolSubscriptionDelete(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, 200, proxyPoolResponse(s.proxyPool))
 }
 func (s *Server) proxyPoolNodeDelete(w http.ResponseWriter, r *http.Request) {
+	s.proxyPoolDeleteNodes(w, r, []string{r.PathValue("id")})
+}
+
+func (s *Server) proxyPoolNodesDelete(w http.ResponseWriter, r *http.Request) {
+	if !s.requireProxyPool(w) {
+		return
+	}
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if !proxyPoolDecode(w, r, &req) {
+		return
+	}
+	if len(req.IDs) == 0 || len(req.IDs) > proxypool.MaxNodes {
+		writeErr(w, 400, "select between 1 and 1000 proxy nodes")
+		return
+	}
+	s.proxyPoolDeleteNodes(w, r, req.IDs)
+}
+
+func (s *Server) proxyPoolDeleteNodes(w http.ResponseWriter, r *http.Request, ids []string) {
 	if !s.requireProxyPool(w) {
 		return
 	}
 	c := s.proxyPool.Config()
-	found := false
-	next := []proxypool.Node{}
+	toDelete := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		toDelete[id] = true
+	}
+	found := make(map[string]bool, len(toDelete))
+	next := make([]proxypool.Node, 0, len(c.Nodes))
 	for _, n := range c.Nodes {
-		if n.ID == r.PathValue("id") {
-			found = true
+		if toDelete[n.ID] {
+			found[n.ID] = true
 		} else {
 			next = append(next, n)
 		}
 	}
-	if !found {
-		writeErr(w, 404, "node not found")
+	if len(found) != len(toDelete) {
+		writeErr(w, 404, "one or more proxy nodes were not found")
 		return
 	}
 	c.Nodes = next
-	if c.PinnedID == r.PathValue("id") {
+	if toDelete[c.PinnedID] {
+		c.PinnedID = ""
+	}
+	hasActiveNode := false
+	for _, node := range c.Nodes {
+		if !node.Disabled {
+			hasActiveNode = true
+			break
+		}
+	}
+	if c.Enabled && !hasActiveNode {
+		c.Enabled = false
 		c.PinnedID = ""
 	}
 	if err := s.proxyPool.Configure(r.Context(), c); err != nil {

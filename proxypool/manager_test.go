@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -243,6 +244,180 @@ func TestManagedPoolLifecyclePinRotateAndRollback(t *testing.T) {
 	if currentEndpoint != "" {
 		t.Fatal("disable did not restore the original egress callback")
 	}
+}
+
+func TestAsyncNodeChecksPublishResultsIncrementallyAndEnableFromFreshHealth(t *testing.T) {
+	fastFinished := make(chan struct{}, 2)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Proxy-Authorization")
+		if auth == "Basic "+base64.StdEncoding.EncodeToString([]byte("slow:secret")) {
+			<-r.Context().Done()
+			return
+		}
+		select {
+		case fastFinished <- struct{}{}:
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(proxyURL.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var endpoint string
+	m, err := New(context.Background(), t.TempDir(), func(raw string) error { endpoint = raw; return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	c := DefaultConfig()
+	c.HealthURL = "http://health.fixture.invalid/probe"
+	c.HealthTimeoutMS = 1200
+	c.Nodes = []Node{
+		{ID: "fast", Name: "fast", Type: "http", Server: "127.0.0.1", Port: port, Username: "fast", Password: "secret"},
+		{ID: "slow", Name: "slow", Type: "http", Server: "127.0.0.1", Port: port, Username: "slow", Password: "secret"},
+	}
+	if err = m.Configure(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if err = m.StartChecks(nil); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(started) > 500*time.Millisecond {
+		t.Fatal("asynchronous test-all waited for the node requests")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		snapshot := m.Snapshot()
+		byID := map[string]Health{}
+		for _, h := range snapshot.Health {
+			byID[h.ID] = h
+		}
+		if byID["fast"].Healthy && byID["slow"].Checking {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	snapshot := m.Snapshot()
+	byID := map[string]Health{}
+	for _, h := range snapshot.Health {
+		byID[h.ID] = h
+	}
+	if !byID["fast"].Healthy || !byID["slow"].Checking {
+		t.Fatalf("fast result was not visible while slow node was still checking: %+v", byID)
+	}
+	select {
+	case <-fastFinished:
+	default:
+		t.Fatal("fast proxy was not probed")
+	}
+
+	enabled := c
+	enabled.Enabled = true
+	started = time.Now()
+	if err = m.Configure(context.Background(), enabled); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(started) > 500*time.Millisecond {
+		t.Fatal("enabling waited for another slow node after one node had passed")
+	}
+	if snapshot = m.Snapshot(); snapshot.CurrentID != "fast" || !snapshot.Enabled || endpoint == "" {
+		t.Fatalf("the node that passed its test was not immediately selected: %+v endpoint=%q", snapshot, endpoint)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		m.mu.RLock()
+		probesActive := len(m.probeActive) > 0
+		m.mu.RUnlock()
+		if !probesActive {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	controlCheckDone := make(chan error, 1)
+	go func() { controlCheckDone <- m.Control(context.Background(), "check", "") }()
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		m.mu.RLock()
+		checking := m.checkCancel != nil
+		m.mu.RUnlock()
+		if checking {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	m.mu.RLock()
+	checking := m.checkCancel != nil
+	m.mu.RUnlock()
+	if !checking {
+		select {
+		case checkErr := <-controlCheckDone:
+			t.Fatalf("the synchronous health check ended before cancellation: %v; status=%+v", checkErr, m.Snapshot())
+		default:
+			t.Fatalf("the synchronous health check did not start; status=%+v", m.Snapshot())
+		}
+	}
+	started = time.Now()
+	if err = m.StartChecks([]string{"fast"}); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(started) > 500*time.Millisecond {
+		t.Fatal("starting one node test waited for the synchronous whole-pool check")
+	}
+	select {
+	case err = <-controlCheckDone:
+		if err == nil {
+			t.Fatal("the superseded whole-pool check unexpectedly completed normally")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("starting a node test did not cancel the blocking whole-pool check")
+	}
+}
+
+func TestLivePoolReconfigurationDoesNotWaitForStaleHealthChecks(t *testing.T) {
+	m, err := New(context.Background(), t.TempDir(), func(string) error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	c := syntheticConfig(t)
+	if err = m.Configure(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	for id, health := range m.health {
+		health.CheckedAt = time.Now().Add(-time.Hour)
+		m.health[id] = health
+	}
+	m.mu.Unlock()
+
+	updated := c
+	updated.Nodes = append([]Node{}, c.Nodes[1:]...)
+	started := time.Now()
+	if err = m.Configure(context.Background(), updated); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
+		t.Fatalf("removing a node waited for stale health checks: %s", elapsed)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		snapshot := m.Snapshot()
+		if snapshot.CurrentID == "second" && snapshot.State == "ready" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("remaining node did not become usable after its background check: %+v", m.Snapshot())
 }
 
 func TestPoolRestorationFailureAndExhaustionBlockDirectEgress(t *testing.T) {

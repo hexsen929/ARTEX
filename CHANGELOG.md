@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Unreleased
 
+- Check proxy nodes individually and publish each result as soon as it completes, so a passing node can enter service before slower checks finish. Reuse recent health results during pool updates to avoid repeating the whole check set after each deletion.
+- Add multi-select proxy-node deletion and explicit per-node credential reveal and editing, with cache prevention for revealed credentials.
 - Upgrade `golang.org/x/net` to v0.64.0 to fix GO-2026-7051 in IDNA handling used by egress host normalization.
 - Preserve valid OpenAI Responses tool arguments when `response.completed` ends with `end_turn` and no separate message-stop event follows.
 - Feed malformed tool arguments back through a safe tool error when empty input cannot perform an action, so the model can correct the call in the same run; keep unsafe fallbacks blocked.

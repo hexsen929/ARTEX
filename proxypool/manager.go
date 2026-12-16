@@ -15,6 +15,7 @@ type Health struct {
 	ID        string    `json:"id"`
 	CheckedAt time.Time `json:"checked_at,omitempty"`
 	Healthy   bool      `json:"healthy"`
+	Checking  bool      `json:"checking,omitempty"`
 	DelayMS   int       `json:"delay_ms"`
 	Failures  int       `json:"failures"`
 }
@@ -46,6 +47,13 @@ type Manager struct {
 	config       Config
 	process      *coreProcess
 	health       map[string]Health
+	probeJobs    map[uint64]context.CancelFunc
+	probeActive  map[string]bool
+	probeSlots   chan struct{}
+	runtimeSlots chan struct{}
+	checkCancel  context.CancelFunc
+	probeSeq     uint64
+	generation   uint64
 	current      string
 	selectedAt   time.Time
 	checkedAt    time.Time
@@ -66,7 +74,7 @@ func New(ctx context.Context, root string, apply func(string) error, store func(
 		return nil, errors.New("cannot create fail-closed proxy listener")
 	}
 	child, cancel := context.WithCancel(ctx)
-	m := &Manager{ctx: child, cancel: cancel, done: make(chan struct{}), root: root, config: DefaultConfig(), health: map[string]Health{}, apply: apply, store: store, denyEndpoint: "http://" + listener.Addr().String()}
+	m := &Manager{ctx: child, cancel: cancel, done: make(chan struct{}), root: root, config: DefaultConfig(), health: map[string]Health{}, probeJobs: map[uint64]context.CancelFunc{}, probeActive: map[string]bool{}, probeSlots: make(chan struct{}, 16), runtimeSlots: make(chan struct{}, 2), apply: apply, store: store, denyEndpoint: "http://" + listener.Addr().String()}
 	m.deny = &http.Server{ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 3 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Connection", "close")
 		http.Error(w, "OpenAI proxy pool unavailable; outbound request blocked", http.StatusServiceUnavailable)
@@ -162,6 +170,8 @@ func (m *Manager) Configure(ctx context.Context, c Config) error {
 	m.mu.RLock()
 	old := m.process
 	oldCfg := m.config
+	oldHealth := cloneHealth(m.health)
+	oldCurrent := m.current
 	closed := m.closed
 	m.mu.RUnlock()
 	if closed {
@@ -171,15 +181,35 @@ func (m *Manager) Configure(ctx context.Context, c Config) error {
 		return err
 	}
 	var candidate *coreProcess
-	checks := map[string]Health{}
+	checks := recentNodeHealth(oldCfg, c, oldHealth, time.Now())
 	selected := ""
+	asyncIDs := []string{}
 	if c.Enabled {
 		candidate, err = launchCore(m.ctx, m.root, c)
 		if err != nil {
 			return err
 		}
-		checks = checkNodes(ctx, candidate, c, checks)
-		selected = chooseNode(c, checks, "", false)
+		if oldCfg.Enabled && old != nil && old.alive() {
+			// Replacing a live pool must not wait for the slowest member. Reuse
+			// known-good results, fail closed if the current node was removed or
+			// is unhealthy, and probe the remaining nodes in the background.
+			selected = chooseNode(c, checks, oldCurrent, false)
+			for _, n := range c.Nodes {
+				if !n.Disabled && !checks[n.ID].Healthy {
+					asyncIDs = append(asyncIDs, n.ID)
+				}
+			}
+		} else if hasHealthyNode(c, checks) {
+			selected = chooseNode(c, checks, oldCurrent, false)
+			for _, n := range c.Nodes {
+				if !n.Disabled && !checks[n.ID].Healthy {
+					asyncIDs = append(asyncIDs, n.ID)
+				}
+			}
+		} else {
+			checks = checkNodes(ctx, candidate, c, checks)
+			selected = chooseNode(c, checks, oldCurrent, false)
+		}
 		if err = candidate.selectNode(ctx, selected); err != nil {
 			candidate.stop()
 			return err
@@ -215,6 +245,8 @@ func (m *Manager) Configure(ctx context.Context, c Config) error {
 		}
 	}
 	m.mu.Lock()
+	m.cancelProbeJobsLocked()
+	m.generation++
 	m.config = c
 	m.process = candidate
 	m.health = checks
@@ -226,7 +258,308 @@ func (m *Manager) Configure(ctx context.Context, c Config) error {
 	if old != nil {
 		old.stop()
 	}
+	if len(asyncIDs) > 0 {
+		_ = m.StartChecks(asyncIDs)
+	}
 	return nil
+}
+
+func cloneHealth(in map[string]Health) map[string]Health {
+	out := make(map[string]Health, len(in))
+	for id, h := range in {
+		out[id] = h
+	}
+	return out
+}
+
+func recentNodeHealth(oldConfig, nextConfig Config, health map[string]Health, now time.Time) map[string]Health {
+	previous := make(map[string]Node, len(oldConfig.Nodes))
+	for _, node := range oldConfig.Nodes {
+		previous[node.ID] = node
+	}
+	maxAge := 2 * time.Duration(nextConfig.HealthIntervalSeconds) * time.Second
+	if maxAge <= 0 {
+		maxAge = 2 * time.Minute
+	}
+	out := make(map[string]Health)
+	for _, node := range nextConfig.Nodes {
+		old, ok := previous[node.ID]
+		if !ok {
+			continue
+		}
+		old.Disabled, node.Disabled = false, false
+		if old != node {
+			continue
+		}
+		h, ok := health[node.ID]
+		if !ok || h.CheckedAt.IsZero() || now.Sub(h.CheckedAt) < 0 || now.Sub(h.CheckedAt) > maxAge {
+			continue
+		}
+		h.Checking = false
+		out[node.ID] = h
+	}
+	return out
+}
+
+func hasHealthyNode(c Config, health map[string]Health) bool {
+	for _, n := range c.Nodes {
+		if !n.Disabled && health[n.ID].Healthy {
+			if c.PinnedID == "" || c.PinnedID == n.ID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (m *Manager) cancelProbeJobsLocked() {
+	for id, cancel := range m.probeJobs {
+		cancel()
+		delete(m.probeJobs, id)
+	}
+	for id := range m.probeActive {
+		h := m.health[id]
+		h.Checking = false
+		m.health[id] = h
+		delete(m.probeActive, id)
+	}
+}
+
+// StartChecks marks the requested nodes as testing and returns without waiting
+// for network timeouts. Results are committed one node at a time, so callers
+// can poll Snapshot and use a successful node while slower nodes are still
+// being checked.
+func (m *Manager) StartChecks(ids []string) error {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return errors.New("proxy pool is closed")
+	}
+	c := m.config
+	nodesByID := make(map[string]Node, len(c.Nodes))
+	for _, n := range c.Nodes {
+		nodesByID[n.ID] = n
+	}
+	if len(ids) == 0 {
+		ids = make([]string, 0, len(c.Nodes))
+		for _, n := range c.Nodes {
+			ids = append(ids, n.ID)
+		}
+	}
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if _, ok := nodesByID[id]; !ok {
+			m.mu.Unlock()
+			return errors.New("proxy node not found")
+		}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		m.mu.Unlock()
+		return errors.New("no proxy nodes to check")
+	}
+	nodes := make([]Node, 0, len(unique))
+	for _, id := range unique {
+		if m.probeActive[id] {
+			continue
+		}
+		n := nodesByID[id]
+		nodes = append(nodes, n)
+		m.probeActive[id] = true
+		h := m.health[id]
+		h.ID = id
+		h.Checking = true
+		m.health[id] = h
+	}
+	if len(nodes) == 0 {
+		m.mu.Unlock()
+		return errors.New("proxy nodes are already being checked")
+	}
+	if m.checkCancel != nil {
+		m.checkCancel()
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.probeSeq++
+	jobID := m.probeSeq
+	m.probeJobs[jobID] = cancel
+	generation := m.generation
+	process := m.process
+	active := c.Enabled && process != nil && process.alive()
+	m.mu.Unlock()
+
+	go m.runProbeBatch(ctx, jobID, generation, c, process, active, nodes)
+	return nil
+}
+
+func (m *Manager) runProbeBatch(ctx context.Context, jobID, generation uint64, c Config, live *coreProcess, useLive bool, nodes []Node) {
+	defer func() {
+		m.mu.Lock()
+		delete(m.probeJobs, jobID)
+		m.mu.Unlock()
+	}()
+
+	liveNodes := make([]Node, 0, len(nodes))
+	temporaryNodes := make([]Node, 0, len(nodes))
+	for _, n := range nodes {
+		if useLive && !n.Disabled {
+			liveNodes = append(liveNodes, n)
+		} else {
+			temporaryNodes = append(temporaryNodes, n)
+		}
+	}
+	var temporary *coreProcess
+	var temporaryErr error
+	if len(temporaryNodes) > 0 {
+		select {
+		case m.runtimeSlots <- struct{}{}:
+			defer func() { <-m.runtimeSlots }()
+		case <-ctx.Done():
+			return
+		}
+		probeConfig := c
+		probeConfig.Enabled = true
+		probeConfig.Auto = false
+		probeConfig.PinnedID = ""
+		probeConfig.Nodes = append([]Node{}, temporaryNodes...)
+		for i := range probeConfig.Nodes {
+			probeConfig.Nodes[i].Disabled = false
+		}
+		temporary, temporaryErr = launchCore(ctx, m.root, probeConfig)
+		if temporaryErr == nil {
+			defer temporary.stop()
+		}
+	}
+
+	var wg sync.WaitGroup
+	check := func(n Node, process *coreProcess) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case m.probeSlots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-m.probeSlots }()
+			if process == nil {
+				m.finishProbe(generation, n, 0, temporaryErr, nil)
+				return
+			}
+			probeCtx, cancel := context.WithTimeout(ctx, time.Duration(c.HealthTimeoutMS+500)*time.Millisecond)
+			defer cancel()
+			delay, err := process.delay(probeCtx, n, c)
+			m.finishProbe(generation, n, delay, err, liveIf(useLive, live, process))
+		}()
+	}
+	for _, n := range liveNodes {
+		check(n, live)
+	}
+	for _, n := range temporaryNodes {
+		check(n, temporary)
+	}
+	wg.Wait()
+}
+
+func liveIf(useLive bool, live, checked *coreProcess) *coreProcess {
+	if useLive && live == checked {
+		return live
+	}
+	return nil
+}
+
+func (m *Manager) finishProbe(generation uint64, node Node, delay int, probeErr error, checkedLive *coreProcess) {
+	m.mu.Lock()
+	if generation != m.generation || !m.probeActive[node.ID] || m.closed {
+		m.mu.Unlock()
+		return
+	}
+	h := m.health[node.ID]
+	h.ID = node.ID
+	h.Checking = false
+	h.CheckedAt = time.Now()
+	h.DelayMS = delay
+	h.Healthy = probeErr == nil
+	if probeErr != nil {
+		h.Failures++
+	} else {
+		h.Failures = 0
+	}
+	m.health[node.ID] = h
+	delete(m.probeActive, node.ID)
+	c := m.config
+	p := m.process
+	current := m.current
+	canSelect := checkedLive != nil && checkedLive == p && c.Enabled && p.alive()
+	checks := cloneHealth(m.health)
+	m.mu.Unlock()
+
+	if !canSelect {
+		return
+	}
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	m.mu.RLock()
+	if generation != m.generation || m.process != p || m.closed || !m.config.Enabled {
+		m.mu.RUnlock()
+		return
+	}
+	c = m.config
+	current = m.current
+	checks = cloneHealth(m.health)
+	m.mu.RUnlock()
+	next := current
+	if c.PinnedID != "" {
+		pinnedHealth := checks[c.PinnedID]
+		if pinnedHealth.Healthy {
+			next = c.PinnedID
+		} else if current == c.PinnedID {
+			next = ""
+		}
+	} else if current == "" {
+		next = chooseNode(c, checks, current, false)
+	} else if !checks[current].Healthy && c.Exhaustion == "fail_closed" {
+		if c.Auto {
+			next = chooseNode(c, checks, current, false)
+		} else {
+			next = ""
+		}
+	}
+	if next == current {
+		return
+	}
+	applyCtx, cancel := context.WithTimeout(m.ctx, 3*time.Second)
+	defer cancel()
+	if err := p.selectNode(applyCtx, next); err != nil {
+		_ = m.apply(m.denyEndpoint)
+		m.mu.Lock()
+		if m.process == p && m.generation == generation {
+			m.current = ""
+			m.lastError = "proxy selection failed; outbound traffic is blocked"
+		}
+		m.mu.Unlock()
+		return
+	}
+	if err := m.apply(m.selectedEndpoint(p, c)); err != nil {
+		_ = p.selectNode(applyCtx, current)
+		m.mu.Lock()
+		if m.process == p && m.generation == generation {
+			m.lastError = "cannot apply proxy-pool egress"
+		}
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Lock()
+	if m.process == p && m.generation == generation {
+		m.current = next
+		m.lastError = ""
+		m.selectedAt = time.Now()
+	}
+	m.mu.Unlock()
 }
 
 func checkNodes(ctx context.Context, p *coreProcess, c Config, previous map[string]Health) map[string]Health {
@@ -296,7 +629,11 @@ func chooseNode(c Config, health map[string]Health, current string, rotate bool)
 	}
 	if len(ids) == 0 {
 		if c.Exhaustion == "keep_last" {
-			return current
+			for _, n := range c.Nodes {
+				if n.ID == current && !n.Disabled {
+					return current
+				}
+			}
 		}
 		return ""
 	}
@@ -323,7 +660,7 @@ func (m *Manager) checkLocked(ctx context.Context, rotate bool) error {
 	c := m.config
 	p := m.process
 	old := m.current
-	previous := m.health
+	previous := cloneHealth(m.health)
 	m.mu.RUnlock()
 	if !c.Enabled {
 		return errors.New("proxy pool is disabled")
@@ -338,7 +675,19 @@ func (m *Manager) checkLocked(ctx context.Context, rotate bool) error {
 		m.mu.Unlock()
 		return errors.New("proxy runtime is unavailable")
 	}
-	checks := checkNodes(ctx, p, c, previous)
+	checkCtx, cancelCheck := context.WithCancel(ctx)
+	m.mu.Lock()
+	m.checkCancel = cancelCheck
+	m.mu.Unlock()
+	checks := checkNodes(checkCtx, p, c, previous)
+	checkErr := checkCtx.Err()
+	cancelCheck()
+	m.mu.Lock()
+	m.checkCancel = nil
+	m.mu.Unlock()
+	if checkErr != nil {
+		return checkErr
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -467,6 +816,11 @@ func (m *Manager) loop() {
 		case <-m.ctx.Done():
 			m.opMu.Lock()
 			m.mu.Lock()
+			m.cancelProbeJobsLocked()
+			if m.checkCancel != nil {
+				m.checkCancel()
+				m.checkCancel = nil
+			}
 			p := m.process
 			m.process = nil
 			m.closed = true
@@ -484,7 +838,7 @@ func (m *Manager) loop() {
 			selected := m.selectedAt
 			p := m.process
 			m.mu.RUnlock()
-			if !c.Enabled {
+			if !c.Enabled || m.hasActiveProbes() {
 				continue
 			}
 			if p != nil && !p.alive() {
@@ -512,6 +866,12 @@ func (m *Manager) loop() {
 			m.opMu.Unlock()
 		}
 	}
+}
+
+func (m *Manager) hasActiveProbes() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return len(m.probeActive) > 0
 }
 
 func (m *Manager) Close() { m.cancel(); <-m.done }
