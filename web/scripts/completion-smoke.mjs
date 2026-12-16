@@ -169,6 +169,7 @@ await context.route("**/api/**", async (route) => {
   else if (path === "/kb/sync") data = { ...importReport, dry_run: input.dry_run };
   else if (path === "/proxy-pool") data = { config: proxyConfig, status: proxyStatus };
   else if (path === "/proxy-pool/config" && method === "PUT") { proxyConfig = { ...proxyConfig, ...input }; proxyStatus = { ...proxyStatus, requested_enabled: proxyConfig.enabled, enabled: proxyConfig.enabled, auto: proxyConfig.auto, state: proxyConfig.enabled ? "ready" : "disabled", current_id: proxyConfig.enabled ? "fixture-a" : "" }; data = { config: proxyConfig, status: proxyStatus }; }
+  else if (path === "/proxy-pool/check" && method === "POST") { proxyStatus = { ...proxyStatus, checked_at: now.toISOString(), health: input.node_ids.map((id) => ({ id, checked_at: now.toISOString(), healthy: true, delay_ms: 12, failures: 0 })) }; status = 202; data = { config: proxyConfig, status: proxyStatus }; }
   else if (path === "/proxy-pool/control") {
     if (input.action === "rotate") proxyStatus = { ...proxyStatus, current_id: "fixture-b" };
     if (input.action === "pin") proxyStatus = { ...proxyStatus, current_id: input.node_id, pinned_id: input.node_id };
@@ -399,7 +400,7 @@ try {
   assert.equal(changes("/proxy-pool/config").length, 2);
   assert.equal(Object.hasOwn(changes("/proxy-pool/config")[1].input, "enabled"), false, "saving advanced configuration does not change pool enablement");
   assert.equal(changes("/proxy-pool/config")[1].input.auto, true);
-  await clickResponse(page.getByTestId("proxy-pool-check"), "/proxy-pool/control");
+  await clickResponse(page.getByTestId("proxy-pool-check-all"), "/proxy-pool/check", "POST", 202);
   const nodeA = page.getByTestId("proxy-pool-node").filter({ hasText: "Synthetic node A" });
   await clickResponse(nodeA.getByRole("button", { name: "Pin proxy node", exact: true }), "/proxy-pool/control");
   await nodeA.getByRole("button", { name: "Unpin proxy node", exact: true }).waitFor();
