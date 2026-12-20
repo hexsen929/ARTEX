@@ -674,12 +674,14 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	// switch through the API applies from the next turn.
 	gate := c.TargetGate
 	noiseLevel := 0
+	var recordTargetSignal func(context.Context, string, int)
 	if taskID := agent.RunInfoFrom(ctx).TaskID; taskID > 0 {
 		if task, ok := s.m.Task(strconv.FormatInt(taskID, 10)); ok {
 			noiseLevel = task.NoiseLevel()
+			recordTargetSignal = task.targetRiskSignal
 		}
 	}
-	gctx := intercept.WithTargetScope(ctx, intercept.TargetScope{ConversationID: c.ID, NoiseLevel: noiseLevel, Enabled: func() bool { return gate },
+	gctx := intercept.WithTargetScope(ctx, intercept.TargetScope{ConversationID: c.ID, NoiseLevel: noiseLevel, RecordTargetSignal: recordTargetSignal, Enabled: func() bool { return gate },
 		WaitBound: intercept.DefaultTargetWaitBound, Interceptor: s.m.interceptor})
 	// On a manual stop ctx is cancelled; Chat already emits a clean "stopped by the user"
 	// step, so skip the raw-error entry — only surface genuine failures.

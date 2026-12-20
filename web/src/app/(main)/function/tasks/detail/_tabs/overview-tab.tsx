@@ -41,6 +41,7 @@ import type {
   TaskConstraint,
   TaskGoal,
   TaskNode,
+  TargetRisk,
   TaskScopeRow,
 } from "@/lib/types";
 import { setVisibleInterval } from "@/lib/polling";
@@ -137,6 +138,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   const [editVuln, setEditVuln] = React.useState("");
   // Constraint management: constraint list + add form + inline edit state.
   const [constraints, setConstraints] = React.useState<TaskConstraint[]>([]);
+  const [targetRisks, setTargetRisks] = React.useState<TargetRisk[]>([]);
   const [conText, setConText] = React.useState("");
   const [conKind, setConKind] = React.useState<TaskConstraint["kind"]>("deny");
   const [conBusy, setConBusy] = React.useState(false);
@@ -160,6 +162,15 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       setScope(resp.scope);
     } catch {
       // Ignore: without an asset store the endpoint 503s and the scope card stays empty
+    }
+  }, [taskId]);
+
+  const loadTargetRisks = React.useCallback(async () => {
+    try {
+      const resp = await api.taskTargetRisks(taskId);
+      setTargetRisks(resp.risks ?? []);
+    } catch {
+      // The host profile is advisory. Keep the last snapshot during transient failures.
     }
   }, [taskId]);
 
@@ -397,11 +408,13 @@ export function OverviewTab({ taskId }: { taskId: string }) {
 
     void load();
     void loadScope();
+    void loadTargetRisks();
     void loadTokens();
     void loadGoals();
     void loadConstraints();
     const stopPolling = setVisibleInterval(() => {
       void load();
+      void loadTargetRisks();
       void loadTokens();
       void loadGoals();
       void loadConstraints();
@@ -410,7 +423,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       cancelled = true;
       stopPolling();
     };
-  }, [taskId, loadScope, loadTokens, loadGoals, loadConstraints]);
+  }, [taskId, loadScope, loadTargetRisks, loadTokens, loadGoals, loadConstraints]);
 
   const running = intents.filter((i) => i.state === "running");
   const open = intents.filter((i) => i.state === "open");
@@ -432,6 +445,35 @@ export function OverviewTab({ taskId }: { taskId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ShieldAlertIcon className="size-4 text-amber-500" /> {t("Target risk profile")}
+          </CardTitle>
+          <CardDescription>{t("HTTP 403 and 429 responses raise the host risk estimate. Repeated ordinary responses lower it slowly.")}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {targetRisks.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t("No target risk signals recorded yet")}</p>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {targetRisks.map((risk) => (
+                <div key={risk.id} className="min-w-0 rounded-md border p-3">
+                  <div className="truncate font-mono text-sm" title={risk.host}>{risk.host}</div>
+                  <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
+                    <div><span className="block text-muted-foreground">{t("Response risk")}</span><strong>{risk.response_level}/5</strong></div>
+                    <div><span className="block text-muted-foreground">{t("Business impact")}</span><strong>{risk.business_impact}/5</strong></div>
+                    <div><span className="block text-muted-foreground">{t("Discovery risk")}</span><strong>{risk.discovery_risk}/100</strong></div>
+                  </div>
+                  <p className="mt-2 text-xs text-muted-foreground" title={risk.signals}>
+                    {t("{count} response signals", { count: risk.signal_count })}{risk.signals ? ` · ${risk.signals}` : ""}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
       {/* Original task description and goal (as filled in at creation), pinned at the top for reference. */}
       <Card>
         <CardHeader>

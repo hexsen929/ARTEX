@@ -615,6 +615,7 @@ export const api = {
       gaps?: { kind: string; surface?: string; risk_area: string }[];
       completeness?: { complete: boolean; state: string; caveat: string };
     }>(`/tasks/${id}/coverage`),
+  taskTargetRisks: (id: string) => get<{ risks: import("@/lib/types").TargetRisk[] }>(`/tasks/${id}/target-risk`),
   // Asset coverage graph: every in-scope asset + root-domain/company nodes used for connection, with tested/in_scope.
   taskCoverageGraph: (id: string) => get<CoverageGraphData>(`/tasks/${id}/coverage-graph`),
   // Global llm_usage aggregate (the dashboard's new token view): totals per profile + daily buckets.

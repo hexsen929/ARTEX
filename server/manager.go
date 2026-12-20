@@ -66,19 +66,21 @@ type Task struct {
 	CompanyIDs        []int64 `json:"company_ids,omitempty"`
 	Status            string  `json:"status"` // persisted lifecycle status (done/failed/timeout are terminal; empty/other is derived from runtime state)
 	// Task-level timeout (see docs/task-timeout-and-settle-design.md). DeadlineAt/FirstRunAt are unix seconds, 0 = unset/not yet run.
-	TimeoutSeconds       int  `json:"timeout_seconds"`
-	PlanHeartbeatSeconds int  `json:"plan_heartbeat_seconds"` // planner heartbeat trigger interval (seconds)
-	PlanQuietMode        bool `json:"plan_quiet_mode"`        // planner quiet-mode switch (#86), editable mid-run
-	CoverageEnabled      bool `json:"coverage_enabled"`       // asset coverage feature switch (fixed at creation, on by default)
-	noiseLevel           atomic.Int32
-	FirstRunAt           int64                  `json:"first_run_at,omitempty"`
-	DeadlineAt           int64                  `json:"deadline_at,omitempty"`
-	Store                *pgdb.ExplorationStore `json:"-"`
-	Guard                *guard.Guard           `json:"-"`
-	TargetGuard          *guard.Guard           `json:"-"` // planner and main-agent hooks: target gate only
-	notify               chan struct{}
-	lifecycleMu          sync.RWMutex
-	llmMu                sync.RWMutex
+	TimeoutSeconds          int  `json:"timeout_seconds"`
+	PlanHeartbeatSeconds    int  `json:"plan_heartbeat_seconds"` // planner heartbeat trigger interval (seconds)
+	PlanQuietMode           bool `json:"plan_quiet_mode"`        // planner quiet-mode switch (#86), editable mid-run
+	CoverageEnabled         bool `json:"coverage_enabled"`       // asset coverage feature switch (fixed at creation, on by default)
+	noiseLevel              atomic.Int32
+	targetRiskSignal        func(context.Context, string, int)
+	targetRiskSuccessCounts sync.Map               // normalized host -> *atomic.Uint64
+	FirstRunAt              int64                  `json:"first_run_at,omitempty"`
+	DeadlineAt              int64                  `json:"deadline_at,omitempty"`
+	Store                   *pgdb.ExplorationStore `json:"-"`
+	Guard                   *guard.Guard           `json:"-"`
+	TargetGuard             *guard.Guard           `json:"-"` // planner and main-agent hooks: target gate only
+	notify                  chan struct{}
+	lifecycleMu             sync.RWMutex
+	llmMu                   sync.RWMutex
 	// targetGate is the task's opt-in to the approval gate for asset targets.
 	// Atomic: it is switched through the API while tool calls read it.
 	targetGate  atomic.Bool
@@ -1135,6 +1137,22 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 func (m *Manager) taskFromPG(pt *pgdb.Task) *Task {
 	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
 	t.assessmentIdentity = m.taskUserAgents[t.ID]
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	t.targetRiskSignal = func(ctx context.Context, host string, status int) {
+		if status >= 200 && status < 400 {
+			key := strings.ToLower(strings.TrimSpace(host))
+			counterValue, _ := t.targetRiskSuccessCounts.LoadOrStore(key, &atomic.Uint64{})
+			if counterValue.(*atomic.Uint64).Add(1)%10 != 0 {
+				return
+			}
+		}
+		changed, err := m.pg.RecordTargetRiskResponse(ctx, taskID, host, status)
+		if err != nil {
+			log.Printf("[risk] failed to update task target profile: task=%d status=%d err=%v", taskID, status, err)
+		} else if changed && (status == 403 || status == 429) {
+			log.Printf("[risk] task target profile raised: task=%d host=%s status=%d", taskID, host, status)
+		}
+	}
 	m.configureTaskProtection(t)
 	return t
 }
@@ -1152,7 +1170,7 @@ func (t *Task) NoiseLevel() int {
 // API takes effect on the next tool call.
 func (t *Task) targetScope(wait time.Duration) intercept.TargetScope {
 	return intercept.TargetScope{
-		TaskID: t.ID, NoiseLevel: t.NoiseLevel(), Enabled: t.targetGate.Load, WaitBound: wait, Interceptor: t.interceptor,
+		TaskID: t.ID, NoiseLevel: t.NoiseLevel(), RecordTargetSignal: t.targetRiskSignal, Enabled: t.targetGate.Load, WaitBound: wait, Interceptor: t.interceptor,
 		AssessmentIdentity: t.assessmentIdentity,
 	}
 }

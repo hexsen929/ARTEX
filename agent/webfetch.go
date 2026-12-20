@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"regexp"
+	"strconv"
 
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/hexsen929/openai/egress"
 	"github.com/hexsen929/openai/intercept"
 )
+
+var webFetchStatusPrefix = regexp.MustCompile(`^\[(\d{3})\s`)
 
 // withWebFetch returns tools plus the WebFetch tool of an agent session. Every
 // agent kind builds WebFetch here, one tool per run, so that its configuration
@@ -61,6 +65,16 @@ func (f governedFetch) Call(ctx context.Context, input json.RawMessage, tc *acto
 		governor = egress.ForTaskNoiseLevel(scope.NoiseLevel)
 	}
 	return egress.Do(governor, ctx, u, func() (actool.Result, error) {
-		return f.CoreTool.Call(ctx, input, tc)
+		result, err := f.CoreTool.Call(ctx, input, tc)
+		if err == nil {
+			if scope, ok := intercept.TargetScopeFromContext(ctx); ok && scope.RecordTargetSignal != nil {
+				if match := webFetchStatusPrefix.FindStringSubmatch(result.Flatten()); len(match) == 2 {
+					if status, parseErr := strconv.Atoi(match[1]); parseErr == nil {
+						scope.RecordTargetSignal(ctx, u.Hostname(), status)
+					}
+				}
+			}
+		}
+		return result, err
 	})
 }

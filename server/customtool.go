@@ -619,6 +619,9 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	defer resp.Body.Close()
 	intercept.RecordStatefulReadOnly(ctx, key, nil, rawURL, method)
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if scope, ok := intercept.TargetScopeFromContext(ctx); ok && scope.RecordTargetSignal != nil {
+		scope.RecordTargetSignal(ctx, req.URL.Hostname(), resp.StatusCode)
+	}
 	out := map[string]any{"status": resp.StatusCode, "body": string(respBody)}
 	b, _ := json.Marshal(out)
 	return actool.Text(actool.Capture(tc, string(b))), nil

@@ -356,6 +356,19 @@ export interface WorkspaceFile {
 }
 
 // One row of a task's test scope (coverage denominator; coverage scope, not enforced).
+export interface TargetRisk {
+  id: number;
+  task_id: number;
+  host: string;
+  response_level: number;
+  business_impact: number;
+  discovery_risk: number;
+  signals: string;
+  signal_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface TaskScopeRow {
   id: number;
   task_id: number;

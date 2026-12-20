@@ -1,0 +1,84 @@
+package db
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type TargetRisk struct {
+	ID             int64     `json:"id"`
+	TaskID         int64     `json:"task_id"`
+	Host           string    `json:"host"`
+	ResponseLevel  int       `json:"response_level"`
+	BusinessImpact int       `json:"business_impact"`
+	DiscoveryRisk  int       `json:"discovery_risk"`
+	Signals        string    `json:"signals"`
+	SignalCount    int       `json:"signal_count"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+func normalizeRiskHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if u, err := url.Parse(raw); err == nil && u.Hostname() != "" {
+		raw = u.Hostname()
+	} else if host, _, err := net.SplitHostPort(raw); err == nil {
+		raw = host
+	}
+	raw = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
+	return raw
+}
+
+// RecordTargetRiskResponse adjusts a task's host profile only for a clear
+// defense signal or an ordinary successful response. Other statuses remain
+// available to the caller and do not change the risk estimate.
+func (d *DB) RecordTargetRiskResponse(ctx context.Context, taskID int64, rawHost string, status int) (bool, error) {
+	host := normalizeRiskHost(rawHost)
+	if taskID <= 0 || host == "" || len(host) > 253 {
+		return false, errors.New("task id and a valid target host are required")
+	}
+	if status != 403 && status != 429 && (status < 200 || status >= 400) {
+		return false, nil
+	}
+	signal := "HTTP " + strconv.Itoa(status)
+	_, err := d.ExecContext(ctx, `INSERT INTO target_risk(task_id,host,response_level,business_impact,discovery_risk,signals,signal_count)
+VALUES ($1,$2,CASE WHEN $3 IN (403,429) THEN 4 ELSE 3 END,3,CASE WHEN $3 IN (403,429) THEN 40 ELSE 20 END,$4,1)
+ON CONFLICT(task_id,host) DO UPDATE SET
+ response_level=CASE
+   WHEN $3 IN (403,429) THEN LEAST(5,target_risk.response_level+1)
+   WHEN target_risk.signal_count % 10 = 9 THEN GREATEST(1,target_risk.response_level-1)
+   ELSE target_risk.response_level
+ END,
+ discovery_risk=CASE
+   WHEN $3 IN (403,429) THEN LEAST(100,target_risk.discovery_risk+20)
+   WHEN target_risk.signal_count % 10 = 9 THEN GREATEST(0,target_risk.discovery_risk-5)
+   ELSE target_risk.discovery_risk
+ END,
+ signals=right(concat_ws(', ',NULLIF(target_risk.signals,''),$4),512),
+ signal_count=target_risk.signal_count+1,
+ updated_at=now()`, taskID, host, status, signal)
+	return err == nil, err
+}
+
+func (d *DB) ListTaskTargetRisks(ctx context.Context, taskID int64) ([]TargetRisk, error) {
+	rows, err := d.QueryContext(ctx, `SELECT id,task_id,host,response_level,business_impact,discovery_risk,signals,signal_count,created_at,updated_at
+FROM target_risk WHERE task_id=$1 ORDER BY discovery_risk DESC,response_level DESC,host`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TargetRisk{}
+	for rows.Next() {
+		var risk TargetRisk
+		if err := rows.Scan(&risk.ID, &risk.TaskID, &risk.Host, &risk.ResponseLevel, &risk.BusinessImpact, &risk.DiscoveryRisk, &risk.Signals, &risk.SignalCount, &risk.CreatedAt, &risk.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, risk)
+	}
+	return out, rows.Err()
+}
