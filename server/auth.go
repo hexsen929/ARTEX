@@ -22,6 +22,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/hexsen929/openai/config"
+	"github.com/hexsen929/openai/notify"
 )
 
 const (
@@ -706,6 +707,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 	if err != nil {
 		writeErr(w, 500, "token generation failed")
 		return
+	}
+	if s.m != nil && s.m.pg != nil {
+		_, notifyErr := s.m.pg.AddNotificationEvent(r.Context(), notify.EventLogin, 0, notify.Snapshot{
+			Kind:    notify.EventLogin,
+			Name:    notify.Item{Kind: notify.EventLogin}.Title(),
+			Summary: "Sign-in accepted from " + ip,
+		})
+		if notifyErr != nil {
+			log.Printf("[notify] successful login event could not be queued: %v", notifyErr)
+		}
 	}
 	writeJSON(w, 200, map[string]any{"token": tok})
 }

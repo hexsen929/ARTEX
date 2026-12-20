@@ -144,6 +144,7 @@ export function FilterSummary({ filter }: { filter: NotificationFilter }) {
   if (filter.on_finding_created === false) parts.push(t("New findings disabled"));
   if (filter.on_task_completed) parts.push(t("Task completion summary"));
   if (filter.on_goal_met) parts.push(t("Each proven goal achieved"));
+  if (filter.on_login) parts.push(t("Successful login"));
   if (filter.min_severity) {
     parts.push(SEVERITY_OPTIONS.find((o) => o.value === filter.min_severity)?.label ?? filter.min_severity);
   }

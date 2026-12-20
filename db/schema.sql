@@ -1484,7 +1484,7 @@ CREATE TRIGGER trg_notification_channels_upd BEFORE UPDATE ON notification_chann
 -- Events do not cascade-delete when the finding is deleted: consistent with the findings table's "survives task deletion" semantics.
 CREATE TABLE IF NOT EXISTS notification_events (
     id         BIGSERIAL PRIMARY KEY,
-    -- finding_created | finding_status_changed
+    -- finding, task, goal, or login event kind
     kind       TEXT NOT NULL,
     finding_id BIGINT NOT NULL,
     snapshot   JSONB NOT NULL,

@@ -131,6 +131,7 @@ export default function NotifyPage() {
       onFindingCreated: f.on_finding_created ?? true,
       onTaskCompleted: f.on_task_completed ?? false,
       onGoalMet: f.on_goal_met ?? false,
+      onLogin: f.on_login ?? false,
     });
     setOpen(true);
   }
@@ -191,6 +192,7 @@ export default function NotifyPage() {
       on_finding_created: form.onFindingCreated,
       on_task_completed: form.onTaskCompleted,
       on_goal_met: form.onGoalMet,
+      on_login: form.onLogin,
     };
   }
 
@@ -602,6 +604,10 @@ export default function NotifyPage() {
                     <label className="flex items-center justify-between gap-3 text-sm">
                       {t("Each proven goal achieved")}
                       <Switch checked={form.onGoalMet} onCheckedChange={(v) => setF({ onGoalMet: v })} aria-label={t("Each proven goal achieved")} />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 text-sm">
+                      {t("Successful login")}
+                      <Switch checked={form.onLogin} onCheckedChange={(v) => setF({ onLogin: v })} aria-label={t("Successful login")} />
                     </label>
                     <p className="text-muted-foreground text-xs">{t("Task and goal messages include references and counts only. Severity and vulnerability type rules apply to findings; task and asset restrictions apply to every event.")}</p>
                   </div>

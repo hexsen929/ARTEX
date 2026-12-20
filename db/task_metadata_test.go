@@ -68,6 +68,36 @@ func TestTaskPinOrderingAndRename(t *testing.T) {
 	}
 }
 
+func TestTaskNoiseLevelCreateReadAndPatch(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	defer d.Close()
+
+	name := fmt.Sprintf("task-noise-level-%d", time.Now().UnixNano())
+	task, err := d.CreateTaskWithOptions(name, "goal", TaskCreateOptions{ExtNoiseLevel: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.DeleteTask(task.ID) }()
+	if task.ExtNoiseLevel != 2 {
+		t.Fatalf("created ext_noise_level = %d, want 2", task.ExtNoiseLevel)
+	}
+	loaded, err := d.GetTask(task.ID)
+	if err != nil || loaded == nil || loaded.ExtNoiseLevel != 2 {
+		t.Fatalf("loaded task = %+v, err=%v", loaded, err)
+	}
+	next := 3
+	updated, err := d.UpdateTask(task.ID, TaskPatch{ExtNoiseLevel: &next})
+	if err != nil || updated == nil || updated.ExtNoiseLevel != 3 {
+		t.Fatalf("updated task = %+v, err=%v", updated, err)
+	}
+	if _, err := d.CreateTaskWithOptions(name+"-invalid", "goal", TaskCreateOptions{ExtNoiseLevel: 4}); err == nil {
+		t.Fatal("out-of-range task noise level was accepted")
+	}
+}
+
 func TestDeleteConversationsReturnsExistingIDs(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {

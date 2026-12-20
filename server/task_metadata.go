@@ -29,6 +29,7 @@ func (s *Server) updateTaskMetadata(w http.ResponseWriter, r *http.Request) {
 		Pinned        *bool   `json:"pinned"`
 		PlanQuietMode *bool   `json:"plan_quiet_mode"`
 		TargetGate    *bool   `json:"target_gate"`
+		ExtNoiseLevel *int    `json:"ext_noise_level"`
 	}
 	if err := decode(w, r, &request); err != nil {
 		var tooLarge *http.MaxBytesError
@@ -39,8 +40,12 @@ func (s *Server) updateTaskMetadata(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if request.Name == nil && request.Pinned == nil && request.PlanQuietMode == nil && request.TargetGate == nil {
-		writeErr(w, http.StatusBadRequest, "at least one of name, pinned, plan_quiet_mode or target_gate must be provided")
+	if request.Name == nil && request.Pinned == nil && request.PlanQuietMode == nil && request.TargetGate == nil && request.ExtNoiseLevel == nil {
+		writeErr(w, http.StatusBadRequest, "at least one task metadata field must be provided")
+		return
+	}
+	if request.ExtNoiseLevel != nil && (*request.ExtNoiseLevel < 0 || *request.ExtNoiseLevel > 3) {
+		writeErr(w, http.StatusBadRequest, "ext_noise_level must be between 0 and 3")
 		return
 	}
 	if request.Name != nil {
@@ -55,7 +60,7 @@ func (s *Server) updateTaskMetadata(w http.ResponseWriter, r *http.Request) {
 		}
 		request.Name = &name
 	}
-	task, err := s.m.UpdateTaskMetadata(taskID, db.TaskPatch{Name: request.Name, Pinned: request.Pinned, PlanQuietMode: request.PlanQuietMode, TargetGate: request.TargetGate})
+	task, err := s.m.UpdateTaskMetadata(taskID, db.TaskPatch{Name: request.Name, Pinned: request.Pinned, PlanQuietMode: request.PlanQuietMode, TargetGate: request.TargetGate, ExtNoiseLevel: request.ExtNoiseLevel})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

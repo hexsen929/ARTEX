@@ -92,9 +92,11 @@ func ProfileFromEnv() Profile {
 // already in flight keeps the governor it started on, so its slots are
 // released where they were taken.
 var (
-	current      atomic.Pointer[Governor]
-	initCurrent  sync.Once
-	reporterOnce sync.Once
+	current       atomic.Pointer[Governor]
+	initCurrent   sync.Once
+	reporterOnce  sync.Once
+	taskProfileMu sync.Mutex
+	taskProfiles  = map[int]*Governor{}
 )
 
 // Current returns the governor of the process: the one SetProfile published
@@ -116,6 +118,32 @@ func Current() *Governor {
 
 // CurrentProfile is the profile of Current.
 func CurrentProfile() Profile { return Current().p }
+
+// ForTaskNoiseLevel returns the governor selected by a task's ext_noise_level.
+// Level 0 follows the process-wide profile. Levels 1..3 select quiet, balanced,
+// and aggressive pacing for platform-owned HTTP calls. Invalid values fail
+// closed to the quiet profile.
+func ForTaskNoiseLevel(level int) *Governor {
+	if level <= 0 {
+		return Current()
+	}
+	name := map[int]string{1: "quiet", 2: "balanced", 3: "aggressive"}[level]
+	if name == "" {
+		name = "quiet"
+	}
+	taskProfileMu.Lock()
+	defer taskProfileMu.Unlock()
+	if g := taskProfiles[level]; g != nil {
+		return g
+	}
+	p, ok := ProfileByName(name)
+	if !ok {
+		p = Profile{Name: "quiet", RPS: 2, Burst: 4, MaxPerHost: 1, MaxGlobal: 8, Jitter: 0.5, CacheTTL: time.Minute, MaxRetries: 3, BaseDelay: 2 * time.Second, MaxDelay: time.Minute}
+	}
+	g := New(p)
+	taskProfiles[level] = g
+	return g
+}
 
 // SetProfile builds a governor for p and publishes it: new requests use it,
 // requests in flight finish on the previous one. The counters start afresh.

@@ -607,7 +607,11 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	if tr := s.httpToolTransport(ctx, key, spec); tr != nil {
 		base = tr
 	}
-	client.Transport = egress.Current().Transport(key, base)
+	governor := egress.Current()
+	if scope, ok := intercept.TargetScopeFromContext(ctx); ok && scope.NoiseLevel != 0 {
+		governor = egress.ForTaskNoiseLevel(scope.NoiseLevel)
+	}
+	client.Transport = governor.Transport(key, base)
 	resp, err := client.Do(req)
 	if err != nil {
 		return actool.Errorf("request failed: " + err.Error()), nil

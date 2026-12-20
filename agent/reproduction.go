@@ -6,9 +6,17 @@ import (
 )
 
 func ReproductionSchema() map[string]any {
-	return map[string]any{"type": "object", "description": "Optional saved observations, not a new probe or verification claim. Reference only traffic already bound to this finding.", "properties": map[string]any{
+	shortestStep := obj(map[string]any{
+		"title":    str("One necessary step in the shortest reproducible chain"),
+		"request":  str("Request or command for this step"),
+		"expected": str("Expected observation"),
+		"proves":   str("What this step proves"),
+	}, "title", "request", "expected")
+	return map[string]any{"type": "object", "description": "Optional saved observations, not a new probe or verification claim. For important findings include the shortest reproducible chain of at most five necessary steps, and explain why the observed chain is longer when it exceeds twice that length. Reference only traffic already bound to this finding.", "properties": map[string]any{
 		"entry_point": str("Observed entry point"), "provenance": str("Source of these saved observations"),
-		"prerequisites": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 16},
+		"prerequisites":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 16},
+		"shortest_path":           map[string]any{"type": "array", "description": "The shortest chain that reproduces the reported impact, at most five necessary steps. Each step states its request and expected observation.", "items": shortestStep, "minItems": 1, "maxItems": 5},
+		"actual_chain_difference": str("When the observed chain uses more than twice as many steps as shortest_path, explain why the extra steps were necessary"),
 		"steps": map[string]any{"type": "array", "minItems": 1, "maxItems": 32, "items": obj(map[string]any{
 			"title": str("Observed action"), "request": str("Actual request or command"), "response": str("Actual response or output; mark truncation"), "expected": str("Expected observation"), "proves": str("Proof and limitations"), "traffic_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 8},
 		}, "title")},

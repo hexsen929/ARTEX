@@ -1,5 +1,5 @@
-// Package notify implements the IM / email push channel adapters for vulnerability
-// findings.
+// Package notify implements IM, email, and webhook push adapters for platform
+// events such as findings, task progress, and sign-ins.
 //
 // Layering: this package is a **leaf package** that depends only on the standard
 // library. It knows neither the database nor server. Channel configuration is
@@ -34,6 +34,7 @@ const (
 	EventFindingStatusChanged = "finding_status_changed"
 	EventTaskCompleted        = "task_completed"
 	EventGoalMet              = "goal_met"
+	EventLogin                = "login"
 )
 
 // InitKind is the fallback value for an empty kind in config.

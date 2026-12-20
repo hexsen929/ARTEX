@@ -170,7 +170,7 @@ const telegramReservedRunes = 160
 // telegramBatchLine renders one entry of a digest (unescaped; the caller escapes
 // it uniformly).
 func telegramBatchLine(it Item, idx int, lim Limits) string {
-	if it.Kind == EventTaskCompleted || it.Kind == EventGoalMet {
+	if it.Kind == EventTaskCompleted || it.Kind == EventGoalMet || it.Kind == EventLogin {
 		return fmt.Sprintf("%d. %s · %s — %s", idx, it.Label(), it.Title(), OneLine(it.Summary, 100))
 	}
 	if a := assetLine(it.Assets, lim.AssetsShown); a != "" {

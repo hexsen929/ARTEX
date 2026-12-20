@@ -78,6 +78,51 @@ function taskProfileIDs(task: Task): string[] {
   return task.llm_profile_id ? [String(task.llm_profile_id)] : [];
 }
 
+const taskNoiseOptions = [
+  { value: 0, label: t("Global profile") },
+  { value: 1, label: t("L1 · Low") },
+  { value: 2, label: t("L2 · Medium") },
+  { value: 3, label: t("L3 · High") },
+] as const;
+
+function TaskNoiseControl({ task, onUpdated }: { task: Task; onUpdated: () => void }) {
+  const [saving, setSaving] = React.useState(false);
+  const value = task.ext_noise_level ?? 0;
+
+  const save = async (raw: string) => {
+    const next = Number(raw);
+    if (!Number.isInteger(next) || next < 0 || next > 3 || next === value || saving) return;
+    setSaving(true);
+    try {
+      await api.updateTask(task.id, { ext_noise_level: next as 0 | 1 | 2 | 3 });
+      toast.success(t("Task risk level set to {level}", { level: taskNoiseOptions[next].label }));
+      onUpdated();
+    } catch (error) {
+      toast.error(t("Could not update task risk level: {error}", { error: (error as Error).message }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <label className="inline-flex items-center gap-1.5">
+      <span className="sr-only">{t("Task risk level")}</span>
+      <select
+        aria-label={t("Task risk level")}
+        className="h-8 max-w-28 rounded-md border border-input bg-background px-2 text-xs shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-none"
+        value={value}
+        disabled={saving}
+        onChange={(event) => void save(event.target.value)}
+        title={t("Sets pacing for platform-owned WebFetch and HTTP custom tools. Higher levels permit more requests. Raw scanners and commands that bypass the proxy are not paced.")}
+      >
+        {taskNoiseOptions.map((option) => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: LLMProfile[]; onUpdated: () => void }) {
   const [open, setOpen] = React.useState(false);
   const [profileIDs, setProfileIDs] = React.useState<string[]>(() => taskProfileIDs(task));
@@ -411,6 +456,7 @@ function TaskDetailInner() {
           </code>
           <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
           <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
+          <TaskNoiseControl task={task} onUpdated={load} />
           <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
           {canArchive ? (
             <AlertDialog>

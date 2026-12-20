@@ -56,7 +56,11 @@ func (f governedFetch) Call(ctx context.Context, input json.RawMessage, tc *acto
 	if err != nil || u.Host == "" {
 		return f.CoreTool.Call(ctx, input, tc) // the tool reports the bad URL
 	}
-	return egress.Do(egressGovernor(), ctx, u, func() (actool.Result, error) {
+	governor := egressGovernor()
+	if scope, ok := intercept.TargetScopeFromContext(ctx); ok && scope.NoiseLevel != 0 {
+		governor = egress.ForTaskNoiseLevel(scope.NoiseLevel)
+	}
+	return egress.Do(governor, ctx, u, func() (actool.Result, error) {
 		return f.CoreTool.Call(ctx, input, tc)
 	})
 }

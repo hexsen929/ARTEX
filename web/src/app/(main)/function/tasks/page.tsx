@@ -1254,6 +1254,7 @@ const TaskRow = React.memo(function TaskRow({
           <TaskNameEditor task={task} onRename={onRename} />
           {task.active && <StarIcon className="size-4 shrink-0 fill-amber-400 text-amber-400" />}
           {taskIsPinned(task) && <PinIcon className="text-primary size-4 shrink-0" aria-label={t("Pinned")} />}
+          <span className="text-muted-foreground shrink-0 text-[10px]" title={t("Task risk level")}>{task.ext_noise_level ? `L${task.ext_noise_level}` : t("Global")}</span>
         </div>
       </TableCell>
       <TableCell className="text-muted-foreground max-w-40">

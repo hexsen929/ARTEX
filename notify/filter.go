@@ -36,6 +36,7 @@ type Filter struct {
 	// task progress to destinations intended only for vulnerability alerts.
 	OnTaskCompleted bool `json:"on_task_completed"`
 	OnGoalMet       bool `json:"on_goal_met"`
+	OnLogin         bool `json:"on_login"`
 }
 
 // ParseFilter parses a channel's filter configuration.
@@ -108,6 +109,8 @@ func Match(f Filter, s Snapshot) bool {
 		return f.OnTaskCompleted
 	case EventGoalMet:
 		return f.OnGoalMet
+	case EventLogin:
+		return f.OnLogin
 	case EventFindingCreated:
 		if f.OnFindingCreated != nil && !*f.OnFindingCreated {
 			return false

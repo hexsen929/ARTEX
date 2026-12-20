@@ -44,6 +44,27 @@ func TestSetProfileConcurrentAndConsistent(t *testing.T) {
 	}
 }
 
+func TestForTaskNoiseLevel(t *testing.T) {
+	keepProfile(t)
+	global, _ := ProfileByName("balanced")
+	SetProfile(global)
+	if ForTaskNoiseLevel(0) != Current() {
+		t.Fatal("level 0 must follow the process-wide governor")
+	}
+	for level, want := range map[int]string{1: "quiet", 2: "balanced", 3: "aggressive"} {
+		first := ForTaskNoiseLevel(level)
+		if first == nil || first.Profile().Name != want {
+			t.Errorf("level %d profile = %v, want %q", level, first, want)
+		}
+		if ForTaskNoiseLevel(level) != first {
+			t.Errorf("level %d did not reuse its governor", level)
+		}
+	}
+	if got := ForTaskNoiseLevel(99).Profile().Name; got != "quiet" {
+		t.Fatalf("invalid level profile = %q, want quiet", got)
+	}
+}
+
 // A request in flight keeps the governor it started on: its release frees the
 // old governor's slots, and the new governor starts with no counter.
 func TestSetProfileInFlightFinishesOnOldGovernor(t *testing.T) {

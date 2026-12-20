@@ -42,6 +42,7 @@ export interface Task {
   archive_blocked_by_task_id?: string; // live direct dependent that must be archived first
   company_ids?: number[]; // associated company scopes; current company assets join the task at creation
   coverage_enabled?: boolean; // asset coverage feature switch (fixed at creation, on by default); false = do not compute/show coverage
+  ext_noise_level?: 0 | 1 | 2 | 3; // 0 follows global, 1..3 select task-specific request pacing
 }
 
 export interface TaskCategory {
@@ -1142,6 +1143,7 @@ export interface NotificationFilter {
   on_finding_created?: boolean; // omitted preserves existing new-finding notifications
   on_task_completed?: boolean;
   on_goal_met?: boolean;
+  on_login?: boolean;
 }
 
 // NotificationChannel is one channel instance. config fields vary by kind, and

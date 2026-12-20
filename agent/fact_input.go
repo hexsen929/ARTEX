@@ -21,6 +21,26 @@ func factAssetIDSchema() map[string]any {
 	}
 }
 
+func parameterProbeSchema() map[string]any {
+	value := map[string]any{"type": "string", "minLength": 1}
+	status := map[string]any{"type": "integer", "minimum": 100, "maximum": 599}
+	bytes := map[string]any{"type": "integer", "minimum": 0}
+	hits := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+	baseline := obj(map[string]any{
+		"value": value, "real": map[string]any{"type": "boolean"}, "status": status,
+		"bytes": bytes, "param_hits": hits, "snippet": map[string]any{"type": "string", "minLength": 1},
+	}, "value", "real", "status", "bytes", "param_hits", "snippet")
+	control := obj(map[string]any{
+		"value": value, "status": status, "bytes": bytes, "param_hits": hits,
+	}, "value", "status", "bytes", "param_hits")
+	return obj(map[string]any{
+		"baseline": baseline, "control": control,
+		"same_ua":     map[string]any{"type": "boolean"},
+		"interval_ms": map[string]any{"type": "integer", "minimum": 1},
+		"diff":        map[string]any{"type": "string", "minLength": 1},
+	}, "baseline", "control", "same_ua", "interval_ms", "diff")
+}
+
 // factItemSchema is one fact: the shape of every facts[] item. It is also the
 // shape of the legacy single-fact call (fields at the top level, no facts),
 // which the handler still accepts but the published schema no longer shows.
@@ -34,6 +54,8 @@ func factItemSchema() map[string]any {
 		"source":           map[string]any{"type": "string", "enum": factSources, "description": "where the content came from: target_response | tool_output | third_party_intel | operator_input | inference (default when omitted)"},
 		"asset_ids":        map[string]any{"type": "array", "items": factAssetIDSchema(), "description": "Asset IDs explicitly involved in this fact. Use asset_ids as the canonical field; tested_asset_ids is accepted as an alias. If both are provided, they must name the same set. Do not infer IDs from the intent."},
 		"tested_asset_ids": map[string]any{"type": "array", "items": factAssetIDSchema(), "description": "Compatibility alias for asset_ids, not an additional list. When both are provided their sets must match. Only include assets actually involved in this conclusion."},
+		"resolved_hint_id": map[string]any{"type": "integer", "minimum": 1, "description": "Optional local review hint ID this fact resolves. The server closes it only when this fact's evidence is tied to a recorded activity or operator message."},
+		"parameter_probe":  parameterProbeSchema(),
 	}, "summary")
 	summary := schema["properties"].(map[string]any)["summary"].(map[string]any)
 	summary["minLength"] = 1

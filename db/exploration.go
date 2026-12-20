@@ -277,6 +277,65 @@ VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
 	return id, tx.Commit()
 }
 
+// AddFactResolvingHint writes a confirmed fact, its intent edge and anchors,
+// and resolves one local hint in the same transaction. It fails closed when
+// the referenced hint or intent does not belong to this exploration.
+func (s *ExplorationStore) AddFactResolvingHint(payload map[string]any, origin string, anchors []int64, intentID, hintID int64) (int64, error) {
+	if hintID <= 0 {
+		return 0, errors.New("resolved_hint_id must be positive")
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return 0, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var lockedHint int64
+	if err := tx.QueryRow(`SELECT id FROM exploration_nodes WHERE id=$1 AND exploration_id=$2 AND kind='hint' AND state IN ('active','consumed') FOR UPDATE`, hintID, s.expID).Scan(&lockedHint); err != nil {
+		if err == sql.ErrNoRows {
+			return 0, fmt.Errorf("resolved_hint_id=%d is not an active hint in this task", hintID)
+		}
+		return 0, err
+	}
+	if intentID > 0 {
+		var lockedIntent int64
+		if err := tx.QueryRow(`SELECT id FROM exploration_nodes WHERE id=$1 AND exploration_id=$2 AND kind='intent' FOR KEY SHARE`, intentID, s.expID).Scan(&lockedIntent); err != nil {
+			if err == sql.ErrNoRows {
+				return 0, fmt.Errorf("intent_id=%d is not an intent in this task", intentID)
+			}
+			return 0, err
+		}
+	}
+	if len(anchors) > 0 {
+		if err := checkFactAnchorAssets(tx, anchors); err != nil {
+			return 0, err
+		}
+	}
+	var id int64
+	if err := tx.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,payload,priority,state,origin)
+VALUES ($1,'fact',$2,5,'confirmed',$3) RETURNING id`, s.expID, string(raw), origin).Scan(&id); err != nil {
+		return 0, err
+	}
+	for _, assetID := range anchors {
+		if _, err := tx.Exec(`INSERT INTO exploration_anchors(node_id,asset_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, id, assetID); err != nil {
+			return 0, err
+		}
+	}
+	if intentID > 0 {
+		if _, err := tx.Exec(`INSERT INTO exploration_edges(exploration_id,src_id,rel,dst_id) VALUES ($1,$2,'yields',$3) ON CONFLICT DO NOTHING`, s.expID, intentID, id); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE exploration_nodes SET state='resolved',resolved_at=COALESCE(resolved_at,now()),content_version=content_version+1
+WHERE id=$1 AND exploration_id=$2 AND kind='hint'`, hintID, s.expID); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
 func checkFactAnchorAssets(tx *sql.Tx, ids []int64) error {
 	rows, err := tx.Query("SELECT id FROM assets WHERE id = ANY($1::bigint[]) ORDER BY id FOR KEY SHARE", ids)
 	if err != nil {

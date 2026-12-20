@@ -94,6 +94,7 @@ const DefaultTargetWaitBound = 300 * time.Second
 // holding only a context (an HTTP redirect callback) can reach it.
 type TargetScope struct {
 	TaskID         string
+	NoiseLevel     int
 	ConversationID int64
 	Enabled        func() bool
 	WaitBound      time.Duration

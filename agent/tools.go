@@ -1731,7 +1731,7 @@ func (t *ToolSet) goalMet() actool.CoreTool {
 // --- worker write tools ---
 
 func (t *ToolSet) addFinding() actool.CoreTool {
-	return writeTool("report_finding", "Record a confirmed finding, with evidence providing verifiable proof such as command output and logs. In a task context, pass the current intent_id. The returned finding_id is the standalone finding record ID; finding_node_id is the exploration node ID (the first line keeps that node number). A finding without bound traffic stays recorded and visible, but cannot close a goal via prove_goal until verified traffic matching its asset host is bound (for non-HTTP goals, prove with a fact backed by a recorded operator message).", obj(map[string]any{
+	return writeTool("report_finding", "Record a confirmed finding, with evidence providing verifiable proof such as command output and logs. For important findings, include the shortest reproducible chain of at most five necessary steps and explain why the observed chain is longer when it exceeds twice that length. In a task context, pass the current intent_id. The returned finding_id is the standalone record ID; finding_node_id is the exploration node ID (the first line keeps that node number). A finding without bound traffic stays recorded and visible, but cannot close a goal via prove_goal until verified traffic matching its asset host is bound (for non-HTTP goals, prove with a fact backed by a recorded operator message).", obj(map[string]any{
 		"vulnclass": str("vulnerability class"), "name": str("vulnerability name"), "severity": str("critical|high|medium|low"), "summary": str("finding summary"),
 		"intent_id": idp("the current task's intent id"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "affected asset ids"},
 		"evidence":         str("evidence/PoC text"),
@@ -1894,14 +1894,16 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 // must NOT be stuffed into the asset graph via upsert_asset.
 // factItem is one fact of a record_fact batch/single call.
 type factItem struct {
-	Summary        string            `json:"summary"`
-	Detail         string            `json:"detail"`
-	Evidence       string            `json:"evidence"`   // one line of key evidence (command + key output lines) supporting the conclusion, for later verification
-	Confidence     string            `json:"confidence"` // observed (seen directly) | inferred (inferred from phenomena)
-	Source         string            `json:"source"`     // where the content came from, one of factSources; empty = inference
-	IntentID       json.RawMessage   `json:"intent_id"`
-	AssetIDs       []json.RawMessage `json:"asset_ids"`
-	TestedAssetIDs []json.RawMessage `json:"tested_asset_ids"`
+	Summary        string                  `json:"summary"`
+	Detail         string                  `json:"detail"`
+	Evidence       string                  `json:"evidence"`   // one line of key evidence (command + key output lines) supporting the conclusion, for later verification
+	Confidence     string                  `json:"confidence"` // observed (seen directly) | inferred (inferred from phenomena)
+	Source         string                  `json:"source"`     // where the content came from, one of factSources; empty = inference
+	IntentID       json.RawMessage         `json:"intent_id"`
+	AssetIDs       []json.RawMessage       `json:"asset_ids"`
+	TestedAssetIDs []json.RawMessage       `json:"tested_asset_ids"`
+	ResolvedHintID int64                   `json:"resolved_hint_id"`
+	ParameterProbe *ParameterProbeEvidence `json:"parameter_probe"`
 }
 
 // Fact sources (#124, F4): where a fact's content came from, as declared by the
@@ -2034,6 +2036,7 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if intent <= 0 {
 		intent = defaultIntent
 	}
+	intentSummary := ""
 	if intent > 0 {
 		node, err := t.ts.GetNode(intent)
 		if err != nil {
@@ -2046,6 +2049,25 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 			}
 			return 0, fmt.Errorf("intent_id must be an intent of this task: %s%s", detail, t.factIntentCorrection())
 		}
+		var p map[string]any
+		if json.Unmarshal(node.Payload, &p) == nil {
+			for _, key := range []string{"summary", "detail", "hypothesis", "description"} {
+				if value, ok := p[key].(string); ok {
+					intentSummary += " " + value
+				}
+			}
+		}
+	}
+	hintState := ""
+	if it.ResolvedHintID > 0 {
+		hint, err := t.ts.GetNode(it.ResolvedHintID)
+		if err != nil {
+			return 0, fmt.Errorf("could not validate resolved_hint_id=%d: %w", it.ResolvedHintID, err)
+		}
+		if hint == nil || hint.Kind != db.KindHint {
+			return 0, fmt.Errorf("resolved_hint_id=%d must be a hint in this task", it.ResolvedHintID)
+		}
+		hintState = hint.State
 	}
 	// Tie the claim to recorded work before storing it (#124 row 1). A fact the
 	// server cannot corroborate loses the authority its declared source and
@@ -2061,6 +2083,14 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 			confidence = "inferred"
 		}
 	}
+	if isParameterProbeText(intentSummary + " " + it.Summary + " " + it.Detail) {
+		if it.ParameterProbe == nil {
+			return 0, errors.New("parameter_probe is required for parameter testing and must include both a real-value baseline and a non-existent-value control")
+		}
+		if err := it.ParameterProbe.Validate(); err != nil {
+			return 0, fmt.Errorf("parameter_probe: %w", err)
+		}
+	}
 	payload := map[string]any{"summary": it.Summary, "source": source, "provenance": prov}
 	if it.Detail != "" {
 		payload["detail"] = it.Detail
@@ -2071,6 +2101,21 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if confidence != "" {
 		payload["confidence"] = confidence
 	}
+	resolveHint := it.ResolvedHintID > 0 && hintState != "resolved" && prov != factProvenanceUnverified && strings.EqualFold(confidence, "observed")
+	if it.ResolvedHintID > 0 {
+		payload["resolved_hint_id"] = it.ResolvedHintID
+		switch {
+		case hintState == "resolved":
+			payload["hint_resolution"] = "already_resolved"
+		case resolveHint:
+			payload["hint_resolution"] = "resolved"
+		default:
+			payload["hint_resolution"] = "pending_verified_evidence"
+		}
+	}
+	if it.ParameterProbe != nil {
+		payload["parameter_probe"] = it.ParameterProbe
+	}
 	if provActivity > 0 {
 		payload["provenance_activity_id"] = provActivity
 	}
@@ -2078,11 +2123,16 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 		payload["provenance_note"] = provNote
 	}
 	// a fact is its OWN node kind (distinct from a vuln finding).
-	id, err := t.ts.AddNode(db.KindFact, payload, 5, "confirmed", t.worker, anchors)
+	var id int64
+	if resolveHint {
+		id, err = t.ts.AddFactResolvingHint(payload, t.worker, anchors, intent, it.ResolvedHintID)
+	} else {
+		id, err = t.ts.AddNode(db.KindFact, payload, 5, "confirmed", t.worker, anchors)
+	}
 	if err != nil {
 		return 0, err
 	}
-	if intent > 0 {
+	if intent > 0 && !resolveHint {
 		_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> fact
 	}
 	t.writes.Facts++
@@ -2115,6 +2165,8 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 		"⚠️Multiple observations from one exploration must be [consolidated into ONE fact], not split into many; whenever they can be merged into one fact, use one: summary = a one-sentence summary of this conclusion, detail = the related details (may contain multiple concrete items). Example: a fingerprinting intent → one fact {summary:'identified the tech stack and response characteristics of site X', detail:'nginx 1.25 / Vue3 / 200 / title=.. / body_len=..'}, rather than one fact each for status code, fingerprint, and title. One intent usually produces exactly one fact; splitting too finely bloats the graph endlessly.\n"+
 		"★facts is the only parameter: facts:[{...}] with one item per [mutually distinct] conclusion, usually exactly one item. Returns an ids array, same length and order as facts. An item without intent_id is linked to the intent you are running.\n"+
 		"⚠️Write only conclusions you [actually saw] in tool output — don't extrapolate. evidence and confidence keep inaccurate conclusions from polluting the graph:\n"+
+		"  · resolved_hint_id is optional: name the local review hint this directly supported fact resolves. The server closes it only when evidence is tied to a recorded activity or operator message.\n"+
+		"  · parameter tests must include parameter_probe with a real-value positive baseline and a distinct non-existent negative control; the server refuses an incomplete pair.\n"+
 		"  · evidence = [one line] of key evidence supporting this conclusion (the command + the one or two most proving output lines), **keep it brief** — details belong in detail; don't paste large output blocks here.\n"+
 		"  · confidence = observed (seen directly in output) | inferred (inferred from phenomena).\n"+
 		"  · source = where the content came from: target_response (content the target itself returned: page bodies, headers, error messages, banners, even when a tool fetched it) | tool_output (a tool's own result about the target: port states, scanner verdicts, status codes, timings) | third_party_intel (OSINT, CVE databases, public reports) | operator_input (given by the human operator) |       inference (your own reasoning; the default when omitted). Any other value is refused.\n"+

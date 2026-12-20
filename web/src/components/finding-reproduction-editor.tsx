@@ -111,6 +111,25 @@ export function FindingReproductionEditor({
             {finding.reproduction ? (
               <>
                 <p className="break-words text-sm">{finding.reproduction.entry_point}</p>
+                {finding.reproduction.shortest_path?.length ? (
+                  <div className="space-y-2 rounded-md border border-primary/25 bg-primary/5 p-3">
+                    <p className="font-medium text-sm">{t("Shortest reproducible chain")}</p>
+                    {finding.reproduction.shortest_path.map((s, i) => (
+                      <div key={i} className="space-y-1">
+                        <p className="font-medium text-sm">{i + 1}. {s.title}</p>
+                        <p className="text-muted-foreground text-xs">{t("Request or command")}</p>
+                        <pre className="whitespace-pre-wrap break-words text-sm">{s.request}</pre>
+                        <p className="text-muted-foreground text-xs">{t("Expected observation")}</p>
+                        <pre className="whitespace-pre-wrap break-words text-sm">{s.expected}</pre>
+                      </div>
+                    ))}
+                    {finding.reproduction.actual_chain_difference && (
+                      <p className="text-muted-foreground text-sm">
+                        {t("Observed chain difference")}: {finding.reproduction.actual_chain_difference}
+                      </p>
+                    )}
+                  </div>
+                ) : null}
                 {finding.reproduction.prerequisites?.map((value, i) => (
                   <p key={i} className="text-muted-foreground text-sm">
                     {value}

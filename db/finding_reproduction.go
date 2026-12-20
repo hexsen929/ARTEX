@@ -12,10 +12,12 @@ import (
 // Reproduction records observed actions independently of prose reports. Traffic
 // IDs must already belong to this finding's evidence snapshots; never inferred.
 type Reproduction struct {
-	EntryPoint    string             `json:"entry_point"`
-	Prerequisites []string           `json:"prerequisites"`
-	Steps         []ReproductionStep `json:"steps"`
-	Provenance    string             `json:"provenance"`
+	EntryPoint            string             `json:"entry_point"`
+	Prerequisites         []string           `json:"prerequisites"`
+	Steps                 []ReproductionStep `json:"steps"`
+	ShortestPath          []ShortestPathStep `json:"shortest_path,omitempty"`
+	ActualChainDifference string             `json:"actual_chain_difference,omitempty"`
+	Provenance            string             `json:"provenance"`
 }
 type ReproductionStep struct {
 	Title      string   `json:"title"`
@@ -24,6 +26,12 @@ type ReproductionStep struct {
 	Expected   string   `json:"expected"`
 	Proves     string   `json:"proves"`
 	TrafficIDs []string `json:"traffic_ids"`
+}
+type ShortestPathStep struct {
+	Title    string `json:"title"`
+	Request  string `json:"request"`
+	Expected string `json:"expected"`
+	Proves   string `json:"proves"`
 }
 
 var ErrReproduction = errors.New("reproduction is invalid, oversized or references unbound traffic")
@@ -87,6 +95,18 @@ func (r *Reproduction) Validate() error {
 		return true
 	}
 	if !text(r.EntryPoint, 2000) || !text(r.Provenance, 4000) || len(r.Prerequisites) > 16 || len(r.Steps) < 1 || len(r.Steps) > 32 {
+		return ErrReproduction
+	}
+	if len(r.ShortestPath) > 5 || !text(r.ActualChainDifference, 2000) {
+		return ErrReproduction
+	}
+	for _, step := range r.ShortestPath {
+		if strings.TrimSpace(step.Title) == "" || strings.TrimSpace(step.Request) == "" || strings.TrimSpace(step.Expected) == "" ||
+			!text(step.Title, 500) || !text(step.Request, 16000) || !text(step.Expected, 2000) || !text(step.Proves, 2000) {
+			return ErrReproduction
+		}
+	}
+	if len(r.ShortestPath) > 0 && len(r.Steps) > 2*len(r.ShortestPath) && len([]rune(strings.TrimSpace(r.ActualChainDifference))) < 10 {
 		return ErrReproduction
 	}
 	for _, p := range r.Prerequisites {

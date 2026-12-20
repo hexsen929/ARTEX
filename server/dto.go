@@ -65,6 +65,7 @@ type TaskDTO struct {
 	CoverageEnabled    bool                    `json:"coverage_enabled"` // asset coverage feature switch (fixed at creation)
 	PlanQuietMode      bool                    `json:"plan_quiet_mode"`  // planner quiet-mode switch (#86), editable mid-run
 	TargetGate         bool                    `json:"target_gate"`      // approval gate for asset targets, opt-in, editable mid-run
+	ExtNoiseLevel      int                     `json:"ext_noise_level"`  // 0 follows global, 1..3 select task pacing
 }
 
 // FindingSeverityDTO is the per-severity finding count shown in the task list (critical/high/medium/low).
@@ -149,6 +150,7 @@ func taskDTO(t *Task, status string) TaskDTO {
 		CoverageEnabled:    t.CoverageEnabled,
 		PlanQuietMode:      t.PlanQuietMode,
 		TargetGate:         t.targetGate.Load(),
+		ExtNoiseLevel:      int(t.noiseLevel.Load()),
 	}
 }
 
