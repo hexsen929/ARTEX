@@ -205,7 +205,7 @@ func exactFactFields(in json.RawMessage, topLevel bool) (map[string]json.RawMess
 	}
 	for name := range fields {
 		switch name {
-		case "summary", "detail", "evidence", "confidence", "source", "intent_id", "asset_ids", "tested_asset_ids":
+		case "summary", "detail", "evidence", "confidence", "source", "intent_id", "asset_ids", "tested_asset_ids", "resolved_hint_id", "parameter_probe":
 		case "facts":
 			if !topLevel {
 				return nil, fmt.Errorf("unknown field %q", name)

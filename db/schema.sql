@@ -562,6 +562,18 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS plan_heartbeat_seconds INTEGER NOT NU
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS plan_quiet_mode BOOLEAN NOT NULL DEFAULT true;
 -- Approval gate for asset targets, opt-in per task; backfills old databases. false (default) = no gate, behaviour unchanged.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS target_gate BOOLEAN NOT NULL DEFAULT false;
+-- Per-task request intensity: 0 follows the global profile; 1..3 map to
+-- quiet, balanced, and aggressive platform-owned HTTP pacing.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS ext_noise_level INTEGER NOT NULL DEFAULT 0;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid='tasks'::regclass AND conname='tasks_ext_noise_level_check'
+    ) THEN
+        ALTER TABLE tasks ADD CONSTRAINT tasks_ext_noise_level_check CHECK (ext_noise_level BETWEEN 0 AND 3);
+    END IF;
+END $$;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS llm_rotate BOOLEAN NOT NULL DEFAULT false;
 -- Concurrency-limit hold state; backfills old databases. true=queued due to the concurrency limit, auto-starts when a slot frees up.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS queued BOOLEAN NOT NULL DEFAULT false;

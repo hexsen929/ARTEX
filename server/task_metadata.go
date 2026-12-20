@@ -41,7 +41,7 @@ func (s *Server) updateTaskMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if request.Name == nil && request.Pinned == nil && request.PlanQuietMode == nil && request.TargetGate == nil && request.ExtNoiseLevel == nil {
-		writeErr(w, http.StatusBadRequest, "at least one task metadata field must be provided")
+		writeErr(w, http.StatusBadRequest, "at least one of name, pinned, plan_quiet_mode, target_gate or ext_noise_level must be provided")
 		return
 	}
 	if request.ExtNoiseLevel != nil && (*request.ExtNoiseLevel < 0 || *request.ExtNoiseLevel > 3) {
