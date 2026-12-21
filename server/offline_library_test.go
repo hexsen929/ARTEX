@@ -136,3 +136,31 @@ func TestOfflineToolsSeedWithSchemasAndPreserveOperatorBindings(t *testing.T) {
 		}()
 	}
 }
+
+func TestOfflineRootPrefersOnlyHashVerifiedV05Snapshot(t *testing.T) {
+	s := &Server{dataDir: t.TempDir()}
+	base := filepath.Join(s.dataDir, "resources", "offline")
+	v05 := filepath.Join(s.dataDir, "resources", "offline-v05")
+	if err := os.MkdirAll(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(v05, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.offlineRoot(); got != base {
+		t.Fatalf("base root=%q", got)
+	}
+	manifest := filepath.Join(v05, "manifest.json")
+	if err := os.WriteFile(manifest, []byte(`{"archive_sha256":"wrong"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.offlineRoot(); got != base {
+		t.Fatalf("unverified V0.5 root accepted: %q", got)
+	}
+	if err := os.WriteFile(manifest, []byte(`{"archive_sha256":"`+v05OfflineArchiveSHA256+`"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.offlineRoot(); got != v05 {
+		t.Fatalf("verified V0.5 root=%q, want %q", got, v05)
+	}
+}

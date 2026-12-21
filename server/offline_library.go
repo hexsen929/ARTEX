@@ -35,9 +35,22 @@ func (s *Server) seedOfflineTools() {
 	}
 }
 
+const v05OfflineArchiveSHA256 = "e6a97e5ca0ec30e8b8fa8eb3c516ca0f286b812c7da5d46d21c292ad8e74bcba"
+
 func (s *Server) offlineRoot() string {
 	if p := strings.TrimSpace(os.Getenv("OPENAI_RESOURCE_DIR")); p != "" {
 		return p
+	}
+	v05 := filepath.Join(s.dataDir, "resources", "offline-v05")
+	if f, err := os.Open(filepath.Join(v05, "manifest.json")); err == nil {
+		raw, readErr := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+		_ = f.Close()
+		var manifest struct {
+			ArchiveSHA256 string `json:"archive_sha256"`
+		}
+		if readErr == nil && len(raw) <= 1<<20 && json.Unmarshal(raw, &manifest) == nil && manifest.ArchiveSHA256 == v05OfflineArchiveSHA256 {
+			return v05
+		}
 	}
 	return filepath.Join(s.dataDir, "resources", "offline")
 }
