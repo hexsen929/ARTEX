@@ -42,6 +42,7 @@ export default function POCLibraryPage() {
   const [offlineDocument,setOfflineDocument]=React.useState<KBDocument|null>(null);
   const [cveResults,setCveResults]=React.useState<Record<string,unknown>[]>([]);
   const [trickestResults,setTrickestResults]=React.useState<Record<string,unknown>[]>([]);
+  const [domainSkills,setDomainSkills]=React.useState<KBDocument[]>([]);
   const [backups,setBackups]=React.useState<KBBackup[]>([]);
   const [shares,setShares]=React.useState<KBShare[]>([]);
   const [shareToken,setShareToken]=React.useState("");
@@ -67,7 +68,7 @@ export default function POCLibraryPage() {
     } finally { if (current === sequence.current) setLoading(false); }
   }, [query]);
   React.useEffect(() => { void load(); return () => { sequence.current++; }; }, [load]);
-  React.useEffect(()=>{void Promise.all([api.kbBackups(),api.kbShareList()]).then(([b,s])=>{setBackups(b);setShares(s)}).catch(()=>{})},[]);
+  React.useEffect(()=>{void Promise.all([api.kbBackups(),api.kbShareList()]).then(([b,s])=>{setBackups(b);setShares(s)}).catch(()=>undefined)},[]);
   async function refreshTransfer(){const [b,s]=await Promise.all([api.kbBackups(),api.kbShareList()]);setBackups(b);setShares(s)}
   async function action(run: () => Promise<unknown>) {
     setBusy(true);
@@ -143,9 +144,10 @@ export default function POCLibraryPage() {
         ))}
       </div>
       <Card><CardHeader><CardTitle className="flex items-center gap-2"><HardDrive className="size-4"/>{t("Offline reference resources")}</CardTitle><CardDescription>{t(offline?.notice ?? "Offline corpus is optional and is never auto-imported or executed.")}</CardDescription></CardHeader><CardContent className="space-y-4">
-        <div className="flex flex-wrap gap-3 text-sm"><Badge variant="outline">{t("Offline CVE")}: {offline?.cve_available ? offline.cve_count : t("not installed")}</Badge><Badge variant="outline">{t("TGSEC corpus")}: {offline?.corpus_available ? offline.corpus_count : t("not installed")}</Badge><Badge variant="outline">{t("Trickest CVE/PoC")}: {offline?.trickest_available?offline.trickest_count:t("not installed")}</Badge>
+        <div className="flex flex-wrap gap-3 text-sm"><Badge variant="outline">{t("Offline CVE")}: {offline?.cve_available ? offline.cve_count : t("not installed")}</Badge><Badge variant="outline">{t("TGSEC corpus")}: {offline?.corpus_available ? offline.corpus_count : t("not installed")}</Badge><Badge variant="outline">{t("Trickest CVE/PoC")}: {offline?.trickest_available?offline.trickest_count:t("not installed")}</Badge><Badge variant="outline">{t("V0.5 domain skills")}: {offline?.skills_available?offline.skills_count:t("not installed")}</Badge><Badge variant="outline">{t("V0.5 Nuclei templates")}: {offline?.nuclei_templates_count??t("not installed")}</Badge>
           <Button variant="outline" onClick={()=>void action(loadOffline)} disabled={busy||!offlineQuery.trim()||!offline?.corpus_available}><Search className="size-4"/>{t("Search offline corpus")}</Button>
           <Button variant="outline" onClick={()=>void action(async()=>{const items=await api.offlineCVE(offlineQuery);setCveResults(items)})} disabled={busy||!offlineQuery.trim()||!offline?.cve_available}><Search className="size-4"/>{t("Search offline CVE")}</Button>
+          <Button variant="outline" onClick={()=>void action(async()=>setDomainSkills(await api.offlineDomainSkills(offlineQuery)))} disabled={busy||!offlineQuery.trim()||!offline?.skills_available}><Search className="size-4"/>{t("Search V0.5 skills")}</Button>
           <Button variant="outline" onClick={()=>void action(async()=>setTrickestResults(await api.offlineTrickestSearch(offlineQuery)))} disabled={busy||!offlineQuery.trim()||!offline?.trickest_available}><Search className="size-4"/>{t("Search Trickest")}</Button>
           <Button variant="outline" onClick={()=>void action(()=>importOffline(true))} disabled={busy||!offline?.knowledge_available}><RefreshCw className="size-4"/>{t("Preview knowledge import")}</Button>
           <Button variant="outline" onClick={()=>void action(()=>downloadKnowledge())} disabled={busy}><Download className="size-4"/>{t("Export knowledge JSON")}</Button>
@@ -164,7 +166,8 @@ export default function POCLibraryPage() {
           <p className="break-all text-muted-foreground text-xs">{download.name}</p>
         </div>}
         {importPlan&&<div>{importReport(importPlan)}{importPlan.dry_run&&importSource&&<Button className="mt-2" disabled={busy} onClick={()=>{if(window.confirm(t("Import valid entries now? Existing same-code records will remain unchanged.")))void action(confirmImport)}}>{t("Import valid entries")}</Button>}</div>}
-        {offlineResults.length>0&&<div className="max-h-60 space-y-2 overflow-auto rounded-md border p-2">{offlineResults.map(doc=><button key={doc.id} className="block w-full rounded p-2 text-left hover:bg-muted" onClick={()=>void action(async()=>setOfflineDocument(await api.offlineDocument(doc.id)))}><span className="font-medium">{doc.title}</span><span className="block text-xs text-muted-foreground">{doc.path} · {doc.snippet}</span></button>)}</div>}
+        {offlineResults.length>0&&<div className="max-h-60 space-y-2 overflow-auto rounded-md border p-2">{offlineResults.map(doc=><button type="button" key={doc.id} className="block w-full rounded p-2 text-left hover:bg-muted" onClick={()=>void action(async()=>setOfflineDocument(await api.offlineDocument(doc.id)))}><span className="font-medium">{doc.title}</span><span className="block text-xs text-muted-foreground">{doc.path} · {doc.snippet}</span></button>)}</div>}
+        {domainSkills.length>0&&<div className="max-h-60 space-y-2 overflow-auto rounded-md border p-2">{domainSkills.map(doc=><button type="button" key={doc.id} className="block w-full rounded p-2 text-left hover:bg-muted" onClick={()=>void action(async()=>setOfflineDocument(await api.offlineDomainSkill(doc.id)))}><span className="font-medium">{doc.title}</span><span className="block truncate text-xs text-muted-foreground">{doc.path} · {doc.snippet}</span></button>)}</div>}
         {trickestResults.length>0&&<pre className="max-h-60 overflow-auto rounded-md border p-3 text-xs">{JSON.stringify(trickestResults,null,2)}</pre>}
         {cveResults.length>0&&<pre className="max-h-60 overflow-auto rounded-md border p-3 text-xs">{JSON.stringify(cveResults,null,2)}</pre>}
         {offlineDocument&&<article className="max-h-80 overflow-auto rounded-md border p-3"><p className="font-medium">{offlineDocument.title}</p><p className="text-xs text-muted-foreground">{offlineDocument.path} · SHA-256 {offlineDocument.sha256}</p><pre className="mt-2 whitespace-pre-wrap text-xs">{offlineDocument.content}</pre></article>}
@@ -188,7 +191,7 @@ export default function POCLibraryPage() {
         </form>
         {error && <p role="alert" className="mt-3 text-destructive text-sm">{error}</p>}
         <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="p-2">{t("Title")}</th><th className="p-2">{t("Category")}</th><th className="p-2">{t("Polarity")}</th><th className="p-2">{t("Verification")}</th><th className="p-2">{t("Reference reuses")}</th></tr></thead><tbody>
-          {rows.map((entry) => <tr key={entry.code} className="border-b"><td className="p-2"><button className="text-left hover:underline" disabled={busy} onClick={() => void openEntry(entry.code)}>{entry.title}<span className="block text-muted-foreground text-xs">{entry.code}</span></button></td><td className="p-2">{entry.category}</td><td className="p-2"><Badge variant="outline">{entry.polarity}</Badge></td><td className="p-2">{entry.verified ? t("Verified") : t("Unverified")}</td><td className="p-2">{entry.hit_count ?? 0}</td></tr>)}
+          {rows.map((entry) => <tr key={entry.code} className="border-b"><td className="p-2"><button type="button" className="text-left hover:underline" disabled={busy} onClick={() => void openEntry(entry.code)}>{entry.title}<span className="block text-muted-foreground text-xs">{entry.code}</span></button></td><td className="p-2">{entry.category}</td><td className="p-2"><Badge variant="outline">{entry.polarity}</Badge></td><td className="p-2">{entry.verified ? t("Verified") : t("Unverified")}</td><td className="p-2">{entry.hit_count ?? 0}</td></tr>)}
         </tbody></table></div>
         {!loading && !error && rows.length === 0 && <p className="py-6 text-center text-muted-foreground text-sm">{t("No POC references match these filters")}</p>}
         {loading && <p className="py-3 text-muted-foreground text-sm">{t("Loading...")}</p>}

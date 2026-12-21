@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/norma/llm"
+	"github.com/Autumn-27/norma/skill"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
 	"github.com/hexsen929/openai/agent"
@@ -189,6 +190,9 @@ type Server struct {
 	// channel coalesces enqueue bursts; the database remains the source of truth.
 	skillIndexDirty atomic.Bool
 	skillIndexMu    sync.Mutex
+	v05SkillOnce    sync.Once
+	v05Skills       *skill.Registry
+	v05SkillErr     error
 	cveManagement   *cveManagement
 
 	archiveWake     chan struct{}
@@ -329,7 +333,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.initReferenceLibrary()
 		s.wireMemoryRecall()
 		s.startMemoryWorker()
-		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.execPriv, s.browser, s.pocReferences) // wire visible skills/MCP + traffic/orchestration host tools into the agent toolset
+		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.v05SkillRegistry, s.execPriv, s.browser, s.pocReferences) // wire assigned filesystem/V0.5 skills, MCP and host tools into agents
 		domainReg := s.buildDomainReg()
 		wireTools(m.pg, domainReg)   // built-in tools table: filter per agent + override description/schema + inject defaults
 		seedPrompts(m.pg)            // seed built-in agent default prompt bodies into agent_prompts (only when empty)
@@ -337,6 +341,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.refreshOperatorSkillIndex(ctx)
 		s.seedOrchestrationTools() // seed P2 cross-task orchestration tools into the tools table (bindable per agent)
 		s.seedOfflineTools()
+		s.seedOfflineSkillVisibility()
 		s.seedProxyPoolTools()
 		s.seedStageShareTool()
 		s.seedSessionTools()
@@ -939,6 +944,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/tasks/{id}/intercept-rules/{rid}", s.taskInterceptDeleteRule)
 	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules/{rid}/toggle", s.taskInterceptToggleRule)
 	mux.HandleFunc("GET /api/tasks/{id}/target-pins", s.taskListTargetPins)
+	mux.HandleFunc("GET /api/tasks/{id}/execution-policy", s.taskExecutionPolicyGet)
+	mux.HandleFunc("PUT /api/tasks/{id}/execution-policy", s.taskExecutionPolicySet)
 	mux.HandleFunc("GET /api/tasks/{id}/target-risk", s.taskTargetRiskList)
 	mux.HandleFunc("PATCH /api/tasks/{id}/target-risk/{host}", s.taskTargetRiskUpdate)
 	mux.HandleFunc("GET /api/tasks/{id}/related-domains", s.taskRelatedDomainList)

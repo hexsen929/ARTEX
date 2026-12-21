@@ -1439,6 +1439,8 @@ export interface SkillItem {
   tasks: number; // number of tasks that loaded it (chat sessions excluded)
   usage_agents: string[]; // agent keys that loaded it
   last_used?: string;
+  read_only_reference?: boolean;
+  source_path?: string;
 }
 
 // SkillCall is one Skill() invocation (recent-call list for a single skill).

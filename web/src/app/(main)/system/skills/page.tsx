@@ -345,16 +345,25 @@ export default function SkillsPage() {
 
   // ── Data ──────────────────────────────────────────────────────────────────
   const load = React.useCallback(() => {
-    api.agents().then(setAgents).catch(() => {});
+    api.agents().then(async (items) => {
+      setAgents(items);
+      const visibilityByAgent = await Promise.all(items.map(async (item) => {
+        try { return { id: item.id, skill: (await api.getAgentVisibility(item.key)).skill }; }
+        catch { return { id: item.id, skill: [] as string[] }; }
+      }));
+      const next: Record<string, string[]> = {};
+      for (const item of visibilityByAgent) {
+        for (const name of item.skill) {
+          if (!next[name]) next[name] = [];
+          next[name].push(item.id);
+        }
+      }
+      setVisibility(next);
+    }).catch(() => undefined);
     api.mcpServers().then(setMcpOptions).catch(() => {});
     api.missingSkills().then(setMissing).catch(() => {});
     api.skills().then((ss) => {
       setSkills(ss);
-      ss.forEach((s) =>
-        api.skillVisibility(s.name)
-          .then((ids) => setVisibility((v) => ({ ...v, [s.name]: ids })))
-          .catch(() => {}),
-      );
     }).catch(() => {});
   }, []);
 
@@ -812,7 +821,7 @@ export default function SkillsPage() {
                           {s.calls}
                         </span>
                       )}
-                      <span className={cn(
+                      {!s.read_only_reference && <span className={cn(
                         "absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded pl-1 group-hover:flex",
                         isSkillSelected ? "bg-accent" : "bg-muted",
                       )}>
@@ -828,7 +837,7 @@ export default function SkillsPage() {
                           onClick={(e) => { e.stopPropagation(); setPendingDelete({ kind: "skill", skill: s.name }); }}>
                           <Trash2Icon className="size-3 text-destructive" />
                         </Button>
-                      </span>
+                      </span>}
                     </div>
 
                     {/* expanded: recursive file tree */}
@@ -863,10 +872,14 @@ export default function SkillsPage() {
           {selected && selected.path === null && selectedSkill && (
             <div className="max-w-5xl space-y-5">
               <div>
-                <h2 className="font-mono text-base font-semibold">{selectedSkill.name}</h2>
+                <h2 className="flex flex-wrap items-center gap-2 font-mono text-base font-semibold">
+                  {selectedSkill.name}
+                  {selectedSkill.read_only_reference && <Badge variant="outline">{t("Verified offline reference")}</Badge>}
+                </h2>
                 {selectedSkill.description && (
                   <p className="mt-1 text-sm text-muted-foreground">{selectedSkill.description}</p>
                 )}
+                {selectedSkill.source_path && <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{selectedSkill.source_path}</p>}
                 <div className="mt-2 flex flex-wrap gap-2">
                   {selectedSkill.license && (
                     <Badge variant="outline" className="text-xs font-normal">
@@ -944,7 +957,7 @@ export default function SkillsPage() {
 
                 {/* ── left: linked MCP + visibility ── */}
                 <div className="space-y-5 lg:min-w-0 lg:flex-1">
-                  <div className="space-y-2">
+                  {!selectedSkill.read_only_reference && <div className="space-y-2">
                     <Label className="text-xs text-muted-foreground">
                       {t("Linked MCP")}
                       <span className="ml-1 font-normal"> {t("(tools are disclosed/unlocked only when the skill loads)")}</span>
@@ -964,7 +977,7 @@ export default function SkillsPage() {
                         ))}
                       </div>
                     )}
-                  </div>
+                  </div>}
 
                   <div className="space-y-2">
                     <Label className="text-xs text-muted-foreground">{t("Visibility (granted per agent)")}</Label>

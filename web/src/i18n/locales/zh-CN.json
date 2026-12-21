@@ -3271,6 +3271,7 @@
   "Offline CVE": "离线 CVE",
   "Offline query": "离线查询",
   "Offline reference resources": "离线参考资料",
+  "Verified offline reference": "已校验的离线参考技能",
   "Preview knowledge import": "预览知识库导入",
   "Preview remote sync": "预览远程同步",
   "Read-only export token": "只读导出令牌",
@@ -3726,5 +3727,18 @@
   "No currently active tasks": "当前没有活动任务",
   "Recent notification deliveries": "近期通知投递",
   "Telegram, webhook, email and other configured channels": "Telegram、Webhook、邮件及其他已配置渠道",
-  "No recent notification deliveries": "近期没有通知投递"
+  "No recent notification deliveries": "近期没有通知投递",
+  "Follow global egress policy": "跟随全局出口策略",
+  "Direct connection allowed": "允许直连",
+  "Prefer proxy, ask before direct": "优先走代理，直连需审批",
+  "Proxy required, block direct": "必须走代理，禁止直连",
+  "Task egress policy": "任务出口策略",
+  "Direct route": "当前出口为直连",
+  "Egress blocked": "出口已阻断",
+  "Task egress policy updated": "任务出口策略已更新",
+  "Could not load task egress policy: {error}": "无法读取任务出口策略：{error}",
+  "Could not update task egress policy: {error}": "无法更新任务出口策略：{error}",
+  "V0.5 domain skills": "V0.5 域技能",
+  "V0.5 Nuclei templates": "V0.5 Nuclei 模板",
+  "Search V0.5 skills": "搜索 V0.5 技能资料"
 }

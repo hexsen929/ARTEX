@@ -578,6 +578,9 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	if res := intercept.GateRenderedURL(ctx, key, rawURL); res.Code != "" {
 		return actool.Errorf(guard.TargetBlockMessage(res)), nil
 	}
+	if err := intercept.CheckActionPolicy(ctx, key, nil, rawURL, method); err != nil {
+		return actool.Errorf(err.Error()), nil
+	}
 	if err := intercept.CheckStatefulTool(ctx, key, nil, rawURL, method); err != nil {
 		return actool.Errorf(err.Error()), nil
 	}
@@ -608,8 +611,8 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 		base = tr
 	}
 	governor := egress.Current()
-	if scope, ok := intercept.TargetScopeFromContext(ctx); ok && scope.NoiseLevel != 0 {
-		governor = egress.ForTaskNoiseLevel(scope.NoiseLevel)
+	if scope, ok := intercept.TargetScopeFromContext(ctx); ok && scope.CurrentNoiseLevel() != 0 {
+		governor = egress.ForTaskNoiseLevel(scope.CurrentNoiseLevel())
 	}
 	client.Transport = governor.Transport(key, base)
 	resp, err := client.Do(req)
@@ -619,9 +622,7 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	defer resp.Body.Close()
 	intercept.RecordStatefulReadOnly(ctx, key, nil, rawURL, method)
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if scope, ok := intercept.TargetScopeFromContext(ctx); ok && scope.RecordTargetSignal != nil {
-		scope.RecordTargetSignal(ctx, req.URL.Hostname(), resp.StatusCode)
-	}
+	intercept.RecordTargetObservation(ctx, resp.Request.URL.Hostname(), resp.StatusCode, string(respBody))
 	out := map[string]any{"status": resp.StatusCode, "body": string(respBody)}
 	b, _ := json.Marshal(out)
 	return actool.Text(actool.Capture(tc, string(b))), nil

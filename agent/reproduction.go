@@ -12,7 +12,7 @@ func ReproductionSchema() map[string]any {
 		"expected": str("Expected observation"),
 		"proves":   str("What this step proves"),
 	}, "title", "request", "expected")
-	return map[string]any{"type": "object", "description": "Optional saved observations, not a new probe or verification claim. For important findings include the shortest reproducible chain of at most five necessary steps, and explain why the observed chain is longer when it exceeds twice that length. Reference only traffic already bound to this finding.", "properties": map[string]any{
+	return map[string]any{"type": "object", "description": "Saved observations, never a new probe or verification claim. Before saving or publishing an important finding report, include the shortest reproducible chain of at most five necessary steps, and explain why the observed chain is longer when it exceeds twice that length. Reference only traffic already bound to this finding.", "properties": map[string]any{
 		"entry_point": str("Observed entry point"), "provenance": str("Source of these saved observations"),
 		"prerequisites":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 16},
 		"shortest_path":           map[string]any{"type": "array", "description": "The shortest chain that reproduces the reported impact, at most five necessary steps. Each step states its request and expected observation.", "items": shortestStep, "minItems": 1, "maxItems": 5},

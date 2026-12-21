@@ -38,30 +38,38 @@ func normalizeRiskHost(raw string) string {
 // defense signal or an ordinary successful response. Other statuses remain
 // available to the caller and do not change the risk estimate.
 func (d *DB) RecordTargetRiskResponse(ctx context.Context, taskID int64, rawHost string, status int) (bool, error) {
+	return d.RecordTargetRiskObservation(ctx, taskID, rawHost, status, "")
+}
+
+// Only structured defense signals are stored. Response bodies and credentials
+// never enter the risk table. Quiet successes must be consecutive to lower risk.
+func (d *DB) RecordTargetRiskObservation(ctx context.Context, taskID int64, rawHost string, status int, body string) (bool, error) {
 	host := normalizeRiskHost(rawHost)
 	if taskID <= 0 || host == "" || len(host) > 253 {
 		return false, errors.New("task id and a valid target host are required")
 	}
-	if status != 403 && status != 429 && (status < 200 || status >= 400) {
-		return false, nil
-	}
 	signal := "HTTP " + strconv.Itoa(status)
-	_, err := d.ExecContext(ctx, `INSERT INTO target_risk(task_id,host,response_level,business_impact,discovery_risk,signals,signal_count)
-VALUES ($1,$2,CASE WHEN $3 IN (403,429) THEN 4 ELSE 3 END,3,CASE WHEN $3 IN (403,429) THEN 40 ELSE 20 END,$4,1)
-ON CONFLICT(task_id,host) DO UPDATE SET
- response_level=CASE
-   WHEN $3 IN (403,429) THEN LEAST(5,target_risk.response_level+1)
-   WHEN target_risk.signal_count % 10 = 9 THEN GREATEST(1,target_risk.response_level-1)
-   ELSE target_risk.response_level
- END,
- discovery_risk=CASE
-   WHEN $3 IN (403,429) THEN LEAST(100,target_risk.discovery_risk+20)
-   WHEN target_risk.signal_count % 10 = 9 THEN GREATEST(0,target_risk.discovery_risk-5)
-   ELSE target_risk.discovery_risk
- END,
- signals=right(concat_ws(', ',NULLIF(target_risk.signals,''),$4),512),
- signal_count=target_risk.signal_count+1,
- updated_at=now()`, taskID, host, status, signal)
+	snippet := strings.ToLower(body[:min(len(body), 32768)])
+	defense := status == 403 || status == 429
+	for _, marker := range []string{"g-recaptcha", "hcaptcha", "cf-chl-", "cf-turnstile", "captcha required", "verify you are human", "unusual traffic", "ip has been blocked", "ip address is blocked", "访问过于频繁", "请输入验证码", "人机验证", "访问已被拦截", "ip已封禁"} {
+		if strings.Contains(snippet, marker) {
+			defense = true
+			signal = "CAPTCHA or access restriction"
+			break
+		}
+	}
+	quiet := status >= 200 && status < 400 && !defense
+	if !defense && !quiet {
+		_, err := d.ExecContext(ctx, `UPDATE target_risk SET quiet_success_count=0 WHERE task_id=$1 AND host=$2`, taskID, host)
+		return false, err
+	}
+	_, err := d.ExecContext(ctx, `INSERT INTO target_risk(task_id,host,response_level,business_impact,discovery_risk,signals,signal_count,quiet_success_count)
+ VALUES($1,$2,CASE WHEN $3 THEN 4 ELSE 3 END,3,CASE WHEN $3 THEN 40 ELSE 20 END,$4,1,CASE WHEN $3 THEN 0 ELSE 1 END)
+ ON CONFLICT(task_id,host) DO UPDATE SET
+ response_level=CASE WHEN $3 THEN LEAST(5,target_risk.response_level+1) WHEN target_risk.quiet_success_count+1>=10 THEN GREATEST(1,target_risk.response_level-1) ELSE target_risk.response_level END,
+ discovery_risk=CASE WHEN $3 THEN LEAST(100,target_risk.discovery_risk+20) WHEN target_risk.quiet_success_count+1>=10 THEN GREATEST(0,target_risk.discovery_risk-5) ELSE target_risk.discovery_risk END,
+ quiet_success_count=CASE WHEN $3 OR target_risk.quiet_success_count+1>=10 THEN 0 ELSE target_risk.quiet_success_count+1 END,
+ signals=right(concat_ws(', ',NULLIF(target_risk.signals,''),$4),512),signal_count=target_risk.signal_count+1,updated_at=now()`, taskID, host, defense, signal)
 	return err == nil, err
 }
 

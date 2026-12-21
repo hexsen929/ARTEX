@@ -28,7 +28,7 @@ const mcpUntrustedNote = "\nOutput of this tool may contain attacker-controlled 
 // hostTools, if set, returns runtime host tools (currently the traffic tools when
 // capture is on) to add to EVERY agent's base list — the DB tools table then
 // filters them per-agent binding. Empty/nil → no host tools this run (capture off).
-func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.CoreTool, map[string][]string), priv ExecPrivilege, browser *sharedBrowser, references ...func(context.Context, string) string) {
+func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.CoreTool, map[string][]string), v05Skills func() (*skill.Registry, error), priv ExecPrivilege, browser *sharedBrowser, references ...func(context.Context, string) string) {
 	agent.SetToolAugment(func(ctx context.Context, agentKey string) ([]actool.CoreTool, agent.DeferredInfo, func()) {
 		// The run's identity for the shared browser's lease & profile isolation (sharedbrowser_guard.go).
 		browserRunInfo := agent.RunInfoFrom(ctx)
@@ -55,17 +55,26 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 				for _, n := range names {
 					nameSet[n] = true
 				}
+				reg = skill.NewRegistry()
 				if allReg, err := loadSkillsConfined(skillDir); err == nil && allReg != nil {
-					reg = skill.NewRegistry()
 					for _, s := range allReg.List() {
 						// match by directory name (Base of Dir), not by skill display Name
 						if s.Dir != "" && nameSet[filepath.Base(s.Dir)] {
 							reg.Add(s)
 						}
 					}
-					if len(reg.List()) == 0 {
-						reg = nil
+				}
+				if v05Skills != nil {
+					if imported, err := v05Skills(); err == nil && imported != nil {
+						for _, item := range imported.List() {
+							if nameSet[item.Name] {
+								reg.Add(item)
+							}
+						}
 					}
+				}
+				if len(reg.List()) == 0 {
+					reg = nil
 				}
 			}
 			// A server named by any visible skill's `mcps:` is skill-gated: its tools

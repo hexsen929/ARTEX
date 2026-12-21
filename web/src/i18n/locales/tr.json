@@ -3271,6 +3271,7 @@
   "Offline CVE": "Çevrimdışı CVE",
   "Offline query": "Çevrimdışı sorgu",
   "Offline reference resources": "Çevrimdışı başvuru kaynakları",
+  "Verified offline reference": "Doğrulanmış çevrimdışı başvuru",
   "Preview knowledge import": "Bilgi içe aktarmayı önizle",
   "Preview remote sync": "Uzak eşitlemeyi önizle",
   "Read-only export token": "Salt okunur dışa aktarma belirteci",
@@ -3726,5 +3727,18 @@
   "No currently active tasks": "No currently active tasks",
   "Recent notification deliveries": "Recent notification deliveries",
   "Telegram, webhook, email and other configured channels": "Telegram, webhook, email and other configured channels",
-  "No recent notification deliveries": "No recent notification deliveries"
+  "No recent notification deliveries": "No recent notification deliveries",
+  "Follow global egress policy": "Follow global egress policy",
+  "Direct connection allowed": "Direct connection allowed",
+  "Prefer proxy, ask before direct": "Prefer proxy, ask before direct",
+  "Proxy required, block direct": "Proxy required, block direct",
+  "Task egress policy": "Task egress policy",
+  "Direct route": "Direct route",
+  "Egress blocked": "Egress blocked",
+  "Task egress policy updated": "Task egress policy updated",
+  "Could not load task egress policy: {error}": "Could not load task egress policy: {error}",
+  "Could not update task egress policy: {error}": "Could not update task egress policy: {error}",
+  "V0.5 domain skills": "V0.5 domain skills",
+  "V0.5 Nuclei templates": "V0.5 Nuclei templates",
+  "Search V0.5 skills": "Search V0.5 skills"
 }

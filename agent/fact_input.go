@@ -80,6 +80,7 @@ func factItemSchema() map[string]any {
 		"resolved_hint_id":    map[string]any{"type": "integer", "minimum": 1, "description": "Optional local review hint ID this fact resolves. The server closes it only when this fact's evidence is tied to a recorded activity or operator message."},
 		"reopens_finding_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1}, "maxItems": 16, "description": "Findings-table IDs of earlier false positives directly contradicted by this new observed fact. Requires server-corroborated evidence and affected asset overlap."},
 		"outcome":             map[string]any{"type": "string", "enum": []string{"positive", "negative", "inconclusive"}, "description": "Observed outcome of this test. Only evidenced negative outcomes contribute to the strategy ladder. Tool/network failures are inconclusive."},
+		"test_kind":           map[string]any{"type": "string", "enum": []string{"observation", "parameter_probe"}, "description": "Type of performed test. Parameter probes require the paired parameter_probe evidence even if prose uses other wording."},
 		"parameter_probe":     parameterProbeSchema(),
 		"route_matrix":        routeMatrixSchema(),
 	}, "summary")
@@ -231,7 +232,7 @@ func exactFactFields(in json.RawMessage, topLevel bool) (map[string]json.RawMess
 	}
 	for name := range fields {
 		switch name {
-		case "summary", "detail", "evidence", "confidence", "source", "intent_id", "asset_ids", "tested_asset_ids", "resolved_hint_id", "reopens_finding_ids", "outcome", "parameter_probe", "route_matrix":
+		case "summary", "detail", "evidence", "confidence", "source", "intent_id", "asset_ids", "tested_asset_ids", "resolved_hint_id", "reopens_finding_ids", "outcome", "test_kind", "parameter_probe", "route_matrix":
 		case "facts":
 			if !topLevel {
 				return nil, fmt.Errorf("unknown field %q", name)

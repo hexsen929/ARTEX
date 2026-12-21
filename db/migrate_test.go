@@ -166,7 +166,7 @@ func assertEmbeddedApplied(t *testing.T, d *DB) []appliedMigration {
 		{42, "0042_armor_mode.sql"}, {43, "0043_task_noise_level.sql"},
 		{44, "0044_hint_resolution.sql"}, {45, "0045_target_risk.sql"},
 		{46, "0046_route_reviews.sql"}, {47, "0047_related_domain_suggestions.sql"},
-		{48, "0048_eval_samples.sql"}, {49, "0049_finding_reopen_events.sql"}, {50, "0050_goal_progress_notifications.sql"}}
+		{48, "0048_eval_samples.sql"}, {49, "0049_finding_reopen_events.sql"}, {50, "0050_goal_progress_notifications.sql"}, {51, "0051_task_execution_policy.sql"}}
 	if len(applied) != len(want) {
 		t.Fatalf("schema_migrations = %+v, want versions 1 to %d", applied, len(want))
 	}

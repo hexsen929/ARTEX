@@ -941,6 +941,11 @@ FROM findings WHERE id=$1 FOR UPDATE`, id).Scan(&from, &nodeID)
 	if from == state {
 		return from, true, false, nil
 	}
+	if state == FindingReportSubmitted || state == FindingReportAccepted {
+		if err := requireFindingReportQualityTx(ctx, tx, id); err != nil {
+			return "", false, false, err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE findings SET report_state=$2 WHERE id=$1`, id, state); err != nil {
 		return from, true, false, err
 	}

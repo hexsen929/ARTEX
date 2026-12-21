@@ -93,13 +93,16 @@ const DefaultTargetWaitBound = 300 * time.Second
 // Interceptor is the one that owns the gate of this session, so that code
 // holding only a context (an HTTP redirect callback) can reach it.
 type TargetScope struct {
-	TaskID             string
-	NoiseLevel         int
-	ConversationID     int64
-	RecordTargetSignal func(context.Context, string, int)
-	Enabled            func() bool
-	WaitBound          time.Duration
-	Interceptor        *Interceptor
+	TaskID                  string
+	NoiseLevel              int
+	NoiseLevelNow           func() int
+	ActionPolicy            func(context.Context, string, []byte, string, string) error
+	RecordTargetObservation func(context.Context, string, int, string)
+	ConversationID          int64
+	RecordTargetSignal      func(context.Context, string, int)
+	Enabled                 func() bool
+	WaitBound               time.Duration
+	Interceptor             *Interceptor
 
 	AssessmentIdentity config.AssessmentIdentity // operator-configured identity of this task only
 }

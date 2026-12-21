@@ -711,7 +711,7 @@ ORDER BY b.position, b.id`, findingID)
 	}, nil
 }
 
-func (d *DB) SetFindingReportVersionByNodeID(ctx context.Context, nodeID int64, report string, version *int64) (n int64, err error) {
+func (d *DB) SetFindingReportVersionByNodeID(ctx context.Context, nodeID int64, report string, version *int64, reproductions ...*Reproduction) (n int64, err error) {
 	err = d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
 		var id int64
 		if err := tx.QueryRow(`SELECT id FROM findings WHERE node_id=$1`, nodeID).Scan(&id); err != nil {
@@ -722,6 +722,21 @@ func (d *DB) SetFindingReportVersionByNodeID(ctx context.Context, nodeID int64, 
 		}
 		if err := LockFindingEvidenceTx(tx, id, version); err != nil {
 			return err
+		}
+		if len(reproductions) > 0 {
+			if err := saveReproductionTx(ctx, tx, id, reproductions[0]); err != nil {
+				return err
+			}
+			var current int64
+			if err := tx.QueryRowContext(ctx, `SELECT evidence_version FROM findings WHERE id=$1`, id).Scan(&current); err != nil {
+				return err
+			}
+			version = &current
+		}
+		if strings.TrimSpace(report) != "" {
+			if err := requireFindingReportQualityTx(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		res, err := tx.Exec(`UPDATE findings SET report=$2,report_evidence_version=COALESCE($3::bigint,CASE WHEN evidence_version=0 THEN 0 ELSE -1 END) WHERE id=$1`, id, report, version)
 		if err != nil {

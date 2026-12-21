@@ -72,6 +72,8 @@ type Task struct {
 	CoverageEnabled         bool `json:"coverage_enabled"`       // asset coverage feature switch (fixed at creation, on by default)
 	noiseLevel              atomic.Int32
 	targetRiskSignal        func(context.Context, string, int)
+	targetRiskObservation   func(context.Context, string, int, string)
+	actionPolicy            func(context.Context, string, []byte, string, string) error
 	targetRiskSuccessCounts sync.Map               // normalized host -> *atomic.Uint64
 	FirstRunAt              int64                  `json:"first_run_at,omitempty"`
 	DeadlineAt              int64                  `json:"deadline_at,omitempty"`
@@ -1139,20 +1141,15 @@ func (m *Manager) taskFromPG(pt *pgdb.Task) *Task {
 	t.assessmentIdentity = m.taskUserAgents[t.ID]
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	t.targetRiskSignal = func(ctx context.Context, host string, status int) {
-		if status >= 200 && status < 400 {
-			key := strings.ToLower(strings.TrimSpace(host))
-			counterValue, _ := t.targetRiskSuccessCounts.LoadOrStore(key, &atomic.Uint64{})
-			if counterValue.(*atomic.Uint64).Add(1)%10 != 0 {
-				return
-			}
-		}
-		changed, err := m.pg.RecordTargetRiskResponse(ctx, taskID, host, status)
-		if err != nil {
-			log.Printf("[risk] failed to update task target profile: task=%d status=%d err=%v", taskID, status, err)
-		} else if changed && (status == 403 || status == 429) {
-			log.Printf("[risk] task target profile raised: task=%d host=%s status=%d", taskID, host, status)
+		_, _ = m.pg.RecordTargetRiskResponse(ctx, taskID, host, status)
+	}
+	t.targetRiskObservation = func(ctx context.Context, host string, status int, body string) {
+		if _, err := m.pg.RecordTargetRiskObservation(ctx, taskID, host, status, body); err != nil {
+			log.Printf("[risk] response observation could not be saved: task=%d status=%d", taskID, status)
 		}
 	}
+	t.actionPolicy = m.taskActionPolicy(t)
+
 	m.configureTaskProtection(t)
 	return t
 }
@@ -1170,7 +1167,7 @@ func (t *Task) NoiseLevel() int {
 // API takes effect on the next tool call.
 func (t *Task) targetScope(wait time.Duration) intercept.TargetScope {
 	return intercept.TargetScope{
-		TaskID: t.ID, NoiseLevel: t.NoiseLevel(), RecordTargetSignal: t.targetRiskSignal, Enabled: t.targetGate.Load, WaitBound: wait, Interceptor: t.interceptor,
+		TaskID: t.ID, NoiseLevel: t.NoiseLevel(), NoiseLevelNow: t.NoiseLevel, ActionPolicy: t.actionPolicy, RecordTargetObservation: t.targetRiskObservation, RecordTargetSignal: t.targetRiskSignal, Enabled: t.targetGate.Load, WaitBound: wait, Interceptor: t.interceptor,
 		AssessmentIdentity: t.assessmentIdentity,
 	}
 }

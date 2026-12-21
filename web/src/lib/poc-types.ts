@@ -75,6 +75,9 @@ export interface KBImportReport {
 export interface KBOfflineStatus {
 	knowledge_available?: boolean;
 	knowledge_count?: number;
+  skills_available?: boolean;
+  skills_count?: number;
+  nuclei_templates_count?: number;
   cve_available: boolean;
   cve_count?: number;
   corpus_available: boolean;

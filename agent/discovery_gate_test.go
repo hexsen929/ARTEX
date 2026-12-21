@@ -120,6 +120,11 @@ func TestDiscoveryQualityGateTableDriven(t *testing.T) {
 		"discovery_artifact": {
 			"wordlist_run": {"wordlist": "skills/api-recon/wordlists/api.txt", "entries_tested": 120, "discovered": ["/api/v1/users"]},
 			"nested_paths": ["/api/v1/users/profile", "/api/v1/users/keys"],
+			"parameter_probes": [
+				{"baseline":{"value":"valid-user-id","real":true,"status":200,"bytes":128,"param_hits":["id"],"snippet":"profile record"},"control":{"value":"does-not-exist","status":404,"bytes":32,"param_hits":[]},"same_ua":true,"interval_ms":250,"diff":"valid user id returns a profile"},
+				{"baseline":{"value":"member","real":true,"status":200,"bytes":96,"param_hits":["role"],"snippet":"role member"},"control":{"value":"imaginary-role","status":403,"bytes":24,"param_hits":[]},"same_ua":true,"interval_ms":300,"diff":"valid role receives an accepted response"},
+				{"baseline":{"value":"2","real":true,"status":200,"bytes":512,"param_hits":["page"],"snippet":"page 2 results"},"control":{"value":"971","status":400,"bytes":24,"param_hits":[]},"same_ua":true,"interval_ms":350,"diff":"valid page value returns the second page"}
+			],
 			"parameters_tested": ["id", "role", "page"],
 			"method_matrix": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
 			"static_docs_js_reviewed": ["/docs", "/static/app.js"]

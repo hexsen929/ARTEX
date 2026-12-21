@@ -57,7 +57,7 @@ def _stage(archive,output,digest,final_output):
                 raise ValueError('unsafe archive path')
             if len(p.parts)<2: continue
             rel=PurePosixPath(*p.parts[1:])
-            selected=(str(rel) in ('redteam/knowledge.db','redteam/cve.db','redteam/trickest.db') or str(rel).startswith(('redteam/pocs/','redteam/kb-tgsec/','redteam/exploitarium/','skills/_domains/','data/tools/wordlists/','data/tools/suo5-payloads/')))
+            selected=(str(rel) in ('redteam/knowledge.db','redteam/cve.db','redteam/trickest.db','sql/artex_schema.sql.gz','install-manifest.json','LICENSE','NOTICE','安装说明.md','SOURCE-OFFER.txt') or str(rel).startswith(('redteam/pocs/','redteam/kb-tgsec/','redteam/exploitarium/','skills/_domains/','nuclei-templates/','data/tools/mcp/','data/tools/wordlists/','data/tools/suo5-payloads/')) or (str(rel).startswith('skills/') and not str(rel).startswith('skills/_domains/')))
             if not selected: continue
             if p.name in ('','.') or not regular:
                 if kind not in (0,stat.S_IFDIR): raise ValueError('resource symlinks/devices are refused')
@@ -76,29 +76,8 @@ def _stage(archive,output,digest,final_output):
                     f.write(b)
                 if copied!=size: raise ValueError('archive member size mismatch')
             target.chmod(0o600);files+=1
-    with contextlib.closing(sqlite3.connect(output/'catalog.db')) as index:
-        index.execute('CREATE TABLE documents(id INTEGER PRIMARY KEY,path TEXT UNIQUE,title TEXT,content TEXT,sha256 TEXT)')
-        index.execute("CREATE VIRTUAL TABLE documents_fts USING fts5(title,content,content='documents',content_rowid='id',tokenize='trigram')")
-        seen=set();duplicates=0;truncated=0
-        roots=[output/'redteam/kb-tgsec',output/'redteam/exploitarium',output/'redteam/pocs',output/'skills/_domains']
-        for root in roots:
-            if not root.exists():continue
-            for p in sorted(root.rglob('*')):
-                if not p.is_file() or p.suffix.lower() not in TEXT or p.stat().st_size>4*1024*1024: continue
-                b=p.read_bytes()
-                if b'\0' in b: continue
-                sha=hashlib.sha256(b).hexdigest()
-                if sha in seen: duplicates+=1;continue
-                seen.add(sha)
-                try: text=b.decode('utf-8')
-                except UnicodeDecodeError: continue
-                # The index is bounded. The untouched original remains in the staged tree.
-                if len(text.encode())>256*1024: text=text.encode()[:256*1024].decode('utf-8','ignore');truncated+=1
-                title=next((v.lstrip('#').strip() for v in text.splitlines()[:12] if v.startswith('#')),p.stem)[:500]
-                index.execute('INSERT INTO documents(path,title,content,sha256) VALUES(?,?,?,?)',(p.relative_to(output).as_posix(),title,text,sha))
-        index.execute("INSERT INTO documents_fts(documents_fts) VALUES('rebuild')")
-        count=index.execute('SELECT count(*) FROM documents').fetchone()[0];index.commit()
-    manifest={'format':1,'archive_sha256':digest,'files':files,'bytes':total,'corpus_count':count,'duplicate_contents_skipped':duplicates,'index_truncated':truncated,'databases':{}}
+    index_stats=build_catalog(output)
+    manifest={'format':1,'catalog_format':2,'archive_sha256':digest,'files':files,'bytes':total,**index_stats,'databases':{}}
     for name,table in [('redteam/knowledge.db','poc'),('redteam/cve.db','cve'),('redteam/trickest.db','cve_poc')]:
         p=output/name
         with contextlib.closing(sqlite3.connect(p.resolve().as_uri()+'?mode=ro&immutable=1',uri=True)) as c:
@@ -109,5 +88,68 @@ def _stage(archive,output,digest,final_output):
     os.replace(output,final_output)
     print(json.dumps(manifest,ensure_ascii=False,indent=2))
 
+def build_catalog(root):
+    """Build an FTS catalog while retaining all distinct source paths."""
+    root=Path(root)
+    fd,name=tempfile.mkstemp(prefix='.catalog-reindex-',suffix='.db',dir=root)
+    os.close(fd);catalog=Path(name)
+    count=0;duplicates=0;truncated=0;seen=set()
+    try:
+        with contextlib.closing(sqlite3.connect(catalog)) as index:
+            index.execute('CREATE TABLE documents(id INTEGER PRIMARY KEY,path TEXT UNIQUE,title TEXT,content TEXT,sha256 TEXT)')
+            index.execute("CREATE VIRTUAL TABLE documents_fts USING fts5(title,content,content='documents',content_rowid='id',tokenize='trigram')")
+            for p in sorted(root.rglob('*')):
+                if not p.is_file() or p.relative_to(root).as_posix() in ('manifest.json','catalog.db') or p.suffix.lower() not in TEXT or p.stat().st_size>4*1024*1024: continue
+                b=p.read_bytes()
+                if b'\0' in b: continue
+                sha=hashlib.sha256(b).hexdigest()
+                # Duplicate content still receives a row for each path. Skill
+                # lookup and search results must retain the selected source path.
+                if sha in seen: duplicates+=1
+                else: seen.add(sha)
+                try: text=b.decode('utf-8')
+                except UnicodeDecodeError: continue
+                if len(text.encode())>256*1024: text=text.encode()[:256*1024].decode('utf-8','ignore');truncated+=1
+                title=next((v.lstrip('#').strip() for v in text.splitlines()[:12] if v.startswith('#')),p.stem)[:500]
+                index.execute('INSERT INTO documents(path,title,content,sha256) VALUES(?,?,?,?)',(p.relative_to(root).as_posix(),title,text,sha))
+            index.execute("INSERT INTO documents_fts(documents_fts) VALUES('rebuild')")
+            count=index.execute('SELECT count(*) FROM documents').fetchone()[0]
+            index.commit()
+        with catalog.open('rb') as source:
+            os.fsync(source.fileno())
+        catalog.chmod(0o600)
+        os.replace(catalog,root/'catalog.db')
+        return {'corpus_count':count,'duplicate_content_paths':duplicates,'duplicate_contents_skipped':0,'index_truncated':truncated}
+    finally:
+        if catalog.exists(): catalog.unlink()
+
+def reindex(root,expected):
+    root=Path(root)
+    manifest_path=root/'manifest.json'
+    manifest=json.loads(manifest_path.read_text(encoding='utf-8'))
+    if manifest.get('archive_sha256')!=expected:
+        raise ValueError('installed snapshot archive SHA-256 does not match the expected source')
+    for name,table in [('redteam/knowledge.db','poc'),('redteam/cve.db','cve'),('redteam/trickest.db','cve_poc')]:
+        path=root/name
+        with path.open('rb') as source: checksum=hashlib.file_digest(source,'sha256').hexdigest()
+        if checksum!=manifest.get('databases',{}).get(name,{}).get('sha256'):
+            raise ValueError(f'{name} does not match the installed manifest')
+        with contextlib.closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro&immutable=1',uri=True)) as c:
+            count=c.execute('SELECT count(*) FROM '+table).fetchone()[0]
+        if count!=manifest['databases'][name]['count']:
+            raise ValueError(f'{name} count does not match the installed manifest')
+    stats=build_catalog(root)
+    manifest.update(stats);manifest['catalog_format']=2
+    with tempfile.NamedTemporaryFile('w',encoding='utf-8',dir=root,delete=False,prefix='.manifest-reindex-',suffix='.json') as f:
+        json.dump(manifest,f,ensure_ascii=False,indent=2);f.write('\n');f.flush();os.fsync(f.fileno());temp=Path(f.name)
+    temp.chmod(0o600);os.replace(temp,manifest_path)
+    print(json.dumps(manifest,ensure_ascii=False,indent=2))
+
 if __name__=='__main__':
-    a=argparse.ArgumentParser(description=__doc__);a.add_argument('archive',type=Path);a.add_argument('output',type=Path);a.add_argument('--sha256',required=True);v=a.parse_args();stage(v.archive,v.output,v.sha256)
+    a=argparse.ArgumentParser(description=__doc__);a.add_argument('archive',type=Path,nargs='?');a.add_argument('output',type=Path,nargs='?');a.add_argument('--sha256',required=True);a.add_argument('--reindex-directory',type=Path);v=a.parse_args()
+    if v.reindex_directory:
+        reindex(v.reindex_directory,v.sha256)
+    elif v.archive and v.output:
+        stage(v.archive,v.output,v.sha256)
+    else:
+        a.error('provide archive and output, or --reindex-directory')

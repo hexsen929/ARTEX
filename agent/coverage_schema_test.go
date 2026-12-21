@@ -18,7 +18,7 @@ func TestRecordCoveragePublishesDiscoveryTypes(t *testing.T) {
 	if err := json.Unmarshal(raw, &published); err != nil {
 		t.Fatal(err)
 	}
-	input := `{"surface":"https://fixture.example/api/","risk_area":"route_discovery","outcome":"no_issue_found","discovery_artifact":{"wordlist_run":{"wordlist":"fixture routes","entries_tested":65,"discovered":[]},"nested_paths":["/api/models"],"parameters_tested":["Authorization"],"method_matrix":["GET: 401","POST: 401"],"static_docs_js_reviewed":["fixture.js"]}}`
+	input := `{"surface":"https://fixture.example/api/","risk_area":"route_discovery","outcome":"no_issue_found","discovery_artifact":{"wordlist_run":{"wordlist":"fixture routes","entries_tested":65,"discovered":[]},"nested_paths":["/api/models"],"parameter_probes":[{"baseline":{"value":"valid-user","real":true,"status":200,"bytes":14,"param_hits":["Authorization"],"snippet":"authenticated"},"control":{"value":"definitely-nonexistent","status":401,"bytes":8,"param_hits":[]},"same_ua":true,"interval_ms":250,"diff":"valid identity receives a different response"}],"parameters_tested":["Authorization"],"method_matrix":["GET: 401","POST: 401"],"static_docs_js_reviewed":["fixture.js"]}}`
 	if err := actool.ValidateInput(published, json.RawMessage(input)); err != nil {
 		t.Fatalf("published schema rejects the handler's supported shape: %v", err)
 	}

@@ -54,7 +54,7 @@ func TestTaskProxyUsesManagedHTTPAndSOCKS5PoolWithCaptureOnAndOff(t *testing.T) 
 				m.taskProxy = newTaskProxyManager(t.TempDir(), emptyTaskTunnelLister{}, m.EffectiveProxy, func() *traffic.Traffic { return m.traffic })
 				t.Cleanup(m.closeTaskProxies)
 
-				proxyAddr, caPath, err := m.TaskProxyForTaskChecked(context.Background(), 41)
+				proxyAddr, caPath, err := m.taskProxy.ForTask(context.Background(), 41, m.TrafficEnabled())
 				if err != nil {
 					t.Fatalf("resolve task proxy: %v", err)
 				}

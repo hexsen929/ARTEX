@@ -175,7 +175,7 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 	// Persistence tools (custom tools, MCP servers, skills) always meet their built-in
 	// approval, in the target-only guard too; see intercept.MatchPersistence.
 	persist := g.interceptor != nil && intercept.IsPersistenceTool(ev.ToolName)
-	if !rules && !gated && !persist {
+	if !rules && !gated && !persist && scope.ActionPolicy == nil {
 		return hook.Result{}
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
@@ -233,6 +233,9 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 		if !g.interceptor.HandleAsk(ctx, convID, dec, ev.ToolName, ev.Input) {
 			return g.block(ev.ToolName, systemBlockMessage("manual approval not granted (user rejected or approval timed out)"), cmd)
 		}
+	}
+	if err := intercept.CheckActionPolicy(ctx, ev.ToolName, ev.Input, "", ""); err != nil {
+		return g.block(ev.ToolName, systemBlockMessage(err.Error()), cmd)
 	}
 	if err := intercept.CheckStatefulTool(ctx, ev.ToolName, ev.Input, "", ""); err != nil {
 		return g.block(ev.ToolName, systemBlockMessage(err.Error()), cmd)

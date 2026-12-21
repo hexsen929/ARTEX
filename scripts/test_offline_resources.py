@@ -13,15 +13,22 @@ def members():
   'OpenAI/redteam/knowledge.db':sqlite_bytes('CREATE TABLE poc(code TEXT); INSERT INTO poc VALUES(\'fixture\');'),
   'OpenAI/redteam/cve.db':sqlite_bytes('CREATE TABLE cve(id TEXT); INSERT INTO cve VALUES(\'CVE-FIXTURE\');'),
   'OpenAI/redteam/kb-tgsec/domain/SKILL.md':b'# Fixture\nsearchable marker-8492\n',
+  'OpenAI/redteam/kb-tgsec/domains/manifest.json':b'{"index_marker":"nested-resource-manifest-2831"}\n',
   'OpenAI/redteam/kb-tgsec/copy/SKILL.md':b'# Fixture\nsearchable marker-8492\n',
   'OpenAI/redteam/exploitarium/fixture.md':b'# Exploitarium\nsearchable marker-8492\n',
   'OpenAI/skills/_domains/web-security/fixture.md':b'# Domains\nsearchable domain-marker-3812\n',
+  'OpenAI/skills/api-recon/SKILL.md':b'---\nname: api-recon\ndescription: core route discovery\n---\nCore skill body.\n',
+  'OpenAI/skills/_domains/web-security/SKILL.md':b'# Shared skill\nsearchable skill-shared-marker-9182\n',
+  'OpenAI/skills/_domains/api-security/SKILL.md':b'# Shared skill\nsearchable skill-shared-marker-9182\n',
   'OpenAI/data/tools/wordlists/top.txt':b'admin\nlogin\n',
+  'OpenAI/data/tools/mcp/fofa_mcp.py':b'# reference only\ndef serve(): pass\n',
   'OpenAI/data/tools/suo5-payloads/suo5.php':b'<?php // inert template\n',
+  'OpenAI/nuclei-templates/http/fixture.yaml':b'# Nuclei fixture\nid: v05-imported-template\ninfo:\n  name: Offline fixture\n',
+  'OpenAI/install-manifest.json':b'{"product":"V0.5 fixture"}\n',
   'OpenAI/redteam/trickest.db':sqlite_bytes('CREATE TABLE cve_poc(cve_id TEXT); INSERT INTO cve_poc VALUES(\'CVE-FIXTURE-TRICKEST\');'),
  }
 class OfflineResourceTests(unittest.TestCase):
- def test_stages_zip_and_deduplicates_text(self):
+ def test_stages_zip_and_indexes_every_path_with_duplicate_text(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);archive=root/'fixture.zip'
    with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
@@ -29,14 +36,29 @@ class OfflineResourceTests(unittest.TestCase):
    target=root/'resources'
    with archive.open('rb') as source:digest=hashlib.file_digest(source,'sha256').hexdigest()
    m.stage(archive,target,digest);manifest=json.loads((target/'manifest.json').read_text())
-   self.assertEqual(manifest['corpus_count'],3);self.assertEqual(manifest['duplicate_contents_skipped'],1)
+   self.assertEqual(manifest['corpus_count'],12);self.assertEqual(manifest['duplicate_content_paths'],2);self.assertEqual(manifest['duplicate_contents_skipped'],0)
    self.assertEqual(manifest['databases']['redteam/knowledge.db']['count'],1)
    self.assertEqual(manifest['databases']['redteam/trickest.db']['count'],1)
    self.assertTrue((target/'data/tools/wordlists/top.txt').is_file())
+   self.assertTrue((target/'data/tools/mcp/fofa_mcp.py').is_file())
+   self.assertTrue((target/'nuclei-templates/http/fixture.yaml').is_file())
+   self.assertTrue((target/'install-manifest.json').is_file())
+   self.assertTrue((target/'skills/api-recon/SKILL.md').is_file())
    c=sqlite3.connect(f'file:{target}/catalog.db?mode=ro',uri=True)
    try:
-    self.assertEqual(c.execute('SELECT count(*) FROM documents_fts WHERE documents_fts MATCH ?',('"marker-8492"',)).fetchone()[0],2)
+    self.assertEqual(c.execute('SELECT count(*) FROM documents_fts WHERE documents_fts MATCH ?',('"marker-8492"',)).fetchone()[0],3)
     self.assertEqual(c.execute('SELECT count(*) FROM documents_fts WHERE documents_fts MATCH ?',('"domain-marker-3812"',)).fetchone()[0],1)
+    self.assertEqual(c.execute('SELECT count(*) FROM documents_fts WHERE documents_fts MATCH ?',('"skill-shared-marker-9182"',)).fetchone()[0],2)
+    self.assertEqual(c.execute("SELECT count(*) FROM documents WHERE path GLOB 'skills/_domains/*/SKILL.md'").fetchone()[0],2)
+    self.assertEqual(c.execute('SELECT count(*) FROM documents_fts WHERE documents_fts MATCH ?',('"v05-imported-template"',)).fetchone()[0],1)
+    self.assertEqual(c.execute('SELECT count(*) FROM documents_fts WHERE documents_fts MATCH ?',('"nested-resource-manifest-2831"',)).fetchone()[0],1)
+   finally:c.close()
+   m.reindex(target,digest)
+   rebuilt=json.loads((target/'manifest.json').read_text())
+   self.assertEqual(rebuilt['catalog_format'],2)
+   self.assertEqual(rebuilt['corpus_count'],12)
+   c=sqlite3.connect(f'file:{target}/catalog.db?mode=ro',uri=True)
+   try:self.assertEqual(c.execute("SELECT count(*) FROM documents WHERE path GLOB 'skills/_domains/*/SKILL.md'").fetchone()[0],2)
    finally:c.close()
  def test_stages_tar_and_refuses_existing_destination(self):
   with tempfile.TemporaryDirectory() as d:

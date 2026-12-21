@@ -360,7 +360,9 @@ export const api = {
       try {
         const body = await response.json();
         if (typeof body.error === "string") message = body.error;
-      } catch {}
+      } catch {
+        // Error responses from older servers may not contain JSON.
+      }
       throw new ApiError(message, response.status);
     }
     return response.json();
@@ -403,6 +405,8 @@ export const api = {
   offlineStatus: () => get<KBOfflineStatus>("/offline/status"),
   offlineSearch: (q: string) => get<{ items: KBDocument[] }>(`/offline/search?q=${encodeURIComponent(q)}`).then((r) => arr(r.items)),
   offlineTrickestSearch:(q:string)=>get<{items:Array<Record<string,unknown>>}>(`/offline/trickest?q=${encodeURIComponent(q)}`).then((r)=>arr(r.items)),
+  offlineDomainSkills:(q:string)=>get<{items:KBDocument[]}>(`/offline/skills?q=${encodeURIComponent(q)}`).then((r)=>arr(r.items)),
+  offlineDomainSkill:(id:number)=>get<KBDocument>(`/offline/skills/${id}`),
   offlineDocument: (id: number) => get<KBDocument>(`/offline/document?id=${id}`),
   offlineCVE: (q: string) => get<{ items: Record<string, unknown>[] }>(`/cve/search?q=${encodeURIComponent(q)}`).then((r) => arr(r.items)),
   pocConfig: () => get<POCConfig>("/kb/config"),
@@ -616,6 +620,8 @@ export const api = {
       gaps?: { kind: string; surface?: string; risk_area: string }[];
       completeness?: { complete: boolean; state: string; caveat: string };
     }>(`/tasks/${id}/coverage`),
+  taskExecutionPolicy: (id: string) => get<{ policy: { exposure_mode: string }; effective_noise_level: number; route: { mode: string; address?: string; error?: string } }>(`/tasks/${id}/execution-policy`),
+  updateTaskExecutionPolicy: (id: string, exposure_mode: "inherit" | "direct" | "prefer_proxy" | "require_proxy") => put<{ policy: { exposure_mode: string } }>(`/tasks/${id}/execution-policy`, { exposure_mode }),
   taskTargetRisks: (id: string) => get<{ risks: import("@/lib/types").TargetRisk[] }>(`/tasks/${id}/target-risk`),
   setTaskTargetBusinessImpact:(id:string,host:string,business_impact:number)=>patch<{risk:import("@/lib/types").TargetRisk}>(`/tasks/${id}/target-risk/${encodeURIComponent(host)}`,{business_impact}),
   taskRelatedDomains: (id: string) => get<{ items: import("@/lib/types").RelatedDomainSuggestion[]; target_pins_unchanged: true }>(`/tasks/${id}/related-domains?all=1`),

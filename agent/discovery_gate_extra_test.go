@@ -54,6 +54,10 @@ func TestDiscoveryCoverageCrossHostAndMinimumWordlist(t *testing.T) {
 		"discovery_artifact": {
 			"wordlist_run": {"wordlist": "skills/api-recon/wordlists/api.txt", "entries_tested": 126, "discovered": ["/api/v1/users"]},
 			"nested_paths": ["/api/v1/users/profile"],
+			"parameter_probes": [
+				{"baseline":{"value":"valid-user-id","real":true,"status":200,"bytes":128,"param_hits":["id"],"snippet":"profile record"},"control":{"value":"does-not-exist","status":404,"bytes":32,"param_hits":[]},"same_ua":true,"interval_ms":250,"diff":"valid user id returns a profile"},
+				{"baseline":{"value":"member","real":true,"status":200,"bytes":96,"param_hits":["role"],"snippet":"role member"},"control":{"value":"imaginary-role","status":403,"bytes":24,"param_hits":[]},"same_ua":true,"interval_ms":300,"diff":"valid role receives an accepted response"}
+			],
 			"parameters_tested": ["id", "role"],
 			"method_matrix": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
 			"static_docs_js_reviewed": ["/docs", "/static/app.js"]

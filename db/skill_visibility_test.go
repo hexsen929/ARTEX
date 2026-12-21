@@ -255,3 +255,46 @@ ON CONFLICT (agent_id,skill_name) DO UPDATE SET enabled=EXCLUDED.enabled`, agent
 		t.Fatalf("v2 seed resurrected %s after an operator opt-out: %v", skill, names)
 	}
 }
+
+func TestSeedV05SkillVisibilityDoesNotResurrectOperatorRevocation(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	defer d.Close()
+	agent, err := d.GetAgentByKey("pentest")
+	if err != nil || agent == nil {
+		t.Fatalf("pentest agent: %+v %v", agent, err)
+	}
+	const marker = "v05_domain_skill_visibility_v1"
+	const name = "v05-fixture-domain-skill-1234abcd"
+	previous, hadMarker, err := d.GetSetting(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = d.Exec(`DELETE FROM agent_skill_visibility WHERE agent_id=$1 AND skill_name=$2`, agent.ID, name)
+	_, _ = d.Exec(`DELETE FROM settings WHERE key=$1`, marker)
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM agent_skill_visibility WHERE agent_id=$1 AND skill_name=$2`, agent.ID, name)
+		if hadMarker {
+			_ = d.SetSetting(marker, previous)
+		} else {
+			_, _ = d.Exec(`DELETE FROM settings WHERE key=$1`, marker)
+		}
+	})
+	if err := d.SeedV05SkillVisibility(agent.ID, []string{name, name, "other-skill"}); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := d.AgentSkillNames(agent.ID); err != nil || !slices.Contains(names, name) {
+		t.Fatalf("seeded V0.5 visibility missing: %v err=%v", names, err)
+	}
+	if err := d.ToggleSkillVisibility(agent.ID, name, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SeedV05SkillVisibility(agent.ID, []string{name}); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := d.AgentSkillNames(agent.ID); err != nil || slices.Contains(names, name) {
+		t.Fatalf("operator-revoked V0.5 skill was restored: %v err=%v", names, err)
+	}
+}

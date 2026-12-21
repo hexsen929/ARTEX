@@ -1369,6 +1369,7 @@ type intentItem struct {
 	Consumes     []json.RawMessage `json:"consumes"`
 	WaitForLease bool              `json:"wait_for_lease,omitempty"`
 	StrategyAxis string            `json:"strategy_axis,omitempty"`
+	TestKind     string            `json:"test_kind,omitempty"`
 }
 
 // addOneIntent creates one intent node, links its upstream lineage, and returns the id.
@@ -1410,6 +1411,9 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 			return 0, fmt.Errorf("parent_id %d is a %q node and cannot anchor an intent: intents can only anchor on confirmed [fact/finding] nodes, not on intents/goals/hints; leave parent_ids empty for a top-level brand-new direction", pidv, n.Kind)
 		}
 	}
+	if it.TestKind != "" && it.TestKind != "observation" && it.TestKind != "parameter_probe" {
+		return 0, errors.New("test_kind must be observation or parameter_probe")
+	}
 	if it.StrategyAxis != "" && it.StrategyAxis != "breadth" && it.StrategyAxis != "depth" && it.StrategyAxis != "change_axis" {
 		return 0, fmt.Errorf("strategy_axis must be breadth, depth, or change_axis")
 	}
@@ -1442,6 +1446,9 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 		}
 	}
 	payload := map[string]any{"summary": it.Summary}
+	if it.TestKind != "" {
+		payload["test_kind"] = it.TestKind
+	}
 	if it.StrategyAxis != "" {
 		payload["strategy_axis"] = it.StrategyAxis
 	}
@@ -1502,6 +1509,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			"asset_ids":      map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "the [target asset ids] this direction tests/attacks (**pass whenever possible**, 0/1/many; these are asset ids from list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts etc.) this direction targets. Whenever the direction revolves around concrete assets, be sure to pass them — it is the structured marker of 'which targets this exploration hits', used for coverage dedup and linking the intent into the asset lineage. Leave empty only for pure global recon with truly no concrete target assets."},
 			"parent_ids":     map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "upstream anchor ids (optional, 0/1/many): which [confirmed fact/finding] nodes this direction is synthesized from. **Only existing fact/finding node ids may be passed — not intents/goals/hints** — an intent must anchor on confirmed knowledge, finding-driven rather than planned out of thin air. Pass several when multiple facts jointly produce one new intent; leave empty for a top-level brand-new recon direction (it is automatically attached to the task's origin fact)."},
 			"priority":       intp("priority 0-10, default 5"),
+			"test_kind":      map[string]any{"type": "string", "enum": []string{"observation", "parameter_probe"}, "description": "Use parameter_probe for input-name/value testing, hidden parameter discovery, or parser behavior comparisons. Its facts must provide positive and negative baselines."},
 			"strategy_axis":  map[string]any{"type": "string", "enum": []string{"breadth", "depth", "change_axis"}, "description": "breadth explores another in-scope surface, change_axis tests another capability class, depth continues the same route. After three evidenced negative intents depth is deprioritized and a breadth intent is ensured."},
 			"hypothesis_id":  idp("optional: hypothesis node id this intent tests"),
 			"new_evidence":   str("required when reopening a closed hypothesis"),
@@ -1975,6 +1983,7 @@ type factItem struct {
 	Outcome           string                  `json:"outcome,omitempty"`
 	ReopensFindingIDs []int64                 `json:"reopens_finding_ids"`
 	ParameterProbe    *ParameterProbeEvidence `json:"parameter_probe"`
+	TestKind          string                  `json:"test_kind,omitempty"`
 	RouteMatrix       *RouteMatrixEvidence    `json:"route_matrix"`
 }
 
@@ -2109,6 +2118,7 @@ func (t *ToolSet) recordOneFact(ctx context.Context, it factItem, defaultIntent 
 		intent = defaultIntent
 	}
 	intentSummary := ""
+	intentTestKind := ""
 	if intent > 0 {
 		node, err := t.ts.GetNode(intent)
 		if err != nil {
@@ -2123,6 +2133,7 @@ func (t *ToolSet) recordOneFact(ctx context.Context, it factItem, defaultIntent 
 		}
 		var p map[string]any
 		if json.Unmarshal(node.Payload, &p) == nil {
+			intentTestKind, _ = p["test_kind"].(string)
 			for _, key := range []string{"summary", "detail", "hypothesis", "description"} {
 				if value, ok := p[key].(string); ok {
 					intentSummary += " " + value
@@ -2155,7 +2166,10 @@ func (t *ToolSet) recordOneFact(ctx context.Context, it factItem, defaultIntent 
 			confidence = "inferred"
 		}
 	}
-	if isParameterProbeText(intentSummary + " " + it.Summary + " " + it.Detail) {
+	if it.TestKind != "" && it.TestKind != "observation" && it.TestKind != "parameter_probe" {
+		return 0, errors.New("test_kind must be observation or parameter_probe")
+	}
+	if it.ParameterProbe != nil || it.TestKind == "parameter_probe" || intentTestKind == "parameter_probe" || isParameterProbeText(intentSummary+" "+it.Summary+" "+it.Detail+" "+it.Evidence) {
 		if it.ParameterProbe == nil {
 			return 0, errors.New("parameter_probe is required for parameter testing and must include both a real-value baseline and a non-existent-value control")
 		}
@@ -2179,6 +2193,9 @@ func (t *ToolSet) recordOneFact(ctx context.Context, it factItem, defaultIntent 
 		return 0, errors.New("outcome must be positive, negative, or inconclusive")
 	}
 	payload := map[string]any{"summary": it.Summary, "source": source, "provenance": prov}
+	if it.TestKind != "" {
+		payload["test_kind"] = it.TestKind
+	}
 	if it.Outcome != "" {
 		payload["outcome"] = it.Outcome
 	}

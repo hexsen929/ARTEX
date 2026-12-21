@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -37,12 +38,17 @@ func TestFindingQualityByNodeID(t *testing.T) {
 		t.Fatal(err)
 	}
 	const body = "## Overview\n\nThe 200 carries the victim's order body.\n\n## Fix\n\nbind the owner server-side."
-	if _, err := d.SetFindingReportVersionByNodeID(t.Context(), rec.NodeID, body, nil); err != nil {
-		t.Fatal(err)
+	invalidShortest := &Reproduction{EntryPoint: "fixture", Steps: []ReproductionStep{{Title: "only observed step", Request: "GET /orders", Response: "synthetic response"}}}
+	if _, err := d.SetFindingReportVersionByNodeID(t.Context(), rec.NodeID, body, nil, invalidShortest); !errors.Is(err, ErrReportShortestPath) {
+		t.Fatalf("high-impact report missing required shortest chain: %v", err)
+	}
+	validShortest := &Reproduction{EntryPoint: "fixture", Steps: []ReproductionStep{{Title: "baseline", Request: "GET /orders?id=1", Response: "synthetic normal response"}, {Title: "proof", Request: "GET /orders?id=2", Response: "synthetic victim response"}}, ShortestPath: []ShortestPathStep{{Title: "read another owner's order", Request: "GET /orders?id=2", Expected: "victim order is returned"}}, ActualChainDifference: "The baseline request establishes the owner record before the proof request."}
+	if _, err := d.SetFindingReportVersionByNodeID(t.Context(), rec.NodeID, body, nil, validShortest); err != nil {
+		t.Fatalf("valid shortest-chain report rejected: %v", err)
 	}
 	// Binding or re-binding evidence is what bumps evidence_version; moving it after
 	// the report was written is exactly what makes that report stale.
-	reproduction := &Reproduction{EntryPoint: "fixture.invalid/current", Prerequisites: []string{"synthetic prerequisite"}, Steps: []ReproductionStep{{Title: "current saved step", Request: "GET /current", Response: "synthetic response", Proves: "fixture observation"}}, Provenance: "synthetic fixture"}
+	reproduction := &Reproduction{EntryPoint: "fixture.invalid/current", Prerequisites: []string{"synthetic prerequisite"}, Steps: []ReproductionStep{{Title: "current saved step", Request: "GET /current", Response: "synthetic response", Proves: "fixture observation"}}, ShortestPath: []ShortestPathStep{{Title: "repeat proof", Request: "GET /current", Expected: "same synthetic response"}}, ActualChainDifference: "The logged observation is already the shortest step.", Provenance: "synthetic fixture"}
 	raw, err := json.Marshal(reproduction)
 	if err != nil {
 		t.Fatal(err)
@@ -84,8 +90,8 @@ func TestFindingQualityByNodeID(t *testing.T) {
 	if q.Report != body {
 		t.Errorf("report body = %q, want %q", q.Report, body)
 	}
-	if q.EvidenceVersion != 1 || q.ReportEvidenceVersion != 0 {
-		t.Errorf("versions = %d/%d, want 1/0", q.EvidenceVersion, q.ReportEvidenceVersion)
+	if q.EvidenceVersion != 2 || q.ReportEvidenceVersion != 1 {
+		t.Errorf("versions = %d/%d, want 2/1", q.EvidenceVersion, q.ReportEvidenceVersion)
 	}
 	if !q.ReportStale() {
 		t.Error("a report written before the evidence moved must be stale")

@@ -21,7 +21,7 @@ type taskArchiveTableQuery struct {
 	args  []any
 }
 
-var taskArchiveExtensionTables = []string{"recon_scope_suggestions", "related_domain_suggestions", "route_reviews", "credential_inventory", "finding_checks", "finding_retests", "finding_reopen_events"}
+var taskArchiveExtensionTables = []string{"recon_scope_suggestions", "related_domain_suggestions", "route_reviews", "credential_inventory", "finding_checks", "finding_retests", "finding_reopen_events", "task_execution_policy"}
 
 func taskArchiveExtensionQueries(taskID, explorationID int64) []taskArchiveTableQuery {
 	return []taskArchiveTableQuery{
@@ -33,6 +33,7 @@ func taskArchiveExtensionQueries(taskID, explorationID int64) []taskArchiveTable
 		{"finding_reopen_events", `SELECT * FROM finding_reopen_events WHERE task_id=$1 ORDER BY id`, []any{taskID}},
 		{"finding_checks", `SELECT c.* FROM finding_checks c JOIN findings f ON f.id=c.finding_id WHERE f.task_id=$1 ORDER BY c.id`, []any{taskID}},
 		{"finding_retests", `SELECT c.* FROM finding_retests c JOIN findings f ON f.id=c.finding_id WHERE f.task_id=$1 ORDER BY c.id`, []any{taskID}},
+		{"task_execution_policy", `SELECT * FROM task_execution_policy WHERE task_id=$1 ORDER BY id`, []any{taskID}},
 		{"asset_honeypot_signals", `SELECT s.* FROM asset_honeypot_signals s WHERE s.asset_id IN (` + archiveAssetIDsQuery() + `) ORDER BY s.asset_id,s.source`, []any{taskID, explorationID}},
 	}
 }
@@ -46,6 +47,7 @@ func compactTaskArchiveExtensions(tx *sql.Tx, taskID int64) error {
 		`DELETE FROM recon_scope_suggestions WHERE task_id=$1`,
 		`DELETE FROM related_domain_suggestions WHERE task_id=$1`,
 		`DELETE FROM route_reviews WHERE task_id=$1`,
+		`DELETE FROM task_execution_policy WHERE task_id=$1`,
 	} {
 		if _, err := tx.Exec(query, taskID); err != nil {
 			return fmt.Errorf("compact task extensions: %w", err)
@@ -198,6 +200,14 @@ OR ($3='finding_retests' AND c.agent_key='retester')))`, old, snapshot.TaskID, t
 					warnings = append(warnings, fmt.Sprintf("%s %d was active when archived; restored as stopped without resuming or applying a result", table, id))
 				}
 				warnings = append(warnings, archivedCheckAssetWarnings(table, row, assetMap)...)
+			case "task_execution_policy":
+				if err := requireArchiveExtensionTask(row, snapshot.TaskID); err != nil {
+					return nil, err
+				}
+				mode, _ := row["exposure_mode"].(string)
+				if !ValidExposureMode(mode) {
+					return nil, errors.New("archived task execution policy has an invalid exposure mode")
+				}
 			}
 		}
 		raw, err := json.Marshal(rows)
@@ -259,6 +269,10 @@ func decodeTaskArchiveExtensions(snapshot *TaskArchiveSnapshot) (map[string][]ma
 	for _, table := range taskArchiveExtensionTables {
 		raw, present := snapshot.Tables[table]
 		if !present && snapshot.FormatVersion < 8 && (table == "related_domain_suggestions" || table == "route_reviews" || table == "finding_reopen_events") {
+			raw = json.RawMessage(`[]`)
+			present = true
+		}
+		if !present && snapshot.FormatVersion < 9 && table == "task_execution_policy" {
 			raw = json.RawMessage(`[]`)
 			present = true
 		}

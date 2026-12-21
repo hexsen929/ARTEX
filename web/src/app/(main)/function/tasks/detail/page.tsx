@@ -4,6 +4,7 @@ import { useQueryState } from "@/hooks/use-query-state";
 
 import * as React from "react";
 import { TaskNoiseControl } from "@/components/task-noise-control";
+import { TaskExposureControl } from "@/components/task-exposure-control";
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -414,6 +415,7 @@ function TaskDetailInner() {
           <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
           <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
           <TaskNoiseControl task={task} onUpdated={load} />
+          <TaskExposureControl task={task} />
           <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
           {canArchive ? (
             <AlertDialog>
