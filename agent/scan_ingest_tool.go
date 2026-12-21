@@ -220,7 +220,7 @@ func (t *ToolSet) runScanIngest(ctx context.Context, in json.RawMessage, tc *act
 			out["asset_errors"] = map[string]any{"count": len(res.Errors), "first": errs}
 		}
 	}
-		written, existing, errs, err := t.recordScanFacts(ctx, s.Facts)
+	written, existing, errs, err := t.recordScanFacts(ctx, s.Facts)
 	if err != nil {
 		return actool.Errorf("facts: " + err.Error()), nil
 	}

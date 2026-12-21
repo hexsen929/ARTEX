@@ -14,13 +14,13 @@ import (
 
 // Input bundles what the report needs.
 type Input struct {
-	Title       string
-	Goal        string
-	GeneratedAt time.Time
-	AssetCounts map[string]int
+	Title               string
+	Goal                string
+	GeneratedAt         time.Time
+	AssetCounts         map[string]int
 	ObservedAssetCounts map[string]int
-	Findings    []*db.Node
-	Coverage    *db.CoverageLedger // nil when the task's coverage feature is off
+	Findings            []*db.Node
+	Coverage            *db.CoverageLedger // nil when the task's coverage feature is off
 
 	// Quality carries the standalone findings-row data (poe level, verification
 	// state, the two attestations, both evidence versions and the reporter-written
@@ -88,9 +88,18 @@ func Markdown(in Input) string {
 	}
 	b.WriteString("\n")
 	if in.ObservedAssetCounts != nil {
-		fmt.Fprintf(&b,"- Assets observed during exploration: ")
-		observedTypes:=make([]string,0,len(in.ObservedAssetCounts));for typ:=range in.ObservedAssetCounts{observedTypes=append(observedTypes,typ)};sort.Strings(observedTypes)
-		for i,typ:=range observedTypes{if i>0{b.WriteString(", ")};fmt.Fprintf(&b,"%s %d",typ,in.ObservedAssetCounts[typ])}
+		fmt.Fprintf(&b, "- Assets observed during exploration: ")
+		observedTypes := make([]string, 0, len(in.ObservedAssetCounts))
+		for typ := range in.ObservedAssetCounts {
+			observedTypes = append(observedTypes, typ)
+		}
+		sort.Strings(observedTypes)
+		for i, typ := range observedTypes {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "%s %d", typ, in.ObservedAssetCounts[typ])
+		}
 	}
 	b.WriteString("\n\n")
 

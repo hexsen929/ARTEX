@@ -152,7 +152,7 @@ WHERE t.id=$1 AND n.id=$2 AND n.kind='fact' AND n.payload->>'provenance' IN ('re
 	factsJSON, _ := json.Marshal(factIDs)
 	addedAt := any(nil)
 	reason := fmt.Sprintf("Correlated %d signal class(es) across %d verified fact(s)", len(signals), len(factIDs))
-	if status == "pending" && confidence >= 70 && len(signals)>=2 && len(factIDs)>=2 {
+	if status == "pending" && confidence >= 70 && len(signals) >= 2 && len(factIDs) >= 2 {
 		scoped := &AssetStore{db: s.db, company: s.company, tx: tx}
 		candidate.Source = "agent"
 		candidate.Reason = "automatically added after independent related-domain signals"
