@@ -113,6 +113,8 @@ export default function ProxyPoolPage() {
   const [visibleCredentials, setVisibleCredentials] = React.useState<Set<string>>(new Set());
   const [editingCredentials, setEditingCredentials] = React.useState<Set<string>>(new Set());
   const [credentialBusy, setCredentialBusy] = React.useState<Set<string>>(new Set());
+  const [nodeQuery, setNodeQuery] = React.useState("");
+  const [nodePage, setNodePage] = React.useState(0);
 
   const refresh = React.useCallback(async (resetForm = false) => {
     const next = await http<PoolResponse>("/proxy-pool");
@@ -142,7 +144,7 @@ export default function ProxyPoolPage() {
       () => {
         if (document.visibilityState === "visible") void refresh().catch((e: Error) => setError(e.message));
       },
-      probing ? 600 : 10000,
+      probing ? 2000 : 10000,
     );
     return () => window.clearInterval(timer);
   }, [refresh, busy, probing]);
@@ -286,6 +288,16 @@ export default function ProxyPoolPage() {
   const running = !!pool?.status.enabled;
   const totalNodes = pool?.config.nodes.length ?? 0;
   const activeNodes = pool?.config.nodes.filter((node) => !node.disabled).length ?? 0;
+  const filteredNodes = React.useMemo(() => {
+    const query = nodeQuery.trim().toLocaleLowerCase();
+    const nodes = pool?.config.nodes ?? [];
+    if (!query) return nodes;
+    return nodes.filter((node) => `${node.name} ${node.type} ${node.server} ${node.port} ${node.id}`.toLocaleLowerCase().includes(query));
+  }, [nodeQuery, pool?.config.nodes]);
+  const nodePageSize = 50;
+  const nodePageCount = Math.max(1, Math.ceil(filteredNodes.length / nodePageSize));
+  const currentNodePage = Math.min(nodePage, nodePageCount - 1);
+  const visibleNodes = filteredNodes.slice(currentNodePage * nodePageSize, (currentNodePage + 1) * nodePageSize);
   const healthyNodes =
     pool?.status.health.filter(
       (health) => health.healthy && pool.config.nodes.some((node) => node.id === health.id && !node.disabled),
@@ -497,16 +509,37 @@ export default function ProxyPoolPage() {
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Input
+              aria-label={t("Search proxy nodes")}
+              placeholder={t("Search proxy nodes")}
+              value={nodeQuery}
+              onChange={(event) => { setNodeQuery(event.target.value); setNodePage(0); }}
+              className="min-w-56 max-w-md"
+            />
+            <span className="text-muted-foreground text-xs">
+              {t("Showing {start}–{end} of {total}", {
+                start: filteredNodes.length ? currentNodePage * nodePageSize + 1 : 0,
+                end: Math.min(filteredNodes.length, (currentNodePage + 1) * nodePageSize),
+                total: filteredNodes.length,
+              })}
+            </span>
+          </div>
           {!!pool?.config.nodes.length && (
             <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
                 aria-label={t("Select all proxy nodes")}
-                checked={selectedNodeIDs.size === pool.config.nodes.length}
+                checked={filteredNodes.length > 0 && filteredNodes.every((node) => selectedNodeIDs.has(node.id))}
                 onChange={(event) =>
-                  setSelectedNodeIDs(
-                    event.target.checked ? new Set(pool.config.nodes.map((node) => node.id)) : new Set(),
-                  )
+                  setSelectedNodeIDs((current) => {
+                    const next = new Set(current);
+                    for (const node of filteredNodes) {
+                      if (event.target.checked) next.add(node.id);
+                      else next.delete(node.id);
+                    }
+                    return next;
+                  })
                 }
               />
               {t("Select all")}
@@ -515,7 +548,11 @@ export default function ProxyPoolPage() {
           {pool?.config.nodes.length === 0 && (
             <p className="text-muted-foreground text-sm">{t("No proxy nodes imported")}</p>
           )}
-          {pool?.config.nodes.map((node) => {
+          {!!pool?.config.nodes.length && filteredNodes.length === 0 && (
+            <p className="text-muted-foreground text-sm">{t("No proxy nodes match the search")}</p>
+          )}
+          {visibleNodes.map((node) => {
+            if (!pool) return null;
             const health = pool.status.health.find((h) => h.id === node.id);
             const pinned = pool.status.pinned_id === node.id;
             const credential = nodeCredentials[node.id];
@@ -662,6 +699,13 @@ export default function ProxyPoolPage() {
               </div>
             );
           })}
+          {nodePageCount > 1 && (
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" size="sm" disabled={currentNodePage === 0} onClick={() => setNodePage((page) => Math.max(0, page - 1))}>{t("Previous page")}</Button>
+              <span className="text-muted-foreground text-xs">{t("Page {page} of {total}", { page: currentNodePage + 1, total: nodePageCount })}</span>
+              <Button type="button" variant="outline" size="sm" disabled={currentNodePage + 1 >= nodePageCount} onClick={() => setNodePage((page) => Math.min(nodePageCount - 1, page + 1))}>{t("Next page")}</Button>
+            </div>
+          )}
         </CardContent>
       </Card>
       <details className="group rounded-xl border" data-testid="proxy-pool-advanced">

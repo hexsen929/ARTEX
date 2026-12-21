@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -36,7 +37,7 @@ func TestTaskRiskRequiresApprovalForMutatingRequestAndBlocksRequiredDirectRoute(
 	manager.globalProxy = ""
 	manager.poolProxy = ""
 	manager.mu.Unlock()
-	manager.taskProxy = newTaskProxyManager(t.TempDir(), emptyTaskTunnelLister{}, func() string { return "" }, func() *traffic.Traffic { return nil })
+	manager.taskProxy = newTaskProxyManager(t.TempDir(), emptyTaskTunnelLister{}, manager.EffectiveProxy, func() *traffic.Traffic { return nil })
 	defer manager.closeTaskProxies()
 	if err := policy(t.Context(), "http_request", nil, "https://policy-target.example.test/read", "GET"); err != nil {
 		t.Fatalf("read-only L1 action was blocked: %v", err)
@@ -77,6 +78,19 @@ func TestTaskRiskRequiresApprovalForMutatingRequestAndBlocksRequiredDirectRoute(
 	if route := manager.TaskProxyRouteStatus(t.Context(), taskID); route.Mode != "blocked" || route.ExposureMode != "require_proxy" {
 		t.Fatalf("required-proxy route status=%+v", route)
 	}
+	if _, err := manager.pg.SetTaskExposureMode(t.Context(), taskID, "inherit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.SetPoolProxy("http://127.0.0.1:18080"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = manager.SetPoolProxy("") }()
+	if route := manager.TaskProxyRouteStatus(t.Context(), taskID); route.Mode != "global" {
+		t.Fatalf("inherited policy ignored the active global proxy-pool overlay: %+v", route)
+	}
+	if addr, _, err := manager.TaskProxyForTaskChecked(t.Context(), taskID); err != nil || addr == "" {
+		t.Fatalf("inherited policy did not resolve through the active proxy-pool overlay: addr=%q err=%v", addr, err)
+	}
 	if _, err := manager.pg.SetTaskExposureMode(t.Context(), taskID, "direct"); err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +104,14 @@ func TestTaskRiskRequiresApprovalForMutatingRequestAndBlocksRequiredDirectRoute(
 	transport := (&Server{m: manager}).httpToolTransport(ctx, "http-tool", httpExec{URL: "http://policy-target.example.test/"})
 	if transport == nil || transport.Proxy != nil || transport.DialContext == nil {
 		t.Fatalf("explicit direct policy produced no protected direct HTTP transport: %+v", transport)
+	}
+	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ip":"198.51.100.44"}`)
+	}))
+	defer echo.Close()
+	report := (&Server{m: manager}).measureTaskEgress(t.Context(), taskID, echo.URL, false)
+	if report.Route.Mode != "direct" || report.Task == nil || !report.Task.OK || report.Task.IP != "198.51.100.44" {
+		t.Fatalf("explicit direct policy egress test did not probe direct: %+v", report)
 	}
 }
 

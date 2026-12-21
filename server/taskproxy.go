@@ -303,7 +303,10 @@ func (m *Manager) TaskProxyForTaskChecked(ctx context.Context, taskID int64) (st
 	if err != nil {
 		return "", "", errors.New("task exposure policy unavailable; direct fallback is blocked")
 	}
-	if policy.EffectiveExposureMode == "direct" {
+	// Only an explicit task-level direct choice bypasses the task proxy chain.
+	// An inherited global exposure policy of "direct" still has to honor a
+	// process-local proxy-pool overlay selected by the operator.
+	if policy.ExposureMode == "direct" {
 		return "", "", nil
 	}
 	if m.taskProxy == nil {
@@ -336,7 +339,7 @@ func (m *Manager) TaskProxyRouteStatus(ctx context.Context, taskID int64) TaskPr
 		return TaskProxyRoute{Mode: "blocked", Error: "task exposure policy unavailable"}
 	}
 	capture := m.TrafficEnabled()
-	if policy.EffectiveExposureMode == "direct" {
+	if policy.ExposureMode == "direct" {
 		return TaskProxyRoute{Mode: "direct", ExposureMode: policy.EffectiveExposureMode, Capture: capture}
 	}
 	if m.taskProxy == nil {
