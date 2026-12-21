@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hexsen929/openai/agent"
 	"github.com/hexsen929/openai/db"
 	"github.com/hexsen929/openai/intercept"
 	"github.com/hexsen929/openai/traffic"
@@ -84,6 +85,11 @@ func TestTaskRiskRequiresApprovalForMutatingRequestAndBlocksRequiredDirectRoute(
 	}
 	if route := manager.TaskProxyRouteStatus(t.Context(), taskID); route.Mode != "direct" || route.ExposureMode != "direct" {
 		t.Fatalf("direct route status=%+v", route)
+	}
+	ctx = agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: taskID})
+	transport := (&Server{m: manager}).httpToolTransport(ctx, "http-tool", httpExec{URL: "http://policy-target.example.test/"})
+	if transport == nil || transport.Proxy != nil || transport.DialContext == nil {
+		t.Fatalf("explicit direct policy produced no protected direct HTTP transport: %+v", transport)
 	}
 }
 

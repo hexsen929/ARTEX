@@ -659,6 +659,9 @@ func (s *Server) httpToolTransport(ctx context.Context, key string, spec httpExe
 			if err != nil {
 				return taskProxyUnavailableTransport()
 			}
+			if strings.TrimSpace(addr) == "" {
+				return &http.Transport{DialContext: intercept.PinnedDialer(key, true), DisableKeepAlives: true}
+			}
 			proxyURL, err := url.Parse(proxyURLString(addr))
 			if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
 				return taskProxyUnavailableTransport()
