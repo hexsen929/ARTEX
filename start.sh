@@ -18,12 +18,10 @@ cd "$(dirname "$0")" || exit 1
 # shells without shadowing system commands. The local manifest is advisory and
 # never executes entries at startup.
 if [ -d "$PWD/data/tools" ]; then
-	PATH="${PATH:+$PATH:}$PWD/data/tools"
-	export PATH
+	export PATH="${PATH:+$PATH:}$PWD/data/tools"
 fi
 if [ -d /opt/homebrew/bin ]; then
-	PATH="${PATH:+$PATH:}/opt/homebrew/bin"
-	export PATH
+	export PATH="${PATH:+$PATH:}/opt/homebrew/bin"
 fi
 
 BIN=./openai
