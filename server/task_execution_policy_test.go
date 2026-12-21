@@ -12,9 +12,28 @@ import (
 
 	"github.com/hexsen929/openai/agent"
 	"github.com/hexsen929/openai/db"
+	"github.com/hexsen929/openai/egress"
 	"github.com/hexsen929/openai/intercept"
 	"github.com/hexsen929/openai/traffic"
 )
+
+func TestEffectiveActionLevelFollowsGlobalNoiseProfile(t *testing.T) {
+	previous := egress.CurrentProfile()
+	t.Cleanup(func() { egress.SetProfile(previous) })
+	for _, tc := range []struct {
+		profile string
+		level   int
+	}{{"off", 1}, {"quiet", 1}, {"balanced", 2}, {"aggressive", 3}} {
+		profile, ok := egress.ProfileByName(tc.profile)
+		if !ok {
+			t.Fatalf("unknown fixture profile %s", tc.profile)
+		}
+		egress.SetProfile(profile)
+		if got := effectiveActionLevel(0); got != tc.level {
+			t.Errorf("global profile %s gives action level %d, want %d", tc.profile, got, tc.level)
+		}
+	}
+}
 
 func TestTaskRiskRequiresApprovalForMutatingRequestAndBlocksRequiredDirectRoute(t *testing.T) {
 	skipWithoutDSN(t)

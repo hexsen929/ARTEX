@@ -23,6 +23,8 @@ func effectiveActionLevel(level int) int {
 		return 1
 	case "balanced":
 		return 2
+	case "aggressive":
+		return 3
 	default:
 		return 1
 	}
