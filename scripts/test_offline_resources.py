@@ -14,6 +14,11 @@ def members():
   'OpenAI/redteam/cve.db':sqlite_bytes('CREATE TABLE cve(id TEXT); INSERT INTO cve VALUES(\'CVE-FIXTURE\');'),
   'OpenAI/redteam/kb-tgsec/domain/SKILL.md':b'# Fixture\nsearchable marker-8492\n',
   'OpenAI/redteam/kb-tgsec/copy/SKILL.md':b'# Fixture\nsearchable marker-8492\n',
+  'OpenAI/redteam/exploitarium/fixture.md':b'# Exploitarium\nsearchable marker-8492\n',
+  'OpenAI/skills/_domains/web-security/fixture.md':b'# Domains\nsearchable domain-marker-3812\n',
+  'OpenAI/data/tools/wordlists/top.txt':b'admin\nlogin\n',
+  'OpenAI/data/tools/suo5-payloads/suo5.php':b'<?php // inert template\n',
+  'OpenAI/redteam/trickest.db':sqlite_bytes('CREATE TABLE cve_poc(cve_id TEXT); INSERT INTO cve_poc VALUES(\'CVE-FIXTURE-TRICKEST\');'),
  }
 class OfflineResourceTests(unittest.TestCase):
  def test_stages_zip_and_deduplicates_text(self):
@@ -24,10 +29,14 @@ class OfflineResourceTests(unittest.TestCase):
    target=root/'resources'
    with archive.open('rb') as source:digest=hashlib.file_digest(source,'sha256').hexdigest()
    m.stage(archive,target,digest);manifest=json.loads((target/'manifest.json').read_text())
-   self.assertEqual(manifest['corpus_count'],1);self.assertEqual(manifest['duplicate_contents_skipped'],1)
+   self.assertEqual(manifest['corpus_count'],3);self.assertEqual(manifest['duplicate_contents_skipped'],1)
    self.assertEqual(manifest['databases']['redteam/knowledge.db']['count'],1)
+   self.assertEqual(manifest['databases']['redteam/trickest.db']['count'],1)
+   self.assertTrue((target/'data/tools/wordlists/top.txt').is_file())
    c=sqlite3.connect(f'file:{target}/catalog.db?mode=ro',uri=True)
-   try:self.assertEqual(c.execute('SELECT count(*) FROM documents_fts WHERE documents_fts MATCH ?',('"marker-8492"',)).fetchone()[0],1)
+   try:
+    self.assertEqual(c.execute('SELECT count(*) FROM documents_fts WHERE documents_fts MATCH ?',('"marker-8492"',)).fetchone()[0],2)
+    self.assertEqual(c.execute('SELECT count(*) FROM documents_fts WHERE documents_fts MATCH ?',('"domain-marker-3812"',)).fetchone()[0],1)
    finally:c.close()
  def test_stages_tar_and_refuses_existing_destination(self):
   with tempfile.TemporaryDirectory() as d:

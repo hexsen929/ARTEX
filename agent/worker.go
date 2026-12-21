@@ -436,13 +436,14 @@ func cachePrefixEnabled() bool {
 //   - dynamicHead = workerArtifactSpec(runDir) + noiseProfileBlock
 //
 // Custom DB prompts that reference {{.Now}} remain volatile inside staticPart.
-func workerSystemParts(proxyAddr, caCert, dataDir, runDir string) (staticPart, dynamicHead string) {
+func workerSystemParts(proxyAddr, caCert, dataDir, runDir string, taskContext ...string) (staticPart, dynamicHead string) {
 	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
 	staticPart = body + untrustedContentTail(body) + workerTrafficBlock(caCert != "") + chainskel.WorkerMetaRules
 	dynamicHead = workerArtifactSpec(runDir) + noiseProfileBlock()
+	if len(taskContext)>0 {dynamicHead+=targetRiskBlock(taskContext[0])}
 	return staticPart, dynamicHead
 }
 
@@ -627,7 +628,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			overview += brief
 		}
 	}
-	staticPart, dynamicTail := workerSystemParts(proxyAddr, proxyCACert, w.workDir, runDir)
+	riskContext, _ := ts.TaskTargetRiskContext()
+	staticPart, dynamicTail := workerSystemParts(proxyAddr, proxyCACert, w.workDir, runDir,string(riskContext))
 	dynamicTail += frameLessonsBlock(w.lessonsBlock)
 	if w.wantConstraints() {
 		dynamicTail += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker strictly obeys them during execution

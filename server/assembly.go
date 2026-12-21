@@ -323,6 +323,11 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 			byKey[t.Key] = t
 		}
 		runInfo := agent.RunInfoFrom(ctx)
+		if agentKey == db.RouteRecheckArbiterAgentKey && runInfo.TaskID > 0 && runInfo.ExplorationID > 0 {
+			reviewTools := agent.NewToolSet(pg.Exploration(runInfo.ExplorationID), agentKey)
+			reviewTools.SetTaskID(runInfo.TaskID)
+			tools = append(append([]actool.CoreTool(nil), tools...), reviewTools.RouteReviewTools()...)
+		}
 		resolve := func(t actool.CoreTool, row *db.Tool) actool.CoreTool {
 			var schema map[string]any
 			if len(row.Schema) > 0 {

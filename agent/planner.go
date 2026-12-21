@@ -519,12 +519,16 @@ Task goal: {{.Goal}}
 
 No duplicates, no padding; but when the goal is unmet and there are uncovered, deeper plays, dispatch them. Concise, focused, efficient.`
 
-func plannerSystem(goal, dataDir, workDir string) string {
+func plannerSystem(goal, dataDir, workDir string, taskContext ...string) string {
 	if armorRuntimeEnabled() {
 		goal = armorGoalView(goal)
 	}
 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
-	return body + untrustedDataRules + artifactSpec(workDir) + noiseProfileBlock() + chainskel.PlannerMetaRules
+	risk := ""
+	if len(taskContext) > 0 {
+		risk = targetRiskBlock(taskContext[0])
+	}
+	return body + risk + "\n\nRead strategy_ladder and target_risk in graph_overview. After three consecutive evidenced negative intents, keep depth work available at low priority and dispatch breadth or change_axis work in the same batch. Interrupted or unverified work is inconclusive. Explicitly label fact outcome and intent strategy_axis. Only the independent recheck_arbiter may confirm route abandonment.\n" + untrustedDataRules + artifactSpec(workDir) + noiseProfileBlock() + chainskel.PlannerMetaRules
 }
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution
@@ -645,7 +649,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// The main run directory <workDir>/tasks/<taskID>/main; create it first.
 	taskDir := ensureRunDir(p.workDir, taskID, 0)
 	ctx = intercept.WithReviewContext(ctx, taskDir, intercept.ReviewBackground{})
-	sysBody := plannerSystem(goal, p.workDir, taskDir) + frameLessonsBlock(p.lessonsBlock)
+	riskContext, _ := ts.TaskTargetRiskContext()
+	sysBody := plannerSystem(goal, p.workDir, taskDir, string(riskContext)) + frameLessonsBlock(p.lessonsBlock)
 	constraints := ""
 	if p.wantConstraints() {
 		constraints = constraintBlock(ts)

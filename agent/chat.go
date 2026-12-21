@@ -98,13 +98,27 @@ func isOrchestrationChatAgent(agentKey string) bool {
 // WebFetch/Bash or task traces/findings), so all of them get the code-owned
 // untrusted-content tail after the editable body. Execution chat agents also get
 // the session working-directory notice and active noise profile guidance.
-func chatSystem(agentKey, dataDir, workDir string) string {
+type taskRiskContextKey struct{}
+
+func withTaskChatTargetRisk(ctx context.Context, raw string) context.Context {
+	return context.WithValue(ctx, taskRiskContextKey{}, raw)
+}
+func taskChatTargetRiskFrom(ctx context.Context) string {
+	raw, _ := ctx.Value(taskRiskContextKey{}).(string)
+	return raw
+}
+
+func chatSystem(agentKey, dataDir, workDir string, taskContext ...string) string {
 	body := renderSystem(agentKey, DefaultAssistantPrompt, chatVars{DataDir: dataDir, Now: nowStr()})
 	body += untrustedContentTail(body)
 	if isOrchestrationChatAgent(agentKey) {
 		return body + armorBlock(agentKey)
 	}
-	return body + chatWorkDirSpec(workDir) + noiseProfileBlock() + armorBlock(agentKey)
+	risk := ""
+	if len(taskContext) > 0 {
+		risk = targetRiskBlock(taskContext[0])
+	}
+	return body + chatWorkDirSpec(workDir) + noiseProfileBlock() + risk + armorBlock(agentKey)
 }
 
 // chatBaseTools returns the built-in base tool set for a chat agent before
@@ -228,7 +242,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		bashEnv = proxyEnv(proxyAddress, proxyCertificate) // per-task route is resolved by the host, never silently bypassed
 	}
 
-	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir)+chatCapabilityNoticeFrom(ctx)+taskChatConstraintsFrom(ctx), def)
+	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir, taskChatTargetRiskFrom(ctx))+chatCapabilityNoticeFrom(ctx)+taskChatConstraintsFrom(ctx), def)
 	opts := agentcore.Options{
 		Provider:        c.prov,
 		SystemPrompt:    system,

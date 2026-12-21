@@ -220,7 +220,7 @@ func (t *ToolSet) runScanIngest(ctx context.Context, in json.RawMessage, tc *act
 			out["asset_errors"] = map[string]any{"count": len(res.Errors), "first": errs}
 		}
 	}
-	written, existing, errs, err := t.recordScanFacts(s.Facts)
+		written, existing, errs, err := t.recordScanFacts(ctx, s.Facts)
 	if err != nil {
 		return actool.Errorf("facts: " + err.Error()), nil
 	}
@@ -236,7 +236,7 @@ func (t *ToolSet) runScanIngest(ctx context.Context, in json.RawMessage, tc *act
 // excludes the source because the server derives provenance from the recorded
 // activity and may downgrade the source a re-ingestion declares (#124 row 1), so
 // comparing it would rewrite the same fact on every run.
-func (t *ToolSet) recordScanFacts(facts []factItem) (written, existing int, errs []string, err error) {
+func (t *ToolSet) recordScanFacts(ctx context.Context, facts []factItem) (written, existing int, errs []string, err error) {
 	seen := map[string]bool{}
 	key := func(summary, detail string) string { return summary + "\x00" + detail }
 	for before, more := int64(0), true; more; {
@@ -262,7 +262,7 @@ func (t *ToolSet) recordScanFacts(facts []factItem) (written, existing int, errs
 			existing++
 			continue
 		}
-		if _, err := t.recordOneFact(f, t.ownerNode); err != nil {
+		if _, err := t.recordOneFact(ctx, f, t.ownerNode); err != nil {
 			if len(errs) < scanNotableMax {
 				errs = append(errs, err.Error())
 			}

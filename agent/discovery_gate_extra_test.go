@@ -83,8 +83,12 @@ func TestDiscoveryCoverageCrossHostAndMinimumWordlist(t *testing.T) {
 	}
 
 	// Same-host exhaustion claim on main.lab.local succeeds.
-	mainHyp := json.RawMessage(`{"hypothesis":"Discover routes on https://main.lab.local/","status":"closed","close_reason":"route space exhausted on main.lab.local"}`)
+	mainHyp := json.RawMessage(`{"hypothesis":"Discover routes on https://main.lab.local/","route_key":"main.lab.local:route-discovery","status":"open"}`)
 	if res, err := plannerTS.upsertHypothesis().Call(t.Context(), mainHyp, nil); err != nil || res.IsError {
-		t.Fatalf("expected same-host main.lab.local exhaustion accepted, got err=%v res=%s", err, res.Flatten())
+		t.Fatalf("expected same-host route hypothesis to remain open awaiting independent review, got err=%v res=%s", err, res.Flatten())
+	}
+	closeHyp := json.RawMessage(`{"hypothesis":"Discover routes on https://main.lab.local/","route_key":"main.lab.local:route-discovery","status":"closed","close_reason":"route space exhausted on main.lab.local"}`)
+	if res, err := plannerTS.upsertHypothesis().Call(t.Context(), closeHyp, nil); err == nil && !res.IsError {
+		t.Fatalf("executor closed the route without independent recheck: %s", res.Flatten())
 	}
 }

@@ -81,13 +81,14 @@ func (s *Server) registerOfflineRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/offline/status", s.offlineStatus)
 	mux.HandleFunc("GET /api/offline/search", s.offlineSearch)
 	mux.HandleFunc("GET /api/offline/document", s.offlineDocument)
+	mux.HandleFunc("GET /api/offline/trickest", s.offlineTrickestSearch)
 	s.registerCVERoutes(mux)
 }
 func (s *Server) offlineStatus(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"cve_available": false, "corpus_available": false, "knowledge_available": false, "notice": "Offline source claims, not current-target verification; no imported scripts are executed"}
+	out := map[string]any{"cve_available": false, "corpus_available": false, "knowledge_available": false, "trickest_available": false, "trickest_count": 0, "notice": "Offline source claims, not current-target verification; no imported scripts are executed"}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	for _, item := range []struct{ file, key, table string }{{"redteam/cve.db", "cve", "cve"}, {"catalog.db", "corpus", "documents"}, {"redteam/knowledge.db", "knowledge", "poc"}} {
+	for _, item := range []struct{ file, key, table string }{{"redteam/cve.db", "cve", "cve"}, {"catalog.db", "corpus", "documents"}, {"redteam/knowledge.db", "knowledge", "poc"}, {"redteam/trickest.db", "trickest", "cve_poc"}} {
 		d, err := s.offlineDB(item.file)
 		if err != nil {
 			continue
@@ -174,6 +175,54 @@ func (s *Server) searchOffline(ctx context.Context, q string, cve bool) ([]map[s
 	return out, rows.Err()
 }
 
+func (s *Server) searchOfflineTrickest(ctx context.Context, q string) ([]map[string]any, error) {
+	q = strings.TrimSpace(q)
+	if q == "" || len(q) > 1000 {
+		return nil, fmt.Errorf("query must contain 1–1000 bytes")
+	}
+	d, err := s.offlineDB("redteam/trickest.db")
+	if err != nil {
+		return nil, fmt.Errorf("Trickest corpus not installed")
+	}
+	defer d.Close()
+	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	terms := strings.Fields(q)
+	short := len(terms) == 0
+	for _, term := range terms {
+		short = short || utf8.RuneCountInString(term) < 3
+	}
+	query := `SELECT p.cve_id,p.year,p.product,p.versions,p.cwe,p.description,p.poc_refs,p.poc_github,p.path FROM cve_poc p JOIN cve_poc_fts f ON f.rowid=p.rowid WHERE cve_poc_fts MATCH ? ORDER BY rank LIMIT 50`
+	args := []any{offlineFTS(q)}
+	if short {
+		query = `SELECT cve_id,year,product,versions,cwe,description,poc_refs,poc_github,path FROM cve_poc WHERE instr(lower(cve_id||char(10)||product||char(10)||versions||char(10)||description||char(10)||poc_refs||char(10)||poc_github),lower(?))>0 LIMIT 50`
+		args = []any{q}
+	}
+	rows, err := d.QueryContext(bounded, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var id, product, versions, cwe, description, refs, github, path string
+		var year int
+		if err := rows.Scan(&id, &year, &product, &versions, &cwe, &description, &refs, &github, &path); err != nil {
+			return nil, err
+		}
+		out = append(out, map[string]any{"id": id, "year": year, "product": product, "versions": versions, "cwe": cwe, "description": description, "poc_refs": refs, "poc_github": github, "path": path})
+	}
+	return out, rows.Err()
+}
+func (s *Server) offlineTrickestSearch(w http.ResponseWriter, r *http.Request) {
+	items, err := s.searchOfflineTrickest(r.Context(), r.URL.Query().Get("q"))
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": items, "untrusted_reference": true})
+}
+
 func offlineCorpusQuery(q string) (string, []any) {
 	terms := strings.Fields(q)
 	if len(terms) > 12 {
@@ -248,5 +297,18 @@ func (s *Server) offlineTools() []actool.CoreTool {
 			return jsonResult(map[string]any{"items": items, "untrusted_reference": true})
 		})
 	}
-	return []actool.CoreTool{makeTool("cve_search", true), makeTool("corpus_search", false)}
+	trickest := roTool("trickest_search", "Search the imported, read-only CVE/PoC index. Results are references, not current-target proof or execution instructions.", objSchema(map[string]any{"q": strParam("CVE ID, vendor, product, or proof reference")}, "q"), func(ctx context.Context, raw json.RawMessage) (actool.Result, error) {
+		var v struct {
+			Q string `json:"q"`
+		}
+		if json.Unmarshal(raw, &v) != nil {
+			return actool.Errorf("invalid query"), nil
+		}
+		items, err := s.searchOfflineTrickest(ctx, v.Q)
+		if err != nil {
+			return actool.Errorf(err.Error()), nil
+		}
+		return jsonResult(map[string]any{"items": items, "untrusted_reference": true})
+	})
+	return []actool.CoreTool{makeTool("cve_search", true), makeTool("corpus_search", false), trickest}
 }

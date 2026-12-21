@@ -1651,3 +1651,111 @@ CREATE TABLE IF NOT EXISTS target_risk (
     UNIQUE (task_id, host)
 );
 CREATE INDEX IF NOT EXISTS idx_target_risk_host ON target_risk(host);
+
+CREATE TABLE IF NOT EXISTS route_reviews (
+    id BIGSERIAL PRIMARY KEY,
+    task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    source_fact_id BIGINT NOT NULL REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    hypothesis_id BIGINT,
+    route_key TEXT NOT NULL,
+    executor_matrix JSONB NOT NULL,
+    review_matrix JSONB NOT NULL DEFAULT '[]'::jsonb,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','confirmed_exhausted','not_exhausted','unverified')),
+    reviewer_conversation_id BIGINT REFERENCES conversations(id) ON DELETE SET NULL,
+    review_summary TEXT NOT NULL DEFAULT '',
+    review_evidence TEXT NOT NULL DEFAULT '',
+    abnormal_count INT NOT NULL DEFAULT 0,
+    dispatch_count INT NOT NULL DEFAULT 0,
+    last_dispatched_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    reviewed_at TIMESTAMPTZ,
+    UNIQUE(source_fact_id)
+);
+CREATE INDEX IF NOT EXISTS idx_route_reviews_task_status ON route_reviews(task_id,status,id);
+CREATE INDEX IF NOT EXISTS idx_route_reviews_hypothesis ON route_reviews(task_id,hypothesis_id,status) WHERE hypothesis_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS related_domain_suggestions (
+    id BIGSERIAL PRIMARY KEY,
+    task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    domain TEXT NOT NULL,
+    signals JSONB NOT NULL DEFAULT '[]'::jsonb,
+    source_fact_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+    confidence INT NOT NULL DEFAULT 0 CHECK (confidence BETWEEN 0 AND 100),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','auto_added','approved','dismissed')),
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    added_at TIMESTAMPTZ,
+    UNIQUE(task_id,domain)
+);
+CREATE INDEX IF NOT EXISTS idx_related_domain_pending ON related_domain_suggestions(task_id,status,id);
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS source_fact_id BIGINT REFERENCES exploration_nodes(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_findings_source_fact ON findings(source_fact_id) WHERE source_fact_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS eval_samples (
+    id BIGSERIAL PRIMARY KEY,
+    sha256 TEXT NOT NULL UNIQUE CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    kind TEXT NOT NULL DEFAULT '', size BIGINT NOT NULL DEFAULT 0 CHECK(size>=0),
+    source_kind TEXT NOT NULL DEFAULT '', source_ref TEXT NOT NULL DEFAULT '',
+    trust TEXT NOT NULL DEFAULT 't0' CHECK(trust IN ('t0','t1','t2','quarantine')),
+    note TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_eval_samples_kind ON eval_samples(kind);
+CREATE INDEX IF NOT EXISTS idx_eval_samples_trust ON eval_samples(trust);
+CREATE INDEX IF NOT EXISTS idx_eval_samples_source ON eval_samples(source_kind);
+CREATE TABLE IF NOT EXISTS eval_clues (
+    id BIGSERIAL PRIMARY KEY,
+    sample_id BIGINT NOT NULL REFERENCES eval_samples(id) ON DELETE CASCADE,
+    clue_type TEXT NOT NULL, pattern TEXT NOT NULL, pattern_hash TEXT NOT NULL,
+    masked_value TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '', confidence TEXT NOT NULL DEFAULT 'inferred',
+    verdict TEXT NOT NULL DEFAULT 'pending' CHECK(verdict IN ('pending','verified','rejected')),
+    verified_by TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE(sample_id,clue_type,pattern_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_eval_clues_sample ON eval_clues(sample_id);
+CREATE INDEX IF NOT EXISTS idx_eval_clues_pattern ON eval_clues(pattern_hash);
+CREATE INDEX IF NOT EXISTS idx_eval_clues_type ON eval_clues(clue_type);
+CREATE TABLE IF NOT EXISTS eval_rules (
+    id BIGSERIAL PRIMARY KEY,
+    clue_type TEXT NOT NULL, pattern_hash TEXT NOT NULL, pattern TEXT NOT NULL,
+    support INT NOT NULL DEFAULT 0, precision DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK(precision BETWEEN 0 AND 1),
+    source_kinds TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'candidate' CHECK(status IN ('candidate','active','retired')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(clue_type,pattern_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_eval_rules_status ON eval_rules(status);
+CREATE INDEX IF NOT EXISTS idx_eval_rules_type ON eval_rules(clue_type);
+
+-- Goal notifications carry task-local progress counts as well as bounded proof IDs.
+CREATE OR REPLACE FUNCTION capture_goal_notification_event() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    owner_task BIGINT;
+    proof_ids JSONB;
+    goal_total BIGINT;
+    goal_met BIGINT;
+BEGIN
+    IF NEW.kind <> 'goal' OR NEW.state <> 'met' OR OLD.state='met' THEN
+        RETURN NEW;
+    END IF;
+    SELECT id INTO owner_task FROM tasks WHERE exploration_id=NEW.exploration_id AND deleted_at IS NULL;
+    IF owner_task IS NULL THEN RETURN NEW; END IF;
+    SELECT COUNT(*),COUNT(*) FILTER (WHERE state='met') INTO goal_total,goal_met FROM exploration_nodes
+      WHERE exploration_id=NEW.exploration_id AND kind='goal';
+    SELECT jsonb_agg(p.src_id ORDER BY p.src_id) INTO proof_ids FROM (
+        SELECT DISTINCT e.src_id FROM exploration_edges e
+        JOIN exploration_nodes src ON src.id=e.src_id AND src.exploration_id=NEW.exploration_id
+        WHERE e.exploration_id=NEW.exploration_id AND e.dst_id=NEW.id AND e.rel='proves' AND src.kind IN ('fact','finding')
+        ORDER BY e.src_id LIMIT 16
+    ) p;
+    IF proof_ids IS NULL THEN RETURN NEW; END IF;
+    INSERT INTO notification_events(kind,finding_id,event_key,snapshot)
+    VALUES ('goal_met',0,'goal-met:'||NEW.id::text||':'||NEW.content_version::text,
+      jsonb_build_object('kind','goal_met','finding_id',0,'task_id',owner_task,'goal_id',NEW.id,
+        'name',format('Task #%s: goal #%s achieved',owner_task,NEW.id),'evidence_ids',proof_ids,'goals_total',goal_total,'goals_met',goal_met))
+    ON CONFLICT(event_key) WHERE event_key IS NOT NULL DO NOTHING;
+    RETURN NEW;
+EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'goal notification capture failed: goal %, SQLSTATE %',NEW.id,SQLSTATE;
+    RETURN NEW;
+END;
+$$;

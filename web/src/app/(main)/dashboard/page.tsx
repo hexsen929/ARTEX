@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { TaskNoiseControl } from "@/components/task-noise-control";
+import { OperationsPanel } from "@/components/operations-panel";
 
 import Link from "next/link";
 
@@ -499,6 +501,7 @@ export default function DashboardPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 pb-6">
+      <OperationsPanel />
       {/* ── Header ── */}
       <div>
         <div>
@@ -1022,7 +1025,7 @@ export default function DashboardPage() {
                       </Link>
                     </td>
                     <td className="px-4 py-3">
-                      <StatusBadge domain="task" value={t.status} dot className="px-1.5 py-0 text-[10px]" />
+                      <div className="flex flex-wrap items-center gap-2"><StatusBadge domain="task" value={t.status} dot className="px-1.5 py-0 text-[10px]" /><TaskNoiseControl task={t} /></div>
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge

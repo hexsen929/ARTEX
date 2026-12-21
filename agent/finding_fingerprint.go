@@ -315,3 +315,75 @@ func (t *ToolSet) fingerprintDuplicate(in db.RecordFindingInput) (findingFingerp
 	}
 	return findingFingerprintMatch{}, false
 }
+
+// falsePositiveFingerprintMatches finds previously dismissed exact fingerprints
+// on the same task/affected assets. A new independently recorded finding can
+// therefore reopen the old row even when the model omitted a manual ID.
+func (t *ToolSet) falsePositiveFingerprintMatches(in db.RecordFindingInput) []int64 {
+	if t.ts == nil || len(in.AssetIDs) == 0 {
+		return nil
+	}
+	fp := FindingFingerprint(in)
+	if fp == "" {
+		return nil
+	}
+	nodes, err := t.ts.ListByKindWithSources(db.KindFinding, 500)
+	if err != nil {
+		return nil
+	}
+	if cross, err := t.ts.FindingsSharingAssets(in.AssetIDs, t.taskID, 100); err == nil {
+		seen := map[int64]bool{}
+		for _, n := range nodes {
+			if n != nil {
+				seen[n.ID] = true
+			}
+		}
+		for _, n := range cross {
+			if n != nil && !seen[n.ID] {
+				nodes = append(nodes, n)
+			}
+		}
+	}
+	if err := t.ts.PopulateFindingTrafficIDs(nodes); err != nil {
+		return nil
+	}
+	ids := []int64{}
+	for _, n := range nodes {
+		if n != nil && n.FindingID > 0 {
+			ids = append(ids, n.FindingID)
+		}
+	}
+	meta, err := t.ts.FindingDedupMetadata(ids)
+	if err != nil {
+		return nil
+	}
+	matches := []int64{}
+	sort.SliceStable(nodes, func(i, j int) bool { return nodes[i].ID > nodes[j].ID })
+	for _, n := range nodes {
+		if n == nil || n.FindingID <= 0 {
+			continue
+		}
+		m := meta[n.FindingID]
+		if m.Status != db.FindingFalsePositive && m.VerificationStatus != db.VerificationFalsePositive {
+			continue
+		}
+		var payload struct {
+			VulnClass string `json:"vulnclass"`
+			Name      string `json:"name"`
+			Summary   string `json:"summary"`
+			Evidence  struct {
+				PoC string `json:"poc"`
+			} `json:"evidence"`
+		}
+		if json.Unmarshal(n.Payload, &payload) != nil {
+			continue
+		}
+		if FindingFingerprint(db.RecordFindingInput{VulnClass: payload.VulnClass, Name: payload.Name, Summary: payload.Summary, Evidence: payload.Evidence.PoC, AssetIDs: m.AssetIDs}) == fp {
+			matches = append(matches, n.FindingID)
+			if len(matches) >= 16 {
+				break
+			}
+		}
+	}
+	return matches
+}

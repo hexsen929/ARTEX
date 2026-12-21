@@ -41,21 +41,47 @@ func parameterProbeSchema() map[string]any {
 	}, "baseline", "control", "same_ua", "interval_ms", "diff")
 }
 
+func routeMatrixSchema() map[string]any {
+	row := obj(map[string]any{
+		"route": str("Sub-route or endpoint family"), "step": str("Specific sub-step tested"),
+		"variant": str("Unique test variant identifier"), "identity": str("Identity or role used for this variant"),
+		"method":   str("Technique or HTTP method used"),
+		"observed": str("Observed response evidence for tested steps"),
+		"status":   map[string]any{"type": "integer", "minimum": 100, "maximum": 599},
+		"error":    str("Observed timeout, block, or error, if any"),
+		"tested":   map[string]any{"type": "boolean"},
+	}, "route", "step", "tested")
+	return obj(map[string]any{
+		"hypothesis_id":    idp("Optional closed/open hypothesis node tied to this route"),
+		"route_key":        str("Stable task-local key for the exhausted route, host, endpoint family, or hypothesis"),
+		"total_steps":      map[string]any{"type": "integer", "minimum": 1, "maximum": 300},
+		"tested_steps":     map[string]any{"type": "integer", "minimum": 0},
+		"rows":             map[string]any{"type": "array", "minItems": 1, "maxItems": 300, "items": row},
+		"changed_identity": map[string]any{"type": "boolean"},
+		"changed_method":   map[string]any{"type": "boolean"},
+		"variants":         map[string]any{"type": "integer", "minimum": 0},
+		"abnormal_count":   map[string]any{"type": "integer", "minimum": 0},
+	}, "route_key", "total_steps", "tested_steps", "rows", "changed_identity", "changed_method", "variants", "abnormal_count")
+}
+
 // factItemSchema is one fact: the shape of every facts[] item. It is also the
 // shape of the legacy single-fact call (fields at the top level, no facts),
 // which the handler still accepts but the published schema no longer shows.
 func factItemSchema() map[string]any {
 	schema := obj(map[string]any{
-		"summary":          str("Required: a non-empty one-sentence summary of this conclusion."),
-		"intent_id":        idp("The intent that produced this fact. Omit it to link the fact to the intent this worker is running; a batch may name a different intent per item."),
-		"detail":           str("Details of this fact, including all related observations."),
-		"evidence":         str("One line of key evidence: the command and the most proving output lines. Put longer output in detail."),
-		"confidence":       str("observed (seen directly in output) | inferred (inferred from phenomena). Label negative conclusions honestly."),
-		"source":           map[string]any{"type": "string", "enum": factSources, "description": "where the content came from: target_response | tool_output | third_party_intel | operator_input | inference (default when omitted)"},
-		"asset_ids":        map[string]any{"type": "array", "items": factAssetIDSchema(), "description": "Asset IDs explicitly involved in this fact. Use asset_ids as the canonical field; tested_asset_ids is accepted as an alias. If both are provided, they must name the same set. Do not infer IDs from the intent."},
-		"tested_asset_ids": map[string]any{"type": "array", "items": factAssetIDSchema(), "description": "Compatibility alias for asset_ids, not an additional list. When both are provided their sets must match. Only include assets actually involved in this conclusion."},
-		"resolved_hint_id": map[string]any{"type": "integer", "minimum": 1, "description": "Optional local review hint ID this fact resolves. The server closes it only when this fact's evidence is tied to a recorded activity or operator message."},
-		"parameter_probe":  parameterProbeSchema(),
+		"summary":             str("Required: a non-empty one-sentence summary of this conclusion."),
+		"intent_id":           idp("The intent that produced this fact. Omit it to link the fact to the intent this worker is running; a batch may name a different intent per item."),
+		"detail":              str("Details of this fact, including all related observations."),
+		"evidence":            str("One line of key evidence: the command and the most proving output lines. Put longer output in detail."),
+		"confidence":          str("observed (seen directly in output) | inferred (inferred from phenomena). Label negative conclusions honestly."),
+		"source":              map[string]any{"type": "string", "enum": factSources, "description": "where the content came from: target_response | tool_output | third_party_intel | operator_input | inference (default when omitted)"},
+		"asset_ids":           map[string]any{"type": "array", "items": factAssetIDSchema(), "description": "Asset IDs explicitly involved in this fact. Use asset_ids as the canonical field; tested_asset_ids is accepted as an alias. If both are provided, they must name the same set. Do not infer IDs from the intent."},
+		"tested_asset_ids":    map[string]any{"type": "array", "items": factAssetIDSchema(), "description": "Compatibility alias for asset_ids, not an additional list. When both are provided their sets must match. Only include assets actually involved in this conclusion."},
+		"resolved_hint_id":    map[string]any{"type": "integer", "minimum": 1, "description": "Optional local review hint ID this fact resolves. The server closes it only when this fact's evidence is tied to a recorded activity or operator message."},
+		"reopens_finding_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1}, "maxItems": 16, "description": "Findings-table IDs of earlier false positives directly contradicted by this new observed fact. Requires server-corroborated evidence and affected asset overlap."},
+		"outcome":             map[string]any{"type": "string", "enum": []string{"positive", "negative", "inconclusive"}, "description": "Observed outcome of this test. Only evidenced negative outcomes contribute to the strategy ladder. Tool/network failures are inconclusive."},
+		"parameter_probe":     parameterProbeSchema(),
+		"route_matrix":        routeMatrixSchema(),
 	}, "summary")
 	summary := schema["properties"].(map[string]any)["summary"].(map[string]any)
 	summary["minLength"] = 1
@@ -205,7 +231,7 @@ func exactFactFields(in json.RawMessage, topLevel bool) (map[string]json.RawMess
 	}
 	for name := range fields {
 		switch name {
-		case "summary", "detail", "evidence", "confidence", "source", "intent_id", "asset_ids", "tested_asset_ids", "resolved_hint_id", "parameter_probe":
+		case "summary", "detail", "evidence", "confidence", "source", "intent_id", "asset_ids", "tested_asset_ids", "resolved_hint_id", "reopens_finding_ids", "outcome", "parameter_probe", "route_matrix":
 		case "facts":
 			if !topLevel {
 				return nil, fmt.Errorf("unknown field %q", name)

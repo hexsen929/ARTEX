@@ -29,6 +29,10 @@ INSERT INTO documents_fts(documents_fts) VALUES('rebuild');`},
 INSERT INTO cve VALUES('CVE-2026-12345',2026,'fixture','product','2026-01-01','synthetic SQL injection','');
 CREATE VIRTUAL TABLE cve_fts USING fts5(id,vendor,products,desc,content='cve',content_rowid='rowid');
 INSERT INTO cve_fts(cve_fts) VALUES('rebuild');`},
+		{"redteam/trickest.db", `CREATE TABLE cve_poc(cve_id TEXT,year INTEGER,product TEXT,versions TEXT,cwe TEXT,description TEXT,poc_refs TEXT,poc_github TEXT,path TEXT);
+INSERT INTO cve_poc VALUES('CVE-2026-8822',2026,'fixture widget','1.0','CWE-79','synthetic DOM injection proof','public reference','https://example.test/poc','fixture.md');
+CREATE VIRTUAL TABLE cve_poc_fts USING fts5(cve_id,product,versions,description,poc_refs,poc_github);
+INSERT INTO cve_poc_fts(rowid,cve_id,product,versions,description,poc_refs,poc_github) SELECT rowid,cve_id,product,versions,description,poc_refs,poc_github FROM cve_poc;`},
 	} {
 		d, err := sql.Open("sqlite", filepath.Join(root, fixture.file))
 		if err != nil {
@@ -58,6 +62,10 @@ func TestOfflineCorpusAndCVEQueriesUseStagedReadOnlyIndexes(t *testing.T) {
 	rows, err = s.searchOffline(context.Background(), `" OR 1=1 --`, false)
 	if err != nil || len(rows) != 0 {
 		t.Fatal("query was not treated literally", rows, err)
+	}
+	trickest, err := s.searchOfflineTrickest(context.Background(), "fixture widget")
+	if err != nil || len(trickest) != 1 || trickest[0]["id"] != "CVE-2026-8822" {
+		t.Fatalf("Trickest results=%v err=%v", trickest, err)
 	}
 	d, err := s.offlineDB("catalog.db")
 	if err != nil {
@@ -93,7 +101,7 @@ func TestOfflineDatabaseRejectsEscapingParentSymlink(t *testing.T) {
 func TestOfflineToolsSeedWithSchemasAndPreserveOperatorBindings(t *testing.T) {
 	s, _, _ := pocTestServer(t)
 	tools := s.offlineTools()
-	if len(tools) != 2 {
+	if len(tools) != 3 {
 		t.Fatal("offline tools missing", len(tools))
 	}
 	for _, tool := range tools {

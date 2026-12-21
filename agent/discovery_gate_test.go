@@ -130,13 +130,14 @@ func TestDiscoveryQualityGateTableDriven(t *testing.T) {
 		t.Fatalf("expected complete record_coverage accepted, got err=%v res=%s", err, res.Flatten())
 	}
 
-	// Now closing hypothesis as exhausted succeeds.
+	// Even complete executor discovery coverage cannot close a route hypothesis
+	// until the independent arbiter has confirmed the same route key.
 	res, err = plannerTS.upsertHypothesis().Call(t.Context(), shallowHyp, nil)
-	if err != nil || res.IsError {
-		t.Fatalf("expected exhaustion claim accepted after full discovery_artifact, got err=%v res=%s", err, res.Flatten())
+	if err != nil || !res.IsError || !strings.Contains(res.Flatten(), "recheck_arbiter") {
+		t.Fatalf("expected route claim to remain gated after discovery_artifact, got err=%v res=%s", err, res.Flatten())
 	}
 	res, err = plannerTS.goalMet().Call(t.Context(), exhaustGoalMet, nil)
-	if err != nil || res.IsError {
-		t.Fatalf("expected exhaustion goal_met accepted after full discovery_artifact, got err=%v res=%s", err, res.Flatten())
+	if err != nil || !res.IsError || !strings.Contains(res.Flatten(), "recheck_arbiter") {
+		t.Fatalf("expected route goal_met to remain gated after discovery_artifact, got err=%v res=%s", err, res.Flatten())
 	}
 }

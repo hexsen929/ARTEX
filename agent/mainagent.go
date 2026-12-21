@@ -103,9 +103,13 @@ Current task goal: {{.Goal}}
 
 Do not fabricate findings; answer only from real data returned by tools.`
 
-func mainAgentSystem(goal, dataDir, _ string) string {
+func mainAgentSystem(goal, dataDir, _ string, taskContext ...string) string {
 	body := renderSystem("mainagent", mainAgentDefaultTmpl, MainVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
-	return body + untrustedContentTail(body) + armorBlock("mainagent")
+	risk := ""
+	if len(taskContext) > 0 {
+		risk = targetRiskBlock(taskContext[0])
+	}
+	return body + untrustedContentTail(body) + risk + armorBlock("mainagent")
 }
 
 // Chat handles one human message and returns the assistant reply. emit, if
@@ -135,7 +139,8 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	// the main run directory <workDir>/tasks/<taskID>/main, created up front.
 	mainDir := ensureRunDir(m.workDir, taskID, 0)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, mainDir)
-	system, boundary := deferredSystem(mainAgentSystem(goal, m.workDir, mainDir), def)
+	riskContext, _ := ts.TaskTargetRiskContext()
+	system, boundary := deferredSystem(mainAgentSystem(goal, m.workDir, mainDir, string(riskContext)), def)
 	opts := agentcore.Options{
 		Provider:        m.prov,
 		SystemPrompt:    system,

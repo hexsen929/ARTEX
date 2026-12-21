@@ -940,6 +940,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules/{rid}/toggle", s.taskInterceptToggleRule)
 	mux.HandleFunc("GET /api/tasks/{id}/target-pins", s.taskListTargetPins)
 	mux.HandleFunc("GET /api/tasks/{id}/target-risk", s.taskTargetRiskList)
+	mux.HandleFunc("PATCH /api/tasks/{id}/target-risk/{host}", s.taskTargetRiskUpdate)
+	mux.HandleFunc("GET /api/tasks/{id}/related-domains", s.taskRelatedDomainList)
+	mux.HandleFunc("POST /api/tasks/{id}/related-domains/{suggestionID}/decide", s.taskRelatedDomainDecide)
 	mux.HandleFunc("POST /api/tasks/{id}/target-pins/{pid}/revoke", s.taskRevokeTargetPin)
 	mux.HandleFunc("POST /api/tasks/control/batch", s.controlTasksBatch)
 	mux.HandleFunc("GET /api/task-archives", s.listTaskArchives)
@@ -1095,6 +1098,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/notify/channels/{id}/test", s.notifyTestChannel)
 	mux.HandleFunc("GET /api/notify/deliveries", s.notifyListDeliveries)
 	mux.HandleFunc("POST /api/notify/deliveries/{id}/retry", s.notifyRetryDelivery)
+	mux.HandleFunc("GET /api/eval/samples", s.evalSamplesList)
+	mux.HandleFunc("POST /api/eval/samples", s.evalSampleCreate)
+	mux.HandleFunc("GET /api/eval/samples/{id}/clues", s.evalCluesList)
+	mux.HandleFunc("POST /api/eval/samples/{id}/clues", s.evalClueCreate)
+	mux.HandleFunc("PATCH /api/eval/clues/{id}/review", s.evalClueReview)
+	mux.HandleFunc("PATCH /api/eval/samples/{id}/trust", s.evalSampleTrust)
+	mux.HandleFunc("GET /api/eval/rules", s.evalRulesList)
 	// Inbound chat bridges, one per transport kind (telegram).
 	mux.HandleFunc("GET /api/chat-bridges", s.chatBridgeList)
 	mux.HandleFunc("PUT /api/chat-bridges/{kind}", s.chatBridgeSave)
@@ -4914,6 +4924,7 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	findings, _ := t.Store.ListByKind(db.KindFinding, 1000) // pure vulnerabilities (facts are a separate KindFact and never enter the report)
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	counts, _ := s.m.Assets().CountsByTypeForTask(taskID)
+	observedCounts, _ := s.m.Assets().CountsObservedByTask(taskID)
 	var ledger *db.CoverageLedger
 	if t.CoverageEnabled {
 		ledger, _ = s.m.Assets().CoverageLedger(taskID)
@@ -4940,7 +4951,7 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	}
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
-		AssetCounts: counts, Findings: findings, Coverage: ledger,
+		AssetCounts: counts, ObservedAssetCounts: observedCounts, Findings: findings, Coverage: ledger,
 		Quality: quality,
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")

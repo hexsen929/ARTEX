@@ -18,6 +18,7 @@ type Input struct {
 	Goal        string
 	GeneratedAt time.Time
 	AssetCounts map[string]int
+	ObservedAssetCounts map[string]int
 	Findings    []*db.Node
 	Coverage    *db.CoverageLedger // nil when the task's coverage feature is off
 
@@ -84,6 +85,12 @@ func Markdown(in Input) string {
 			b.WriteString(", ")
 		}
 		fmt.Fprintf(&b, "%s %d", t, in.AssetCounts[t])
+	}
+	b.WriteString("\n")
+	if in.ObservedAssetCounts != nil {
+		fmt.Fprintf(&b,"- Assets observed during exploration: ")
+		observedTypes:=make([]string,0,len(in.ObservedAssetCounts));for typ:=range in.ObservedAssetCounts{observedTypes=append(observedTypes,typ)};sort.Strings(observedTypes)
+		for i,typ:=range observedTypes{if i>0{b.WriteString(", ")};fmt.Fprintf(&b,"%s %d",typ,in.ObservedAssetCounts[typ])}
 	}
 	b.WriteString("\n\n")
 

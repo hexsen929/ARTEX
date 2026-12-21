@@ -82,3 +82,14 @@ FROM target_risk WHERE task_id=$1 ORDER BY discovery_risk DESC,response_level DE
 	}
 	return out, rows.Err()
 }
+
+func (d *DB) SetTaskTargetBusinessImpact(ctx context.Context, taskID int64, rawHost string, level int) (*TargetRisk, error) {
+	host := normalizeRiskHost(rawHost)
+	if taskID <= 0 || host == "" || level < 1 || level > 5 {
+		return nil, errors.New("task, host, and business impact 1-5 are required")
+	}
+	var out TargetRisk
+	err := d.QueryRowContext(ctx, `UPDATE target_risk SET business_impact=$3,updated_at=now() WHERE task_id=$1 AND host=$2
+ RETURNING id,task_id,host,response_level,business_impact,discovery_risk,signals,signal_count,created_at,updated_at`, taskID, host, level).Scan(&out.ID, &out.TaskID, &out.Host, &out.ResponseLevel, &out.BusinessImpact, &out.DiscoveryRisk, &out.Signals, &out.SignalCount, &out.CreatedAt, &out.UpdatedAt)
+	return &out, err
+}

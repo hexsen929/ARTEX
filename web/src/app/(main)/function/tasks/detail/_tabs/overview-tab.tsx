@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { toast } from "sonner";
 
 import {
   ActivityIcon,
@@ -10,6 +11,7 @@ import {
   ClockIcon,
   CoinsIcon,
   ListChecksIcon,
+  NetworkIcon,
   PencilIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -42,6 +44,7 @@ import type {
   TaskGoal,
   TaskNode,
   TargetRisk,
+  RelatedDomainSuggestion,
   TaskScopeRow,
 } from "@/lib/types";
 import { setVisibleInterval } from "@/lib/polling";
@@ -139,6 +142,15 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   // Constraint management: constraint list + add form + inline edit state.
   const [constraints, setConstraints] = React.useState<TaskConstraint[]>([]);
   const [targetRisks, setTargetRisks] = React.useState<TargetRisk[]>([]);
+  const [targetRiskBusy,setTargetRiskBusy]=React.useState<number|null>(null);
+  const [relatedDomains, setRelatedDomains] = React.useState<RelatedDomainSuggestion[]>([]);
+  const [relatedDomainBusy, setRelatedDomainBusy] = React.useState<number | null>(null);
+  const relatedDomainStatusLabel: Record<RelatedDomainSuggestion["status"], string> = {
+    pending: t("Pending"),
+    auto_added: t("Automatically added"),
+    approved: t("Approved by operator"),
+    dismissed: t("Dismissed"),
+  };
   const [conText, setConText] = React.useState("");
   const [conKind, setConKind] = React.useState<TaskConstraint["kind"]>("deny");
   const [conBusy, setConBusy] = React.useState(false);
@@ -173,6 +185,38 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       // The host profile is advisory. Keep the last snapshot during transient failures.
     }
   }, [taskId]);
+
+  const setBusinessImpact = async (risk:TargetRisk,level:number) => {
+    if(level<1||level>5||level===risk.business_impact||targetRiskBusy!==null)return;
+    setTargetRiskBusy(risk.id);
+    try {const result=await api.setTaskTargetBusinessImpact(taskId,risk.host,level);setTargetRisks((rows)=>rows.map((row)=>row.id===risk.id?result.risk:row));toast.success(t("Business impact updated"));}
+    catch(error){toast.error((error as Error).message);}
+    finally{setTargetRiskBusy(null);}
+  };
+
+  const loadRelatedDomains = React.useCallback(async () => {
+    try {
+      const response = await api.taskRelatedDomains(taskId);
+      setRelatedDomains(response.items ?? []);
+    } catch {
+      // Keep the last related-domain list during transient errors.
+    }
+  }, [taskId]);
+
+  async function decideRelatedDomain(item: RelatedDomainSuggestion, action: "approve" | "dismiss") {
+    if (relatedDomainBusy !== null) return;
+    setRelatedDomainBusy(item.id);
+    try {
+      await api.decideTaskRelatedDomain(taskId, item.id, action);
+      toast.success(action === "approve" ? t("Added related domain {domain} to task scope", { domain: item.domain }) : t("Dismissed related domain {domain}", { domain: item.domain }));
+      await loadRelatedDomains();
+      await loadScope();
+    } catch (error) {
+      toast.error(t("Related-domain decision failed: {error}", { error: (error as Error).message }));
+    } finally {
+      setRelatedDomainBusy(null);
+    }
+  }
 
   const loadGoals = React.useCallback(async () => {
     try {
@@ -409,12 +453,14 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     void load();
     void loadScope();
     void loadTargetRisks();
+    void loadRelatedDomains();
     void loadTokens();
     void loadGoals();
     void loadConstraints();
     const stopPolling = setVisibleInterval(() => {
       void load();
       void loadTargetRisks();
+      void loadRelatedDomains();
       void loadTokens();
       void loadGoals();
       void loadConstraints();
@@ -423,7 +469,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       cancelled = true;
       stopPolling();
     };
-  }, [taskId, loadScope, loadTargetRisks, loadTokens, loadGoals, loadConstraints]);
+  }, [taskId, loadScope, loadTargetRisks, loadRelatedDomains, loadTokens, loadGoals, loadConstraints]);
 
   const running = intents.filter((i) => i.state === "running");
   const open = intents.filter((i) => i.state === "open");
@@ -462,7 +508,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                   <div className="truncate font-mono text-sm" title={risk.host}>{risk.host}</div>
                   <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
                     <div><span className="block text-muted-foreground">{t("Response risk")}</span><strong>{risk.response_level}/5</strong></div>
-                    <div><span className="block text-muted-foreground">{t("Business impact")}</span><strong>{risk.business_impact}/5</strong></div>
+                    <div><span className="block text-muted-foreground">{t("Business impact")}</span><NativeSelect aria-label={t("Business impact for {host}", {host:risk.host})} value={String(risk.business_impact)} disabled={targetRiskBusy===risk.id} onChange={(event)=>void setBusinessImpact(risk,Number(event.target.value))}>{[1,2,3,4,5].map((level)=><NativeSelectOption key={level} value={String(level)}>{level}/5</NativeSelectOption>)}</NativeSelect></div>
                     <div><span className="block text-muted-foreground">{t("Discovery risk")}</span><strong>{risk.discovery_risk}/100</strong></div>
                   </div>
                   <p className="mt-2 text-xs text-muted-foreground" title={risk.signals}>
@@ -472,6 +518,30 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               ))}
             </div>
           )}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <NetworkIcon className="size-4 text-primary" /> {t("Associated domains")}
+          </CardTitle>
+          <CardDescription>{t("Correlated domains are added to task coverage after independent evidence reaches the confidence threshold. Target pins remain unchanged and separate approvals still apply.")}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {relatedDomains.length === 0 ? <p className="text-sm text-muted-foreground">{t("No associated-domain signals recorded yet")}</p> : relatedDomains.map((item) => (
+            <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-md border p-2.5">
+              <span className="min-w-0 flex-1 truncate font-mono text-sm" title={item.domain}>{item.domain}</span>
+              <span className="text-xs text-muted-foreground">{t("Confidence {score}%", { score: item.confidence })}</span>
+              <span className="rounded bg-muted px-2 py-0.5 text-xs">{relatedDomainStatusLabel[item.status]}</span>
+              <span className="text-xs text-muted-foreground">{item.signals.join(", ")}</span>
+              {item.status === "pending" && (
+                <div className="flex gap-1">
+                  <Button size="sm" variant="outline" disabled={relatedDomainBusy !== null} onClick={() => void decideRelatedDomain(item, "approve")}>{t("Add to task scope")}</Button>
+                  <Button size="sm" variant="ghost" disabled={relatedDomainBusy !== null} onClick={() => void decideRelatedDomain(item, "dismiss")}>{t("Dismiss")}</Button>
+                </div>
+              )}
+            </div>
+          ))}
         </CardContent>
       </Card>
       {/* Original task description and goal (as filled in at creation), pinned at the top for reference. */}

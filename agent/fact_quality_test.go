@@ -1,6 +1,9 @@
 package agent
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func validParameterProbe() *ParameterProbeEvidence {
 	p := &ParameterProbeEvidence{
@@ -39,5 +42,55 @@ func TestParameterProbeRequiresComparablePositiveAndNegativeEvidence(t *testing.
 				t.Fatal("invalid probe was accepted")
 			}
 		})
+	}
+}
+
+func TestRouteMatrixSeparatesExecutorCandidateFromIndependentRecheck(t *testing.T) {
+	matrix := RouteMatrixEvidence{RouteKey: "api:users", TotalSteps: 5, TestedSteps: 5, ChangedIdentity: true, ChangedMethod: true, Variants: 1, AbnormalCount: 0, Rows: []RouteMatrixRow{
+		{Route: "users", Step: "GET list", Variant: "executor-1", Identity: "anonymous", Method: "GET", Status: 404, Observed: "HTTP 404: route not found", Tested: true},
+		{Route: "users", Step: "GET item", Variant: "executor-1", Identity: "anonymous", Method: "GET", Status: 404, Observed: "HTTP 404: route not found", Tested: true},
+		{Route: "users", Step: "POST list", Variant: "executor-1", Identity: "anonymous", Method: "POST", Status: 404, Observed: "HTTP 404: route not found", Tested: true},
+		{Route: "users", Step: "PATCH item", Variant: "executor-1", Identity: "anonymous", Method: "PATCH", Status: 404, Observed: "HTTP 404: route not found", Tested: true},
+		{Route: "users", Step: "DELETE item", Variant: "executor-1", Identity: "anonymous", Method: "DELETE", Status: 404, Observed: "HTTP 404: route not found", Tested: true},
+	}}
+	for i := range matrix.Rows {
+		matrix.Rows[i].Variant = fmt.Sprintf("variant-%d", i)
+		matrix.Rows[i].Identity = []string{"anonymous", "member", "admin", "service", "guest"}[i]
+	}
+	matrix.Variants = 5
+	matrix.ChangedIdentity = true
+	if err := matrix.Validate(); err != nil {
+		t.Fatalf("executor matrix invalid: %v", err)
+	}
+	if got := routeMatrixDisposition(matrix); got != "pending_independent_review" {
+		t.Fatalf("complete executor matrix disposition=%q", got)
+	}
+	arbiterMatrix := matrix
+	arbiterMatrix.Variants = 3
+	arbiterMatrix.Rows = arbiterMatrix.Rows[:3]
+	arbiterMatrix.TotalSteps = 3
+	arbiterMatrix.TestedSteps = 3
+	if got := routeMatrixDisposition(arbiterMatrix); got != "pending_independent_review" {
+		t.Fatalf("qualified independent matrix disposition=%q", got)
+	}
+	partial := matrix
+	partial.TestedSteps = 2
+	if got := routeMatrixDisposition(partial); got != "unverified" {
+		t.Fatalf("partial matrix disposition=%q", got)
+	}
+	bad := matrix
+	bad.TestedSteps = 1
+	if err := bad.Validate(); err == nil {
+		t.Fatal("inconsistent tested_steps accepted")
+	}
+}
+
+func TestRelatedDomainCluesRequireCorrelationMarkers(t *testing.T) {
+	clues := extractRelatedDomainClues("Certificate SAN lists api.sibling.example.test and its favicon points to static.sibling.example.test")
+	if len(clues) != 4 {
+		t.Fatalf("clues=%+v, want two domains correlated by certificate_san and favicon", clues)
+	}
+	if got := extractRelatedDomainClues("An unrelated page mentions sibling.example.test"); len(got) != 0 {
+		t.Fatalf("unqualified mention became a relation signal: %+v", got)
 	}
 }

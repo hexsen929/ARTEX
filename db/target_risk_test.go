@@ -40,4 +40,8 @@ func TestTargetRiskResponsesRaiseAndGraduallyLowerHostProfile(t *testing.T) {
 	if risk.Host != "example.com" || risk.ResponseLevel != 4 || risk.DiscoveryRisk != 55 || risk.SignalCount != 12 {
 		t.Fatalf("risk=%+v, want normalized host, risk 4/55, count 12", risk)
 	}
+	updated, err := d.SetTaskTargetBusinessImpact(t.Context(), task.ID, "https://EXAMPLE.com:443/path", 5)
+	if err != nil || updated.BusinessImpact != 5 || updated.Host != "example.com" {
+		t.Fatalf("business-impact update=%+v err=%v", updated, err)
+	}
 }

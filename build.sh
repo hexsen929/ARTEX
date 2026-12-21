@@ -198,6 +198,8 @@ package_binary() {
     chmod +x "$package_root/start.sh"
   fi
   cp -R skills "$package_root/"
+  # V0.5 domain corpus is a searchable offline reference bundle, not a direct skill.
+  if [ -d data/v05 ]; then mkdir -p "$package_root/data"; cp -R data/v05 "$package_root/data/"; fi
   # Optional extension definitions and the explicit API importer accompany the
   # skills; neither is executed or imported when the application starts.
   mkdir -p "$package_root/packaging" "$package_root/scripts"

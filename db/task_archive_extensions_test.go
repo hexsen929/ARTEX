@@ -22,7 +22,7 @@ func TestTaskArchiveExtensionCompatibilityAndManifestValidation(t *testing.T) {
 	base := func() *TaskArchiveSnapshot {
 		return &TaskArchiveSnapshot{FormatVersion: TaskArchiveFormatVersion, Tables: map[string]json.RawMessage{
 			"recon_scope_suggestions": json.RawMessage(`[]`), "credential_inventory": json.RawMessage(`[]`), "finding_checks": json.RawMessage(`[]`), "finding_retests": json.RawMessage(`[]`),
-			"asset_honeypot_signals": json.RawMessage(`[]`),
+			"asset_honeypot_signals": json.RawMessage(`[]`), "related_domain_suggestions": json.RawMessage(`[]`), "route_reviews": json.RawMessage(`[]`), "finding_reopen_events": json.RawMessage(`[]`),
 		}}
 	}
 	if _, err := decodeTaskArchiveExtensions(base()); err != nil {
@@ -47,6 +47,13 @@ func TestTaskArchiveExtensionCompatibilityAndManifestValidation(t *testing.T) {
 		}
 	}
 	legacy := base()
+	legacy.FormatVersion = 7
+	delete(legacy.Tables, "related_domain_suggestions")
+	delete(legacy.Tables, "route_reviews")
+	delete(legacy.Tables, "finding_reopen_events")
+	if _, err := decodeTaskArchiveExtensions(legacy); err != nil {
+		t.Fatalf("v7 without V0.5 extensions: %v", err)
+	}
 	legacy.FormatVersion = 6
 	delete(legacy.Tables, "asset_honeypot_signals")
 	if _, err := decodeTaskArchiveExtensions(legacy); err != nil {

@@ -39,7 +39,7 @@ func lifecycleNotificationItem(snap notify.Snapshot, baseURL string) (notify.Ite
 			proofs = append(proofs, "#"+strconv.FormatInt(id, 10))
 		}
 		it.Name = fmt.Sprintf("Task #%d: goal #%d achieved", snap.TaskID, snap.GoalID)
-		it.Summary = "Recorded proof nodes: " + strings.Join(proofs, ", ") + "."
+		it.Summary = fmt.Sprintf("Goal progress: %d/%d achieved. Recorded proof nodes: %s.", snap.GoalsMet, snap.GoalsTotal, strings.Join(proofs, ", "))
 	default:
 		return notify.Item{}, fmt.Errorf("unsupported lifecycle notification kind")
 	}

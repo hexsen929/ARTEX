@@ -369,6 +369,34 @@ export interface TargetRisk {
   updated_at: string;
 }
 
+export interface RelatedDomainSuggestion {
+  id: number;
+  task_id: number;
+  domain: string;
+  signals: string[];
+  source_fact_ids: number[];
+  confidence: number;
+  status: "pending" | "auto_added" | "approved" | "dismissed";
+  reason: string;
+  created_at: string;
+  updated_at: string;
+  added_at?: string;
+}
+
+export interface EvalSample {
+  id:number; sha256:string; kind:string; size:number; source_kind:string; source_ref:string;
+  trust:"t0"|"t1"|"t2"|"quarantine"; note:string; created_at:string; updated_at:string;
+}
+export interface EvalClue {
+  id:number; sample_id:number; clue_type:string; pattern:string; pattern_hash:string; masked_value:string;
+  evidence:string; confidence:"inferred"|"observed"; verdict:"pending"|"verified"|"rejected";
+  verified_by:string; created_at:string; updated_at:string;
+}
+export interface EvalRule {
+  id:number; clue_type:string; pattern_hash:string; pattern:string; support:number; precision:number;
+  source_kinds:string; status:"candidate"|"active"|"retired"; created_at:string; updated_at:string;
+}
+
 export interface TaskScopeRow {
   id: number;
   task_id: number;

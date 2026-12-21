@@ -79,6 +79,8 @@ export interface KBOfflineStatus {
   cve_count?: number;
   corpus_available: boolean;
   corpus_count?: number;
+  trickest_available?:boolean;
+  trickest_count?:number;
   notice: string;
 }
 export interface KBBackup { name: string; size: number; modified: string }

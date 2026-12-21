@@ -41,6 +41,7 @@ export default function POCLibraryPage() {
   const [offlineResults,setOfflineResults]=React.useState<KBDocument[]>([]);
   const [offlineDocument,setOfflineDocument]=React.useState<KBDocument|null>(null);
   const [cveResults,setCveResults]=React.useState<Record<string,unknown>[]>([]);
+  const [trickestResults,setTrickestResults]=React.useState<Record<string,unknown>[]>([]);
   const [backups,setBackups]=React.useState<KBBackup[]>([]);
   const [shares,setShares]=React.useState<KBShare[]>([]);
   const [shareToken,setShareToken]=React.useState("");
@@ -142,9 +143,10 @@ export default function POCLibraryPage() {
         ))}
       </div>
       <Card><CardHeader><CardTitle className="flex items-center gap-2"><HardDrive className="size-4"/>{t("Offline reference resources")}</CardTitle><CardDescription>{t(offline?.notice ?? "Offline corpus is optional and is never auto-imported or executed.")}</CardDescription></CardHeader><CardContent className="space-y-4">
-        <div className="flex flex-wrap gap-3 text-sm"><Badge variant="outline">{t("Offline CVE")}: {offline?.cve_available ? offline.cve_count : t("not installed")}</Badge><Badge variant="outline">{t("TGSEC corpus")}: {offline?.corpus_available ? offline.corpus_count : t("not installed")}</Badge>
+        <div className="flex flex-wrap gap-3 text-sm"><Badge variant="outline">{t("Offline CVE")}: {offline?.cve_available ? offline.cve_count : t("not installed")}</Badge><Badge variant="outline">{t("TGSEC corpus")}: {offline?.corpus_available ? offline.corpus_count : t("not installed")}</Badge><Badge variant="outline">{t("Trickest CVE/PoC")}: {offline?.trickest_available?offline.trickest_count:t("not installed")}</Badge>
           <Button variant="outline" onClick={()=>void action(loadOffline)} disabled={busy||!offlineQuery.trim()||!offline?.corpus_available}><Search className="size-4"/>{t("Search offline corpus")}</Button>
           <Button variant="outline" onClick={()=>void action(async()=>{const items=await api.offlineCVE(offlineQuery);setCveResults(items)})} disabled={busy||!offlineQuery.trim()||!offline?.cve_available}><Search className="size-4"/>{t("Search offline CVE")}</Button>
+          <Button variant="outline" onClick={()=>void action(async()=>setTrickestResults(await api.offlineTrickestSearch(offlineQuery)))} disabled={busy||!offlineQuery.trim()||!offline?.trickest_available}><Search className="size-4"/>{t("Search Trickest")}</Button>
           <Button variant="outline" onClick={()=>void action(()=>importOffline(true))} disabled={busy||!offline?.knowledge_available}><RefreshCw className="size-4"/>{t("Preview knowledge import")}</Button>
           <Button variant="outline" onClick={()=>void action(()=>downloadKnowledge())} disabled={busy}><Download className="size-4"/>{t("Export knowledge JSON")}</Button>
         </div>
@@ -163,6 +165,7 @@ export default function POCLibraryPage() {
         </div>}
         {importPlan&&<div>{importReport(importPlan)}{importPlan.dry_run&&importSource&&<Button className="mt-2" disabled={busy} onClick={()=>{if(window.confirm(t("Import valid entries now? Existing same-code records will remain unchanged.")))void action(confirmImport)}}>{t("Import valid entries")}</Button>}</div>}
         {offlineResults.length>0&&<div className="max-h-60 space-y-2 overflow-auto rounded-md border p-2">{offlineResults.map(doc=><button key={doc.id} className="block w-full rounded p-2 text-left hover:bg-muted" onClick={()=>void action(async()=>setOfflineDocument(await api.offlineDocument(doc.id)))}><span className="font-medium">{doc.title}</span><span className="block text-xs text-muted-foreground">{doc.path} · {doc.snippet}</span></button>)}</div>}
+        {trickestResults.length>0&&<pre className="max-h-60 overflow-auto rounded-md border p-3 text-xs">{JSON.stringify(trickestResults,null,2)}</pre>}
         {cveResults.length>0&&<pre className="max-h-60 overflow-auto rounded-md border p-3 text-xs">{JSON.stringify(cveResults,null,2)}</pre>}
         {offlineDocument&&<article className="max-h-80 overflow-auto rounded-md border p-3"><p className="font-medium">{offlineDocument.title}</p><p className="text-xs text-muted-foreground">{offlineDocument.path} · SHA-256 {offlineDocument.sha256}</p><pre className="mt-2 whitespace-pre-wrap text-xs">{offlineDocument.content}</pre></article>}
         {shareToken&&<div><Label>{t("Copy this token now; it is shown once and only exports the knowledge library")}</Label><Textarea readOnly value={shareToken} onFocus={e=>e.currentTarget.select()}/><Button variant="outline" onClick={()=>setShareToken("")}>{t("Hide token")}</Button></div>}
