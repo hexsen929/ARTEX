@@ -167,3 +167,30 @@ func TestInterceptDetails(t *testing.T) {
 		}
 	})
 }
+
+func TestInterceptListShowsAuditedDynamicPolicyNameWithoutRuleRow(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	defer d.Close()
+	const taskID = "dynamic-policy-approval-name"
+	id, err := d.CreateInterceptPending(0, 0, taskID, "worker#2", "Bash", []byte(`{"command":"curl -X POST https://example.test/hook"}`), "action needs L2, current task permits L1", &InterceptAudit{RuleName: "Task risk and exposure policy", InitialAction: "ask"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = d.Exec(`DELETE FROM intercept_pending WHERE id=$1`, id) }()
+	rows, err := d.ListTaskIntercepts(taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.ID == id {
+			if row.RuleID != nil || row.RuleName != "Task risk and exposure policy" {
+				t.Fatalf("dynamic approval display rule id=%v name=%q", row.RuleID, row.RuleName)
+			}
+			return
+		}
+	}
+	t.Fatalf("dynamic approval #%d not in task list", id)
+}
