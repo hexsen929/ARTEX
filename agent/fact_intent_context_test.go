@@ -59,8 +59,8 @@ func TestRecordFactMalformedArrayRetainsStrictContractAndCurrentIntent(t *testin
 	intent := addGuardNode(t, store, db.KindIntent, map[string]any{"summary": "current"}, "running")
 	tools := NewToolSet(store, "worker")
 	tools.SetOwnerNode(intent)
-	result := callGuardTool(t, tools.recordFact(), `{"facts":"[{\"summary\":\"fixture\"}]"}`)
-	if !result.IsError || !strings.Contains(result.Flatten(), "facts must be an array") || !strings.Contains(result.Flatten(), fmt.Sprintf("current_intent_id=%d", intent)) || tools.Writes().Facts != 0 {
-		t.Fatal("stringified array was accepted or current context was omitted", result.Flatten())
+	result := callGuardTool(t, tools.recordFact(), `{"facts":"[not json]"}`)
+	if !result.IsError || !strings.Contains(result.Flatten(), "facts string must contain a valid JSON array") || !strings.Contains(result.Flatten(), fmt.Sprintf("current_intent_id=%d", intent)) || tools.Writes().Facts != 0 {
+		t.Fatal("malformed stringified array was accepted or current context was omitted", result.Flatten())
 	}
 }
