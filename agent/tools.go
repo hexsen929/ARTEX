@@ -2117,7 +2117,6 @@ func (t *ToolSet) recordOneFact(ctx context.Context, it factItem, defaultIntent 
 	if intent <= 0 {
 		intent = defaultIntent
 	}
-	intentSummary := ""
 	intentTestKind := ""
 	if intent > 0 {
 		node, err := t.ts.GetNode(intent)
@@ -2134,11 +2133,6 @@ func (t *ToolSet) recordOneFact(ctx context.Context, it factItem, defaultIntent 
 		var p map[string]any
 		if json.Unmarshal(node.Payload, &p) == nil {
 			intentTestKind, _ = p["test_kind"].(string)
-			for _, key := range []string{"summary", "detail", "hypothesis", "description"} {
-				if value, ok := p[key].(string); ok {
-					intentSummary += " " + value
-				}
-			}
 		}
 	}
 	hintState := ""
@@ -2169,7 +2163,10 @@ func (t *ToolSet) recordOneFact(ctx context.Context, it factItem, defaultIntent 
 	if it.TestKind != "" && it.TestKind != "observation" && it.TestKind != "parameter_probe" {
 		return 0, errors.New("test_kind must be observation or parameter_probe")
 	}
-	if it.ParameterProbe != nil || it.TestKind == "parameter_probe" || intentTestKind == "parameter_probe" || isParameterProbeText(intentSummary+" "+it.Summary+" "+it.Detail+" "+it.Evidence) {
+	// Parent intent prose can mention a parameter test in a prohibition, a prior
+	// result, or unrelated context. Only its explicit test_kind is authoritative.
+	// The text heuristic is limited to this fact's own claim and evidence.
+	if it.ParameterProbe != nil || it.TestKind == "parameter_probe" || intentTestKind == "parameter_probe" || isParameterProbeText(it.Summary+" "+it.Detail+" "+it.Evidence) {
 		if it.ParameterProbe == nil {
 			return 0, errors.New("parameter_probe is required for parameter testing and must include both a real-value baseline and a non-existent-value control")
 		}

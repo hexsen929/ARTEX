@@ -62,7 +62,7 @@ func TestRecordFactResolvesOnlyWithRecordedEvidence(t *testing.T) {
 
 func TestParameterProbeFactRequiresBothControls(t *testing.T) {
 	store := guardTaskStore(t)
-	intentID, err := store.AddIntent(map[string]any{"summary": "test a query parameter with real and missing values"}, 5, nil, "planner")
+	intentID, err := store.AddIntent(map[string]any{"summary": "test a query parameter with real and missing values", "test_kind": "parameter_probe"}, 5, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,5 +101,20 @@ func TestRecordFactRouteObservationWithQueryParameterDoesNotRequireProbe(t *test
 	result := callGuardTool(t, tool, fmt.Sprintf(`{"facts":[{"summary":"Observed a usage query-string route","detail":"Frontend references /api/profile?only=usage while reviewing routes","intent_id":%d,"confidence":"inferred"}]}`, intentID))
 	if result.IsError || !strings.Contains(result.Flatten(), "\"ids\":[") {
 		t.Fatalf("ordinary route observation was rejected as a parameter probe: %s", result.Flatten())
+	}
+}
+
+func TestRecordFactIgnoresNegatedParameterTestInParentIntent(t *testing.T) {
+	store := guardTaskStore(t)
+	intentID, err := store.AddIntent(map[string]any{
+		"summary": "Review the new billing routes; do not repeat parameter pollution testing",
+	}, 5, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := NewToolSet(store, "worker").recordFact()
+	result := callGuardTool(t, tool, fmt.Sprintf(`{"facts":[{"summary":"Billing routes and page assets were inventoried","detail":"The page lists wallet, subscription and audit-log features","intent_id":%d,"confidence":"inferred"}]}`, intentID))
+	if result.IsError {
+		t.Fatalf("negated parent intent text must not force parameter_probe evidence: %s", result.Flatten())
 	}
 }
