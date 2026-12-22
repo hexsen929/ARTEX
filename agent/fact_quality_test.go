@@ -50,8 +50,10 @@ func TestIsParameterProbeTextRequiresActualParameterTesting(t *testing.T) {
 		"test a query parameter with real and missing values",
 		"hidden parameter discovery",
 		"parameter_probe",
+		"Testing parameter pollution with a positive baseline and a negative control",
 		"测试参数是否被服务端读取",
 		"对比参数值的正常与不存在取值",
+		"进行了参数污染测试并记录正向与负向响应",
 	} {
 		if !isParameterProbeText(text) {
 			t.Errorf("actual parameter test %q was not recognized", text)
@@ -61,6 +63,8 @@ func TestIsParameterProbeTextRequiresActualParameterTesting(t *testing.T) {
 		"route inventory includes URLs with query parameters",
 		"observed /api/profile?only=usage while reviewing frontend routes",
 		"页面里有带参数 URL，如 /api/profile?only=usage",
+		"不要重测参数污染，旧结论已经记录",
+		"禁止参数篡改，本次只检查公开页面",
 	} {
 		if isParameterProbeText(text) {
 			t.Errorf("ordinary route observation %q was classified as a parameter test", text)

@@ -21,6 +21,7 @@ func TestRecordFactSummaryContract(t *testing.T) {
 		`{"summary":""}`, `{"summary":"   "}`,
 		`{"summary":"must not substitute","facts":[]}`,
 		`{"summary":"must not substitute","facts":null}`,
+		`{"facts":"not an array"}`,
 		`{"summary":"must not inherit","facts":[{"detail":"missing summary"}]}`,
 		`{"facts":[{"summary":"must not save"},{"summary":42}]}`,
 	} {

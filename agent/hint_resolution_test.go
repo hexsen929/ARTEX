@@ -118,3 +118,21 @@ func TestRecordFactIgnoresNegatedParameterTestInParentIntent(t *testing.T) {
 		t.Fatalf("negated parent intent text must not force parameter_probe evidence: %s", result.Flatten())
 	}
 }
+
+func TestRecordFactAcceptsJSONEncodedFactsArrayFromProvider(t *testing.T) {
+	store := guardTaskStore(t)
+	intentID, err := store.AddIntent(map[string]any{"summary": "inventory page assets"}, 5, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := NewToolSet(store, "worker")
+	tool := tools.recordFact()
+	encodedFacts := fmt.Sprintf(`[{"summary":"Page assets were inventoried","detail":"The response exposes a new set of page assets","intent_id":%d,"confidence":"inferred"}]`, intentID)
+	result := callGuardTool(t, tool, fmt.Sprintf(`{"facts":%q}`, encodedFacts))
+	if result.IsError || !strings.Contains(result.Flatten(), `"ids":[`) {
+		t.Fatalf("valid JSON-encoded facts array was not normalized and recorded: %s", result.Flatten())
+	}
+	if got := tools.Writes().Facts; got != 1 {
+		t.Fatalf("recorded facts=%d, want 1", got)
+	}
+}
