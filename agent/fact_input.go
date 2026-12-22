@@ -171,11 +171,26 @@ func decodeRecordFactInput(in json.RawMessage) (recordFactInput, bool, error) {
 	if err != nil {
 		return out, false, err
 	}
+	normalized := in
 	_, batch := fields["facts"]
 	if batch {
 		var items []json.RawMessage
 		if err := json.Unmarshal(fields["facts"], &items); err != nil {
-			return out, true, fmt.Errorf("facts must be an array: %w", err)
+			// Some providers wrap the complete array in a JSON string despite the
+			// advertised array schema. Accept only strings that decode to a real
+			// JSON array, then apply the same strict item/field checks below.
+			var encoded string
+			if stringErr := json.Unmarshal(fields["facts"], &encoded); stringErr != nil {
+				return out, true, fmt.Errorf("facts must be an array or a JSON-encoded array: %w", err)
+			}
+			if stringErr := json.Unmarshal([]byte(encoded), &items); stringErr != nil {
+				return out, true, fmt.Errorf("facts string must contain a valid JSON array: %w", stringErr)
+			}
+			fields["facts"] = json.RawMessage(encoded)
+			normalized, err = json.Marshal(fields)
+			if err != nil {
+				return out, true, fmt.Errorf("normalize JSON-encoded facts array: %w", err)
+			}
 		}
 		if len(items) == 0 {
 			return out, true, fmt.Errorf("facts must be a non-empty array of complete facts, each with its own summary")
@@ -192,7 +207,7 @@ func decodeRecordFactInput(in json.RawMessage) (recordFactInput, bool, error) {
 			return out, true, err
 		}
 	}
-	decoder := json.NewDecoder(bytes.NewReader(in))
+	decoder := json.NewDecoder(bytes.NewReader(normalized))
 	decoder.DisallowUnknownFields() // Also applies recursively to every factItem.
 	if err := decoder.Decode(&out); err != nil {
 		return out, batch, err

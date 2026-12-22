@@ -21,6 +21,7 @@ func TestRecordFactSummaryContract(t *testing.T) {
 		`{"summary":""}`, `{"summary":"   "}`,
 		`{"summary":"must not substitute","facts":[]}`,
 		`{"summary":"must not substitute","facts":null}`,
+		`{"facts":"not an array"}`,
 		`{"summary":"must not inherit","facts":[{"detail":"missing summary"}]}`,
 		`{"facts":[{"summary":"must not save"},{"summary":42}]}`,
 	} {
@@ -48,6 +49,27 @@ func TestRecordFactSummaryContract(t *testing.T) {
 	if !batch.IsError || len(result.IDs) != 2 || result.IDs[0] <= 0 || result.IDs[1] != 0 ||
 		!strings.Contains(result.Errors["1"], "summary") || result.Retry == "" || tools.Writes().Facts != 2 {
 		t.Fatalf("partial failure is not actionable: %s", batch.Flatten())
+	}
+}
+
+func TestDecodeRecordFactInputAcceptsJSONEncodedFactsArray(t *testing.T) {
+	items, err := json.Marshal([]map[string]any{{"summary": "Page assets were inventoried", "confidence": "inferred"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := json.Marshal(map[string]any{"facts": string(items)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, batch, err := decodeRecordFactInput(input)
+	if err != nil || !batch || len(decoded.Facts) != 1 || decoded.Facts[0].Summary != "Page assets were inventoried" {
+		t.Fatalf("valid JSON-encoded facts array was not normalized: batch=%v facts=%+v err=%v", batch, decoded.Facts, err)
+	}
+
+	for _, malformed := range []string{`{"facts":"not an array"}`, `{"facts":"{}"}`, `{"facts":"[invalid]"}`} {
+		if _, _, err := decodeRecordFactInput(json.RawMessage(malformed)); err == nil {
+			t.Errorf("malformed encoded facts accepted: %s", malformed)
+		}
 	}
 }
 
