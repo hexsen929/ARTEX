@@ -250,7 +250,7 @@ func feishuItemLines(it Item, lim Limits) string {
 // feishuBatchLine renders one entry of a digest card.
 func feishuBatchLine(it Item, index int, lim Limits) string {
 	line := fmt.Sprintf("**%d. %s · %s**", index, it.Label(), markdownText(it.Title(), 0))
-	if it.Kind == EventTaskCompleted || it.Kind == EventGoalMet {
+	if it.Kind == EventTaskCompleted || it.Kind == EventGoalMet || it.Kind == EventLogin {
 		return line + " — " + markdownText(it.Summary, 100)
 	}
 	if a := assetLine(it.Assets, lim.AssetsShown); a != "" {

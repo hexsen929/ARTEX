@@ -54,6 +54,9 @@ func RedirectCheck(toolName string) func(req *http.Request, via []*http.Request)
 // redirected (from) to the URL the client will request (hop).
 func checkRedirectHop(ctx context.Context, scope TargetScope, toolName, hop, from string) error {
 	input, _ := json.Marshal(map[string]string{"url": hop, "redirect_from": from})
+	if err := CheckActionPolicy(ctx, toolName, input, hop, "GET"); err != nil {
+		return &redirectError{res: TargetResult{Code: TargetApprovalPending, Reason: err.Error()}, from: from, hop: hop, scope: scope.scopeName()}
+	}
 	blocked := func(res TargetResult) error {
 		return &redirectError{res: res, from: from, hop: hop, scope: scope.scopeName()}
 	}

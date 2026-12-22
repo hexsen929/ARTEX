@@ -25,11 +25,12 @@ type DiscoveryWordlistRun struct {
 // DiscoveryArtifact captures the 5 mandatory quality checks before a route space
 // may be declared exhausted. A shallow 404 on N root nouns is never sufficient.
 type DiscoveryArtifact struct {
-	WordlistRun          DiscoveryWordlistRun `json:"wordlist_run"`            // (a) real wordlist run
-	NestedPaths          []string             `json:"nested_paths"`            // (b) nested path discovery under discovered routes
-	ParametersTested     []string             `json:"parameters_tested"`       // (c) parameter discovery
-	MethodMatrix         []string             `json:"method_matrix"`           // (d) HTTP method matrix (GET/POST/PUT/PATCH/DELETE/OPTIONS)
-	StaticDocsJSReviewed []string             `json:"static_docs_js_reviewed"` // (e) static docs/JS review
+	WordlistRun          DiscoveryWordlistRun     `json:"wordlist_run"` // (a) real wordlist run
+	NestedPaths          []string                 `json:"nested_paths"` // (b) nested path discovery under discovered routes
+	ParameterProbes      []ParameterProbeEvidence `json:"parameter_probes"`
+	ParametersTested     []string                 `json:"parameters_tested"`       // (c) parameter discovery
+	MethodMatrix         []string                 `json:"method_matrix"`           // (d) HTTP method matrix (GET/POST/PUT/PATCH/DELETE/OPTIONS)
+	StaticDocsJSReviewed []string                 `json:"static_docs_js_reviewed"` // (e) static docs/JS review
 }
 
 // DiscoveryArtifactInputSchema publishes the same nested types decoded below.
@@ -59,6 +60,7 @@ func DiscoveryArtifactInputSchema() map[string]any {
 				},
 			},
 			"nested_paths":            list("nested paths actually examined", true),
+			"parameter_probes":        map[string]any{"type": "array", "minItems": 1, "items": parameterProbeSchema(), "description": "Each tested parameter needs a legal positive baseline paired with a distinct nonexistent-value negative control."},
 			"parameters_tested":       list("parameters and header names actually examined", true),
 			"method_matrix":           list("method observations as strings, e.g. [\"GET: 401\", \"POST: 401\"]; not an object", true),
 			"static_docs_js_reviewed": list("static documents or JavaScript bundles actually reviewed", true),
@@ -83,6 +85,21 @@ func (a DiscoveryArtifact) MissingChecks() []string {
 	if len(nonEmptyTrimmed(a.StaticDocsJSReviewed)) == 0 {
 		missing = append(missing, "(e) static_docs_js_reviewed (static docs/JS review)")
 	}
+	covered := map[string]bool{}
+	for _, probe := range a.ParameterProbes {
+		if probe.Validate() != nil {
+			continue
+		}
+		for _, name := range probe.Baseline.ParamHits {
+			covered[strings.ToLower(strings.TrimSpace(name))] = true
+		}
+	}
+	for _, parameter := range nonEmptyTrimmed(a.ParametersTested) {
+		if !covered[strings.ToLower(parameter)] {
+			missing = append(missing, "parameter_probes positive baseline and negative control for "+parameter)
+		}
+	}
+
 	return missing
 }
 

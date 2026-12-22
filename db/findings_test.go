@@ -178,7 +178,14 @@ func TestFindingReportState(t *testing.T) {
 	if err != nil || one == nil || one.ReportState != FindingReportNone {
 		t.Fatalf("new finding report_state: %+v err=%v", one, err)
 	}
-
+	reproduction := &Reproduction{
+		Steps:                 []ReproductionStep{{Title: "Reproduce", Request: "GET /fixture", Response: "Observed reflected payload", Expected: "payload reflected", Proves: "reproduces the finding"}},
+		ShortestPath:          []ShortestPathStep{{Title: "Submit payload", Request: "GET /fixture?q=payload", Expected: "payload is reflected", Proves: "confirms XSS"}},
+		ActualChainDifference: "The observed chain uses the same one necessary request.",
+	}
+	if _, err := d.SetFindingReportVersionByNodeID(context.Background(), nodeID, "", nil, reproduction); err != nil {
+		t.Fatalf("save minimum report reproduction: %v", err)
+	}
 	n, err := d.SetFindingReportState(fid, FindingReportSubmitted)
 	if err != nil || n != 1 {
 		t.Fatalf("SetFindingReportState: n=%d err=%v", n, err)

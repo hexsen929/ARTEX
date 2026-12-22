@@ -17,7 +17,15 @@ export interface StructuredReproduction {
   entry_point: string;
   prerequisites: string[];
   steps: ReproductionStep[];
+  shortest_path?: ShortestPathStep[];
+  actual_chain_difference?: string;
   provenance: string;
+}
+export interface ShortestPathStep {
+  title: string;
+  request: string;
+  expected: string;
+  proves?: string;
 }
 export interface ReproductionStep {
   title: string;

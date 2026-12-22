@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -164,5 +165,49 @@ func TestReportFindingFingerprintDedupWithoutTriageClientAndComplementsTriage(t 
 	}
 	if got := len(findingNodes(t, ts)); got != 4 {
 		t.Fatalf("expected 4 findings after false_positive re-discovery, got %d", got)
+	}
+}
+
+func TestNewExactFindingAutomaticallyReopensPriorFalsePositive(t *testing.T) {
+	d := testDB(t)
+	t.Cleanup(func() { _ = d.Close() })
+	task, err := d.CreateTaskWithOptions("false-positive-reopen", "new corroborating evidence", db.TaskCreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.DeleteFindingsByTask(task.ID); _ = d.DeleteTask(task.ID) })
+	taskID := task.ID
+	assetID, err := d.Assets().UpsertRootDomain(db.UpsertRootDomainReq{Domain: "reopen.fixture.test", TaskID: taskID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := NewToolSet(d.Exploration(task.ExplorationID), "worker-test")
+	ts.SetTaskID(taskID)
+	ts.SetAssetStore(d.Assets(), d.Assets().Companies())
+	first := fmt.Sprintf(`{"vulnclass":"SQLi","severity":"high","name":"User lookup SQL injection","summary":"GET https://reopen.fixture.test/api/users?id=17 is injectable","evidence":"Observed database error for the real user ID." ,"asset_ids":[%d]}`, assetID)
+	if res := callGuardTool(t, ts.addFinding(), first); res.IsError {
+		t.Fatalf("initial finding: %s", res.Flatten())
+	}
+	old := findingNodes(t, ts)[0]
+	if _, err := d.SetFindingStatus(old.FindingID, db.FindingFalsePositive); err != nil {
+		t.Fatal(err)
+	}
+	second := fmt.Sprintf(`{"vulnclass":"sqli","severity":"high","name":"Rechecked user lookup","summary":"Confirmed GET https://REOPEN.FIXTURE.TEST/api/users/?id=99 is injectable","evidence":"Fresh request with different user value reproduced the database error.","asset_ids":[%d]}`, assetID)
+	if res := callGuardTool(t, ts.addFinding(), second); res.IsError {
+		t.Fatalf("corroborating finding: %s", res.Flatten())
+	}
+	reopened, err := d.GetFinding(old.FindingID)
+	if err != nil || reopened == nil {
+		t.Fatalf("reopened=%+v err=%v", reopened, err)
+	}
+	if reopened.Status != db.FindingPending || reopened.VerificationStatus != db.VerificationUnverified {
+		t.Fatalf("prior finding stayed closed or verified: %+v", reopened)
+	}
+	var count int
+	if err := d.QueryRow(`SELECT count(*) FROM finding_reopen_events WHERE finding_id=$1 AND source_node_id<>$2`, old.FindingID, old.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("reopen event count=%d err=%v", count, err)
+	}
+	if again, err := ts.ts.ReopenFindingFromEvidenceNode(t.Context(), old.ID, old.FindingID); err == nil || again {
+		t.Fatalf("old/duplicate evidence reopened the finding again: reopened=%v err=%v", again, err)
 	}
 }

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -19,6 +20,20 @@ const noiseProfileHeader = "[Noise profile: "
 // profile is off. It is read at each prompt build, so a changed setting shows in
 // the next prompt. The text is code-owned and carries no target data.
 func noiseProfileBlock() string { return renderNoiseProfile(egress.CurrentProfile()) }
+
+// targetRiskBlock attaches task-local response measurements to the session prompt.
+func targetRiskBlock(raw string) string {
+	if strings.TrimSpace(raw) == "" || strings.TrimSpace(raw) == "null" {
+		return ""
+	}
+	var state struct {
+		TaskLevel int `json:"task_level"`
+	}
+	_ = json.Unmarshal([]byte(raw), &state)
+	profile := egress.ForTaskNoiseLevel(state.TaskLevel).Profile()
+	guidance := renderNoiseProfile(profile)
+	return "\n\n[Task target risk profile from observed HTTP responses]\n" + raw + "\nFollow the task's selected request level. High response or discovery risk means prefer passive/read-only checks, back off after blocking responses, and stay within existing target pins and approvals. Never infer authorization or increase request rates from a risk score. Business impact remains operator-editable.\n" + guidance
+}
 
 // renderNoiseProfile renders the block for one profile. It is pure: tests cover
 // every profile without touching the environment.

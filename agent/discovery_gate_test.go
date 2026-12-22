@@ -120,6 +120,11 @@ func TestDiscoveryQualityGateTableDriven(t *testing.T) {
 		"discovery_artifact": {
 			"wordlist_run": {"wordlist": "skills/api-recon/wordlists/api.txt", "entries_tested": 120, "discovered": ["/api/v1/users"]},
 			"nested_paths": ["/api/v1/users/profile", "/api/v1/users/keys"],
+			"parameter_probes": [
+				{"baseline":{"value":"valid-user-id","real":true,"status":200,"bytes":128,"param_hits":["id"],"snippet":"profile record"},"control":{"value":"does-not-exist","status":404,"bytes":32,"param_hits":[]},"same_ua":true,"interval_ms":250,"diff":"valid user id returns a profile"},
+				{"baseline":{"value":"member","real":true,"status":200,"bytes":96,"param_hits":["role"],"snippet":"role member"},"control":{"value":"imaginary-role","status":403,"bytes":24,"param_hits":[]},"same_ua":true,"interval_ms":300,"diff":"valid role receives an accepted response"},
+				{"baseline":{"value":"2","real":true,"status":200,"bytes":512,"param_hits":["page"],"snippet":"page 2 results"},"control":{"value":"971","status":400,"bytes":24,"param_hits":[]},"same_ua":true,"interval_ms":350,"diff":"valid page value returns the second page"}
+			],
 			"parameters_tested": ["id", "role", "page"],
 			"method_matrix": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
 			"static_docs_js_reviewed": ["/docs", "/static/app.js"]
@@ -130,13 +135,14 @@ func TestDiscoveryQualityGateTableDriven(t *testing.T) {
 		t.Fatalf("expected complete record_coverage accepted, got err=%v res=%s", err, res.Flatten())
 	}
 
-	// Now closing hypothesis as exhausted succeeds.
+	// Even complete executor discovery coverage cannot close a route hypothesis
+	// until the independent arbiter has confirmed the same route key.
 	res, err = plannerTS.upsertHypothesis().Call(t.Context(), shallowHyp, nil)
-	if err != nil || res.IsError {
-		t.Fatalf("expected exhaustion claim accepted after full discovery_artifact, got err=%v res=%s", err, res.Flatten())
+	if err != nil || !res.IsError || !strings.Contains(res.Flatten(), "recheck_arbiter") {
+		t.Fatalf("expected route claim to remain gated after discovery_artifact, got err=%v res=%s", err, res.Flatten())
 	}
 	res, err = plannerTS.goalMet().Call(t.Context(), exhaustGoalMet, nil)
-	if err != nil || res.IsError {
-		t.Fatalf("expected exhaustion goal_met accepted after full discovery_artifact, got err=%v res=%s", err, res.Flatten())
+	if err != nil || !res.IsError || !strings.Contains(res.Flatten(), "recheck_arbiter") {
+		t.Fatalf("expected route goal_met to remain gated after discovery_artifact, got err=%v res=%s", err, res.Flatten())
 	}
 }

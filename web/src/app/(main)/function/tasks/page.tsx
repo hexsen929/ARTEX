@@ -3,6 +3,7 @@
 import { useQueryState } from "@/hooks/use-query-state";
 
 import * as React from "react";
+import { TaskNoiseControl } from "@/components/task-noise-control";
 
 import Link from "next/link";
 
@@ -1254,6 +1255,7 @@ const TaskRow = React.memo(function TaskRow({
           <TaskNameEditor task={task} onRename={onRename} />
           {task.active && <StarIcon className="size-4 shrink-0 fill-amber-400 text-amber-400" />}
           {taskIsPinned(task) && <PinIcon className="text-primary size-4 shrink-0" aria-label={t("Pinned")} />}
+          <TaskNoiseControl task={task} />
         </div>
       </TableCell>
       <TableCell className="text-muted-foreground max-w-40">

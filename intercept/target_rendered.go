@@ -36,6 +36,9 @@ func GateRenderedURL(ctx context.Context, toolName, rawURL string) TargetResult 
 		return TargetResult{}
 	}
 	input := renderedInput("url", rawURL)
+	if err := CheckActionPolicy(ctx, toolName, input, rawURL, "GET"); err != nil {
+		return TargetResult{Code: TargetApprovalPending, Reason: err.Error()}
+	}
 	t, err := urlTarget(rawURL)
 	if err != nil {
 		return undeterminedTarget(ctx, scope, toolName, input, "the target of the rendered URL could not be read ("+err.Error()+")")
@@ -56,6 +59,9 @@ func GateRenderedCommand(ctx context.Context, toolName, command string, readings
 	scope, on := renderedScope(ctx)
 	if !on {
 		return TargetResult{}
+	}
+	if err := CheckActionPolicy(ctx, toolName, renderedInput("command", command), "", ""); err != nil {
+		return TargetResult{Code: TargetApprovalPending, Reason: err.Error()}
 	}
 	var l targetList
 	l.scan(command)

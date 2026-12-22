@@ -345,7 +345,7 @@ func TestRecordFactSchemaIsFactsOnly(t *testing.T) {
 		t.Errorf("facts description must forbid top-level copies: %q", d)
 	}
 	item := facts["items"].(map[string]any)["properties"].(map[string]any)
-	for _, name := range []string{"summary", "intent_id", "detail", "evidence", "confidence", "source", "asset_ids", "tested_asset_ids"} {
+	for _, name := range []string{"summary", "intent_id", "detail", "evidence", "confidence", "source", "asset_ids", "tested_asset_ids", "resolved_hint_id", "parameter_probe", "route_matrix"} {
 		if item[name] == nil {
 			t.Errorf("facts[] item lacks %s", name)
 		}

@@ -1171,18 +1171,40 @@ func (s *Server) pgMCPTools(w http.ResponseWriter, r *http.Request) {
 // ---------- skills (filesystem) ----------
 
 type skillFileNode struct {
-	Name          string   `json:"name"`
-	Description   string   `json:"description,omitempty"`
-	License       string   `json:"license,omitempty"`
-	Compatibility string   `json:"compatibility,omitempty"`
-	MCPs          []string `json:"mcps,omitempty"`
-	Files         []string `json:"files"`
+	Name              string   `json:"name"`
+	Description       string   `json:"description,omitempty"`
+	License           string   `json:"license,omitempty"`
+	Compatibility     string   `json:"compatibility,omitempty"`
+	MCPs              []string `json:"mcps,omitempty"`
+	Files             []string `json:"files"`
+	ReadOnlyReference bool     `json:"read_only_reference,omitempty"`
+	SourcePath        string   `json:"source_path,omitempty"`
 	// Usage ledger (db/skill_usage.go). Calls is 0 and LastUsed nil for a skill that
 	// was never invoked — the ledger only has rows for skills agents actually loaded.
 	Calls    int        `json:"calls"`
 	Tasks    int        `json:"tasks"`
 	Agents   []string   `json:"usage_agents"`
 	LastUsed *time.Time `json:"last_used,omitempty"`
+}
+
+func (s *Server) isV05ReferenceSkill(name string) bool {
+	if !strings.HasPrefix(name, "v05-") {
+		return false
+	}
+	registry, err := s.v05SkillRegistry()
+	if err != nil || registry == nil {
+		return false
+	}
+	_, ok := registry.Get(name)
+	return ok
+}
+
+func (s *Server) rejectV05ReferenceEdit(w http.ResponseWriter, name string) bool {
+	if !s.isV05ReferenceSkill(name) {
+		return false
+	}
+	writeErr(w, 400, "V0.5 imported skills are verified read-only references. Change agent visibility to revoke access instead of editing or deleting the source.")
+	return true
 }
 
 func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
@@ -1234,6 +1256,23 @@ func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
 			node.Files = []string{}
 		}
 		nodes = append(nodes, node)
+	}
+	if s.m != nil && s.m.pg != nil {
+		if imported, err := s.v05SkillRegistry(); err == nil && imported != nil {
+			for _, sk := range imported.List() {
+				ids, _ := s.m.pg.SkillAgents(sk.Name)
+				root, rootErr := filepath.EvalSymlinks(s.offlineRoot())
+				sourcePath := ""
+				if rootErr == nil {
+					sourcePath, _ = filepath.Rel(root, filepath.Join(sk.Dir, "SKILL.md"))
+				}
+				node := skillFileNode{Name: sk.Name, Description: sk.Description, License: sk.License, Compatibility: sk.Compatibility, Files: []string{}, Agents: idStrings(ids), ReadOnlyReference: true, SourcePath: filepath.ToSlash(sourcePath)}
+				if st, ok := statBySkill[sk.Name]; ok {
+					node.Calls, node.Tasks, node.Agents, node.LastUsed = st.Calls, st.Tasks, st.Agents, st.LastUsed
+				}
+				nodes = append(nodes, node)
+			}
+		}
 	}
 	writeJSON(w, 200, map[string]any{"skills": nodes})
 }
@@ -1302,6 +1341,9 @@ func (s *Server) fsCreateSkill(w http.ResponseWriter, r *http.Request) {
 	}
 	if !validSkillName(body.Name) {
 		writeErr(w, 400, "skill name must be 1-64 lowercase alphanumeric/hyphen characters, not starting/ending/doubling hyphens")
+		return
+	}
+	if s.rejectV05ReferenceEdit(w, body.Name) {
 		return
 	}
 	if strings.TrimSpace(body.Description) == "" {
@@ -1379,6 +1421,9 @@ func (s *Server) fsUpdateSkillMeta(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !validSkillName(name) {
 		writeErr(w, 400, "invalid skill name")
+		return
+	}
+	if s.rejectV05ReferenceEdit(w, name) {
 		return
 	}
 	var body struct {
@@ -1652,6 +1697,9 @@ func (s *Server) fsUploadSkill(w http.ResponseWriter, r *http.Request) {
 			"(max 64 chars, starts with a letter, only lowercase letters/digits/hyphens or non-ASCII letters such as Chinese, no spaces, dots, or path separators)")
 		return
 	}
+	if s.rejectV05ReferenceEdit(w, name) {
+		return
+	}
 
 	dirCP, err := resolveSkillDir(s.skillDir, name)
 	if err != nil {
@@ -1764,6 +1812,9 @@ func (s *Server) fsDeleteSkill(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !validSkillName(name) {
 		writeErr(w, 400, "invalid skill name")
+		return
+	}
+	if s.rejectV05ReferenceEdit(w, name) {
 		return
 	}
 	dirCP, err := resolveSkillDir(s.skillDir, name)
@@ -1945,6 +1996,9 @@ func (s *Server) fsWriteFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid skill name")
 		return
 	}
+	if s.rejectV05ReferenceEdit(w, name) {
+		return
+	}
 	file, errMsg := skillRelPath(r.PathValue("file"))
 	if errMsg != "" {
 		writeErr(w, 400, errMsg)
@@ -1989,6 +2043,9 @@ func (s *Server) fsCreateDir(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid skill name")
 		return
 	}
+	if s.rejectV05ReferenceEdit(w, name) {
+		return
+	}
 	var body struct {
 		Path string `json:"path"`
 	}
@@ -2026,6 +2083,9 @@ func (s *Server) fsDeletePath(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !validSkillName(name) {
 		writeErr(w, 400, "invalid skill name")
+		return
+	}
+	if s.rejectV05ReferenceEdit(w, name) {
 		return
 	}
 	file, errMsg := skillRelPath(r.PathValue("file"))

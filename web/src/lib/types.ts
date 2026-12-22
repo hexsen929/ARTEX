@@ -42,6 +42,7 @@ export interface Task {
   archive_blocked_by_task_id?: string; // live direct dependent that must be archived first
   company_ids?: number[]; // associated company scopes; current company assets join the task at creation
   coverage_enabled?: boolean; // asset coverage feature switch (fixed at creation, on by default); false = do not compute/show coverage
+  ext_noise_level?: 0 | 1 | 2 | 3; // 0 follows global, 1..3 select task-specific request pacing
 }
 
 export interface TaskCategory {
@@ -355,6 +356,47 @@ export interface WorkspaceFile {
 }
 
 // One row of a task's test scope (coverage denominator; coverage scope, not enforced).
+export interface TargetRisk {
+  id: number;
+  task_id: number;
+  host: string;
+  response_level: number;
+  business_impact: number;
+  discovery_risk: number;
+  signals: string;
+  signal_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RelatedDomainSuggestion {
+  id: number;
+  task_id: number;
+  domain: string;
+  signals: string[];
+  source_fact_ids: number[];
+  confidence: number;
+  status: "pending" | "auto_added" | "approved" | "dismissed";
+  reason: string;
+  created_at: string;
+  updated_at: string;
+  added_at?: string;
+}
+
+export interface EvalSample {
+  id:number; sha256:string; kind:string; size:number; source_kind:string; source_ref:string;
+  trust:"t0"|"t1"|"t2"|"quarantine"; note:string; created_at:string; updated_at:string;
+}
+export interface EvalClue {
+  id:number; sample_id:number; clue_type:string; pattern:string; pattern_hash:string; masked_value:string;
+  evidence:string; confidence:"inferred"|"observed"; verdict:"pending"|"verified"|"rejected";
+  verified_by:string; created_at:string; updated_at:string;
+}
+export interface EvalRule {
+  id:number; clue_type:string; pattern_hash:string; pattern:string; support:number; precision:number;
+  source_kinds:string; status:"candidate"|"active"|"retired"; created_at:string; updated_at:string;
+}
+
 export interface TaskScopeRow {
   id: number;
   task_id: number;
@@ -1142,6 +1184,7 @@ export interface NotificationFilter {
   on_finding_created?: boolean; // omitted preserves existing new-finding notifications
   on_task_completed?: boolean;
   on_goal_met?: boolean;
+  on_login?: boolean;
 }
 
 // NotificationChannel is one channel instance. config fields vary by kind, and
@@ -1396,6 +1439,8 @@ export interface SkillItem {
   tasks: number; // number of tasks that loaded it (chat sessions excluded)
   usage_agents: string[]; // agent keys that loaded it
   last_used?: string;
+  read_only_reference?: boolean;
+  source_path?: string;
 }
 
 // SkillCall is one Skill() invocation (recent-call list for a single skill).

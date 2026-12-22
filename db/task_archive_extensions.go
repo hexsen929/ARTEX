@@ -21,25 +21,33 @@ type taskArchiveTableQuery struct {
 	args  []any
 }
 
-var taskArchiveExtensionTables = []string{"recon_scope_suggestions", "credential_inventory", "finding_checks", "finding_retests"}
+var taskArchiveExtensionTables = []string{"recon_scope_suggestions", "related_domain_suggestions", "route_reviews", "credential_inventory", "finding_checks", "finding_retests", "finding_reopen_events", "task_execution_policy"}
 
 func taskArchiveExtensionQueries(taskID, explorationID int64) []taskArchiveTableQuery {
 	return []taskArchiveTableQuery{
 		{"recon_scope_suggestions", `SELECT * FROM recon_scope_suggestions WHERE task_id=$1 ORDER BY id`, []any{taskID}},
+		{"related_domain_suggestions", `SELECT * FROM related_domain_suggestions WHERE task_id=$1 ORDER BY id`, []any{taskID}},
+		{"route_reviews", `SELECT * FROM route_reviews WHERE task_id=$1 ORDER BY id`, []any{taskID}},
 		// Copy ciphertext without passing through any secret-opening API.
 		{"credential_inventory", `SELECT * FROM credential_inventory WHERE task_id=$1 ORDER BY id`, []any{taskID}},
+		{"finding_reopen_events", `SELECT * FROM finding_reopen_events WHERE task_id=$1 ORDER BY id`, []any{taskID}},
 		{"finding_checks", `SELECT c.* FROM finding_checks c JOIN findings f ON f.id=c.finding_id WHERE f.task_id=$1 ORDER BY c.id`, []any{taskID}},
 		{"finding_retests", `SELECT c.* FROM finding_retests c JOIN findings f ON f.id=c.finding_id WHERE f.task_id=$1 ORDER BY c.id`, []any{taskID}},
+		{"task_execution_policy", `SELECT * FROM task_execution_policy WHERE task_id=$1 ORDER BY id`, []any{taskID}},
 		{"asset_honeypot_signals", `SELECT s.* FROM asset_honeypot_signals s WHERE s.asset_id IN (` + archiveAssetIDsQuery() + `) ORDER BY s.asset_id,s.source`, []any{taskID, explorationID}},
 	}
 }
 
 func compactTaskArchiveExtensions(tx *sql.Tx, taskID int64) error {
 	for _, query := range []string{
+		`DELETE FROM finding_reopen_events WHERE task_id=$1`,
 		`DELETE FROM finding_checks c USING findings f WHERE c.finding_id=f.id AND f.task_id=$1`,
 		`DELETE FROM finding_retests c USING findings f WHERE c.finding_id=f.id AND f.task_id=$1`,
 		`DELETE FROM credential_inventory WHERE task_id=$1`,
 		`DELETE FROM recon_scope_suggestions WHERE task_id=$1`,
+		`DELETE FROM related_domain_suggestions WHERE task_id=$1`,
+		`DELETE FROM route_reviews WHERE task_id=$1`,
+		`DELETE FROM task_execution_policy WHERE task_id=$1`,
 	} {
 		if _, err := tx.Exec(query, taskID); err != nil {
 			return fmt.Errorf("compact task extensions: %w", err)
@@ -86,6 +94,60 @@ func restoreTaskArchiveExtensions(tx *sql.Tx, snapshot *TaskArchiveSnapshot, ass
 					return nil, err
 				} else if warning != "" {
 					warnings = append(warnings, warning)
+				}
+			case "related_domain_suggestions":
+				if err := requireArchiveExtensionTask(row, snapshot.TaskID); err != nil {
+					return nil, err
+				}
+				if raw, ok := row["source_node_ids"].([]any); ok {
+					kept := make([]any, 0, len(raw))
+					for _, value := range raw {
+						if old, ok := jsonInt64(value); ok && nodes[old] {
+							kept = append(kept, value)
+						}
+					}
+					row["source_node_ids"] = kept
+				}
+			case "route_reviews":
+				if err := requireArchiveExtensionTask(row, snapshot.TaskID); err != nil {
+					return nil, err
+				}
+				if source, ok := jsonInt64(row["source_node_id"]); !ok || !nodes[source] {
+					return nil, errors.New("archived route review source fact crosses task ownership")
+				}
+				if hypothesis, ok := jsonInt64(row["hypothesis_id"]); ok && hypothesis > 0 && !nodes[hypothesis] {
+					row["hypothesis_id"] = nil
+					warnings = append(warnings, fmt.Sprintf("route_reviews %d references a hypothesis outside the restored task graph; link cleared", id))
+				}
+				if conversation, ok := jsonInt64(row["reviewer_conversation_id"]); ok && conversation > 0 {
+					var belongs bool
+					if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM task_expert_conversations x JOIN conversations c ON c.id=x.conversation_id WHERE x.conversation_id=$1 AND x.task_id=$2 AND x.agent_key='recheck_arbiter' AND c.agent_key='recheck_arbiter')`, conversation, snapshot.TaskID).Scan(&belongs); err != nil {
+						return nil, err
+					}
+					if !belongs {
+						row["reviewer_conversation_id"] = nil
+						warnings = append(warnings, fmt.Sprintf("route_reviews %d reviewer conversation unavailable; link cleared", id))
+					}
+				}
+			case "finding_reopen_events":
+				if err := requireArchiveExtensionTask(row, snapshot.TaskID); err != nil {
+					return nil, err
+				}
+				if fact, ok := jsonInt64(row["source_node_id"]); !ok || !nodes[fact] {
+					return nil, errors.New("archived reopen evidence crosses task ownership")
+				}
+				finding, ok := jsonInt64(row["finding_id"])
+				if !ok || !findings[finding] {
+					return nil, errors.New("archived reopen finding crosses task ownership")
+				}
+				if check, ok := jsonInt64(row["check_id"]); ok && check > 0 {
+					var valid bool
+					if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finding_checks WHERE id=$1 AND finding_id=$2)`, check, finding).Scan(&valid); err != nil {
+						return nil, err
+					}
+					if !valid {
+						row["check_id"] = nil
+					}
 				}
 			case "credential_inventory":
 				if err := requireArchiveExtensionTask(row, snapshot.TaskID); err != nil {
@@ -138,6 +200,14 @@ OR ($3='finding_retests' AND c.agent_key='retester')))`, old, snapshot.TaskID, t
 					warnings = append(warnings, fmt.Sprintf("%s %d was active when archived; restored as stopped without resuming or applying a result", table, id))
 				}
 				warnings = append(warnings, archivedCheckAssetWarnings(table, row, assetMap)...)
+			case "task_execution_policy":
+				if err := requireArchiveExtensionTask(row, snapshot.TaskID); err != nil {
+					return nil, err
+				}
+				mode, _ := row["exposure_mode"].(string)
+				if !ValidExposureMode(mode) {
+					return nil, errors.New("archived task execution policy has an invalid exposure mode")
+				}
 			}
 		}
 		raw, err := json.Marshal(rows)
@@ -198,6 +268,14 @@ func decodeTaskArchiveExtensions(snapshot *TaskArchiveSnapshot) (map[string][]ma
 	decoded := map[string][]map[string]any{}
 	for _, table := range taskArchiveExtensionTables {
 		raw, present := snapshot.Tables[table]
+		if !present && snapshot.FormatVersion < 8 && (table == "related_domain_suggestions" || table == "route_reviews" || table == "finding_reopen_events") {
+			raw = json.RawMessage(`[]`)
+			present = true
+		}
+		if !present && snapshot.FormatVersion < 9 && table == "task_execution_policy" {
+			raw = json.RawMessage(`[]`)
+			present = true
+		}
 		if snapshot.FormatVersion >= 6 && !present {
 			return nil, fmt.Errorf("archive missing %s", table)
 		}

@@ -578,6 +578,9 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	if res := intercept.GateRenderedURL(ctx, key, rawURL); res.Code != "" {
 		return actool.Errorf(guard.TargetBlockMessage(res)), nil
 	}
+	if err := intercept.CheckActionPolicy(ctx, key, nil, rawURL, method); err != nil {
+		return actool.Errorf(err.Error()), nil
+	}
 	if err := intercept.CheckStatefulTool(ctx, key, nil, rawURL, method); err != nil {
 		return actool.Errorf(err.Error()), nil
 	}
@@ -607,7 +610,11 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	if tr := s.httpToolTransport(ctx, key, spec); tr != nil {
 		base = tr
 	}
-	client.Transport = egress.Current().Transport(key, base)
+	governor := egress.Current()
+	if scope, ok := intercept.TargetScopeFromContext(ctx); ok && scope.CurrentNoiseLevel() != 0 {
+		governor = egress.ForTaskNoiseLevel(scope.CurrentNoiseLevel())
+	}
+	client.Transport = governor.Transport(key, base)
 	resp, err := client.Do(req)
 	if err != nil {
 		return actool.Errorf("request failed: " + err.Error()), nil
@@ -615,6 +622,7 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	defer resp.Body.Close()
 	intercept.RecordStatefulReadOnly(ctx, key, nil, rawURL, method)
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	intercept.RecordTargetObservation(ctx, resp.Request.URL.Hostname(), resp.StatusCode, string(respBody))
 	out := map[string]any{"status": resp.StatusCode, "body": string(respBody)}
 	b, _ := json.Marshal(out)
 	return actool.Text(actool.Capture(tc, string(b))), nil
@@ -650,6 +658,9 @@ func (s *Server) httpToolTransport(ctx context.Context, key string, spec httpExe
 			addr, caFile, err := s.m.TaskProxyForTaskChecked(ctx, taskID)
 			if err != nil {
 				return taskProxyUnavailableTransport()
+			}
+			if strings.TrimSpace(addr) == "" {
+				return &http.Transport{DialContext: intercept.PinnedDialer(key, true), DisableKeepAlives: true}
 			}
 			proxyURL, err := url.Parse(proxyURLString(addr))
 			if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {

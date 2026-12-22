@@ -74,8 +74,9 @@ func (s *ExplorationStore) FindingsSharingAssets(assetIDs []int64, excludeTask i
 // FindingDedupMeta carries the finding metadata needed by deterministic
 // fingerprint deduplication (#473) without requiring any schema migration.
 type FindingDedupMeta struct {
-	AssetIDs []int64
-	Status   string
+	AssetIDs           []int64
+	Status             string
+	VerificationStatus string
 }
 
 // FindingDedupMetadata returns asset_ids and status keyed by finding id.
@@ -102,7 +103,7 @@ func (s *ExplorationStore) FindingDedupMetadata(findingIDs []int64) (map[int64]F
 		return out, nil
 	}
 	rows, err := s.db.Query(
-		`SELECT id, COALESCE(asset_ids, '[]'::jsonb), COALESCE(status, 'pending') FROM findings WHERE id IN (`+strings.Join(placeholders, ",")+`)`,
+		`SELECT id, COALESCE(asset_ids, '[]'::jsonb), COALESCE(status, 'pending'),COALESCE(verification_status,'not_assessed') FROM findings WHERE id IN (`+strings.Join(placeholders, ",")+`)`,
 		args...,
 	)
 	if err != nil {
@@ -112,13 +113,13 @@ func (s *ExplorationStore) FindingDedupMetadata(findingIDs []int64) (map[int64]F
 	for rows.Next() {
 		var id int64
 		var rawAssets []byte
-		var status string
-		if err := rows.Scan(&id, &rawAssets, &status); err != nil {
+		var status, verification string
+		if err := rows.Scan(&id, &rawAssets, &status, &verification); err != nil {
 			return nil, err
 		}
 		var aids []int64
 		_ = json.Unmarshal(rawAssets, &aids)
-		out[id] = FindingDedupMeta{AssetIDs: aids, Status: status}
+		out[id] = FindingDedupMeta{AssetIDs: aids, Status: status, VerificationStatus: verification}
 	}
 	return out, rows.Err()
 }

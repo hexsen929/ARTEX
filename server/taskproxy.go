@@ -38,11 +38,12 @@ type taskProxyManager struct {
 }
 
 type TaskProxyRoute struct {
-	Mode     string `json:"mode"` // direct | global | tunnel | blocked
-	TunnelID int64  `json:"tunnel_id,omitempty"`
-	Address  string `json:"address,omitempty"` // never carries credentials
-	Error    string `json:"error,omitempty"`
-	Capture  bool   `json:"capture"`
+	Mode         string `json:"mode"` // direct | global | tunnel | blocked
+	ExposureMode string `json:"exposure_mode,omitempty"`
+	TunnelID     int64  `json:"tunnel_id,omitempty"`
+	Address      string `json:"address,omitempty"` // never carries credentials
+	Error        string `json:"error,omitempty"`
+	Capture      bool   `json:"capture"`
 }
 
 func newTaskProxyManager(dir string, store taskTunnelLister, global func() string, recorder func() *traffic.Traffic) *taskProxyManager {
@@ -292,18 +293,64 @@ func (m *Manager) initTaskProxy() {
 }
 
 func (m *Manager) TaskProxyForTaskChecked(ctx context.Context, taskID int64) (string, string, error) {
+	if m.pg == nil {
+		if m.taskProxy == nil {
+			return "", "", errors.New("任务代理服务不可用，已阻止回落全局出口")
+		}
+		return m.taskProxy.ForTask(ctx, taskID, m.TrafficEnabled())
+	}
+	policy, err := m.pg.TaskExecutionPolicy(ctx, taskID)
+	if err != nil {
+		return "", "", errors.New("task exposure policy unavailable; direct fallback is blocked")
+	}
+	// Only an explicit task-level direct choice bypasses the task proxy chain.
+	// An inherited global exposure policy of "direct" still has to honor a
+	// process-local proxy-pool overlay selected by the operator.
+	if policy.ExposureMode == "direct" {
+		return "", "", nil
+	}
 	if m.taskProxy == nil {
 		return "", "", errors.New("任务代理服务不可用，已阻止回落全局出口")
 	}
-	return m.taskProxy.ForTask(ctx, taskID, m.TrafficEnabled())
+	if policy.EffectiveExposureMode == "require_proxy" {
+		route := m.taskProxy.RouteStatus(ctx, taskID)
+		if route.Mode == "direct" || route.Mode == "blocked" {
+			return "", "", errors.New("this task requires a working proxy; direct execution is blocked")
+		}
+	}
+	address, certificate, err := m.taskProxy.ForTask(ctx, taskID, m.TrafficEnabled())
+	if policy.EffectiveExposureMode == "require_proxy" && (err != nil || address == "") {
+		return "", "", errors.New("this task requires a working proxy; direct execution is blocked")
+	}
+	return address, certificate, err
 }
 
 func (m *Manager) TaskProxyRouteStatus(ctx context.Context, taskID int64) TaskProxyRoute {
+	if m.pg == nil {
+		if m.taskProxy == nil {
+			return TaskProxyRoute{Mode: "blocked", Error: "任务代理服务不可用"}
+		}
+		status := m.taskProxy.RouteStatus(ctx, taskID)
+		status.Capture = m.TrafficEnabled()
+		return status
+	}
+	policy, err := m.pg.TaskExecutionPolicy(ctx, taskID)
+	if err != nil {
+		return TaskProxyRoute{Mode: "blocked", Error: "task exposure policy unavailable"}
+	}
+	capture := m.TrafficEnabled()
+	if policy.ExposureMode == "direct" {
+		return TaskProxyRoute{Mode: "direct", ExposureMode: policy.EffectiveExposureMode, Capture: capture}
+	}
 	if m.taskProxy == nil {
-		return TaskProxyRoute{Mode: "blocked", Error: "任务代理服务不可用"}
+		return TaskProxyRoute{Mode: "blocked", ExposureMode: policy.EffectiveExposureMode, Error: "任务代理服务不可用", Capture: capture}
 	}
 	status := m.taskProxy.RouteStatus(ctx, taskID)
-	status.Capture = m.TrafficEnabled()
+	status.Capture = capture
+	status.ExposureMode = policy.EffectiveExposureMode
+	if policy.EffectiveExposureMode == "require_proxy" && status.Mode == "direct" {
+		return TaskProxyRoute{Mode: "blocked", ExposureMode: policy.EffectiveExposureMode, Error: "this task requires a working proxy", Capture: capture}
+	}
 	return status
 }
 

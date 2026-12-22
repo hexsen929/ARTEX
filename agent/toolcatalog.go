@@ -64,7 +64,8 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 		// pentest (solo pentest agent) binds by default: list assets / insert assets /
 		// report finding / list findings / list companies.
 		// New databases are seeded from here; old databases are migrated by seedPentestDefaultBindings.
-		"pentest": {ts.listAssets(), ts.insertAssets(), ts.addFinding(), ts.listFindings(), ts.listCompanies(), ts.saveTaskCredential(), ts.listTaskCredentials()},
+		"pentest":         {ts.listAssets(), ts.insertAssets(), ts.addFinding(), ts.listFindings(), ts.listCompanies(), ts.saveTaskCredential(), ts.listTaskCredentials()},
+		"recheck_arbiter": ts.RouteReviewTools(),
 	}
 }
 
@@ -88,7 +89,7 @@ var defaultUnbound = map[string]bool{"goal_met": true, "list_worker_traces": tru
 // force-bound to empty.
 func BuiltinToolSeeds() []ToolSeed {
 	byAgent := builtinToolsByAgent()
-	order := []string{"mainagent", "goals", "planner", "worker", "auto", "pentest"}
+	order := []string{"mainagent", "goals", "planner", "worker", "auto", "pentest", "recheck_arbiter"}
 
 	type acc struct {
 		tool   actool.CoreTool

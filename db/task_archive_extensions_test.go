@@ -22,7 +22,8 @@ func TestTaskArchiveExtensionCompatibilityAndManifestValidation(t *testing.T) {
 	base := func() *TaskArchiveSnapshot {
 		return &TaskArchiveSnapshot{FormatVersion: TaskArchiveFormatVersion, Tables: map[string]json.RawMessage{
 			"recon_scope_suggestions": json.RawMessage(`[]`), "credential_inventory": json.RawMessage(`[]`), "finding_checks": json.RawMessage(`[]`), "finding_retests": json.RawMessage(`[]`),
-			"asset_honeypot_signals": json.RawMessage(`[]`),
+			"asset_honeypot_signals": json.RawMessage(`[]`), "related_domain_suggestions": json.RawMessage(`[]`), "route_reviews": json.RawMessage(`[]`), "finding_reopen_events": json.RawMessage(`[]`),
+			"task_execution_policy": json.RawMessage(`[]`),
 		}}
 	}
 	if _, err := decodeTaskArchiveExtensions(base()); err != nil {
@@ -47,6 +48,13 @@ func TestTaskArchiveExtensionCompatibilityAndManifestValidation(t *testing.T) {
 		}
 	}
 	legacy := base()
+	legacy.FormatVersion = 7
+	delete(legacy.Tables, "related_domain_suggestions")
+	delete(legacy.Tables, "route_reviews")
+	delete(legacy.Tables, "finding_reopen_events")
+	if _, err := decodeTaskArchiveExtensions(legacy); err != nil {
+		t.Fatalf("v7 without V0.5 extensions: %v", err)
+	}
 	legacy.FormatVersion = 6
 	delete(legacy.Tables, "asset_honeypot_signals")
 	if _, err := decodeTaskArchiveExtensions(legacy); err != nil {
@@ -55,6 +63,12 @@ func TestTaskArchiveExtensionCompatibilityAndManifestValidation(t *testing.T) {
 	legacy.FormatVersion = 7
 	if _, err := decodeTaskArchiveExtensions(legacy); err == nil {
 		t.Fatal("v7 missing honeypot assessments accepted")
+	}
+	legacy = base()
+	legacy.FormatVersion = 8
+	delete(legacy.Tables, "task_execution_policy")
+	if _, err := decodeTaskArchiveExtensions(legacy); err != nil {
+		t.Fatalf("v8 without task execution policy: %v", err)
 	}
 	for _, raw := range []string{
 		`[{"asset_id":1,"source":"agent_reported","score":0,"assessment":{"status":"unknown","body":"must not travel"},"updated_at":"2026-12-03T00:00:00Z"}]`,
@@ -149,6 +163,9 @@ func TestTaskArchiveExtensionsDatabaseRoundTripPreservesCiphertextAndProvenance(
 	if err := d.SetPaused(task.ID, true); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := d.SetTaskExposureMode(t.Context(), task.ID, "require_proxy"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := d.Exec(`INSERT INTO agents(key,name,role) VALUES($1,'Synthetic archive verifier','assistant')`, agentKey); err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +258,7 @@ VALUES($1,$2,'running',$3) RETURNING id`, findingID, conversationID, string(immu
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.DataCounts["recon_scope_suggestions"] != 1 || snapshot.DataCounts["credential_inventory"] != 2 || snapshot.DataCounts["finding_checks"] != 2 || snapshot.DataCounts["finding_retests"] != 2 {
+	if snapshot.DataCounts["recon_scope_suggestions"] != 1 || snapshot.DataCounts["credential_inventory"] != 2 || snapshot.DataCounts["finding_checks"] != 2 || snapshot.DataCounts["finding_retests"] != 2 || snapshot.DataCounts["task_execution_policy"] != 1 {
 		t.Fatalf("extension snapshot counts=%v", snapshot.DataCounts)
 	}
 	if snapshot.DataCounts["asset_honeypot_signals"] != 2 || strings.Contains(string(snapshot.Tables["asset_honeypot_signals"]), "PRIVATE_SYNTHETIC_ARCHIVE_BODY") {
@@ -255,6 +272,7 @@ VALUES($1,$2,'running',$3) RETURNING id`, findingID, conversationID, string(immu
 		`SELECT count(*) FROM credential_inventory WHERE task_id=$1`,
 		`SELECT count(*) FROM finding_checks c JOIN findings f ON f.id=c.finding_id WHERE f.task_id=$1`,
 		`SELECT count(*) FROM finding_retests c JOIN findings f ON f.id=c.finding_id WHERE f.task_id=$1`,
+		`SELECT count(*) FROM task_execution_policy WHERE task_id=$1`,
 	} {
 		var count int
 		if err := d.QueryRow(query, task.ID).Scan(&count); err != nil || count != 0 {
@@ -376,6 +394,10 @@ VALUES($1,$2,'running',$3) RETURNING id`, findingID, conversationID, string(immu
 	}
 	if status != "stopped" || storedConversation != nil || !sameSnapshot {
 		t.Fatalf("legacy active retest resumed: status=%s conv=%v immutable=%v", status, storedConversation, sameSnapshot)
+	}
+	var restoredExposure string
+	if err := d.QueryRow(`SELECT exposure_mode FROM task_execution_policy WHERE task_id=$1`, task.ID).Scan(&restoredExposure); err != nil || restoredExposure != "require_proxy" {
+		t.Fatalf("restored execution policy=%q err=%v", restoredExposure, err)
 	}
 	joined := strings.Join(warnings, "\n")
 	if !strings.Contains(joined, "retains the current assessment") || !strings.Contains(joined, fmt.Sprintf("asset_honeypot_signals asset %d remapped to %d", serviceID, restoredServiceID)) {

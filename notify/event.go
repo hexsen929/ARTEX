@@ -13,7 +13,7 @@ package notify
 // low" content. As a bonus, fan-out and rendering do not need to JOIN the
 // findings/tasks/assets tables.
 type Snapshot struct {
-	// Event kind: finding_created / finding_status_changed
+	// Event kind: finding, task, goal, or login notification.
 	Kind      string  `json:"kind"`
 	FindingID int64   `json:"finding_id"`
 	TaskID    int64   `json:"task_id"`
@@ -71,6 +71,8 @@ func (i Item) Label() string {
 		return "Task finished"
 	case EventGoalMet:
 		return "Goal achieved"
+	case EventLogin:
+		return "Successful login"
 	default:
 		return SeverityLabel(i.Severity)
 	}
@@ -78,7 +80,7 @@ func (i Item) Label() string {
 
 func (m Message) hasLifecycleItems() bool {
 	for _, it := range m.Items {
-		if it.Kind == EventTaskCompleted || it.Kind == EventGoalMet {
+		if it.Kind == EventTaskCompleted || it.Kind == EventGoalMet || it.Kind == EventLogin {
 			return true
 		}
 	}

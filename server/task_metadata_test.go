@@ -34,7 +34,7 @@ func TestTaskMetadataPatchReturnsRenameAndPin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body, _ := json.Marshal(map[string]any{"name": "  renamed task  ", "pinned": true})
+	body, _ := json.Marshal(map[string]any{"name": "  renamed task  ", "pinned": true, "ext_noise_level": 2})
 	req := httptest.NewRequest(http.MethodPatch, "/api/tasks/"+task.ID, bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
@@ -46,12 +46,16 @@ func TestTaskMetadataPatchReturnsRenameAndPin(t *testing.T) {
 		Name     string `json:"name"`
 		Pinned   bool   `json:"pinned"`
 		PinnedAt string `json:"pinned_at"`
+		Noise    int    `json:"ext_noise_level"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil {
 		t.Fatal(err)
 	}
-	if updated.Name != "renamed task" || !updated.Pinned || updated.PinnedAt == "" {
+	if updated.Name != "renamed task" || !updated.Pinned || updated.PinnedAt == "" || updated.Noise != 2 {
 		t.Fatalf("unexpected task patch response: %+v", updated)
+	}
+	if task.noiseLevel.Load() != 2 || task.targetScope(0).NoiseLevel != 2 {
+		t.Fatalf("live task scope noise level = %d / %d, want 2", task.noiseLevel.Load(), task.targetScope(0).NoiseLevel)
 	}
 
 	body, _ = json.Marshal(map[string]any{"name": strings.Repeat("x", maxTaskNameRunes+1)})
@@ -61,6 +65,15 @@ func TestTaskMetadataPatchReturnsRenameAndPin(t *testing.T) {
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("overlong task name status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	body, _ = json.Marshal(map[string]any{"ext_noise_level": 4})
+	req = httptest.NewRequest(http.MethodPatch, "/api/tasks/"+task.ID, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid task noise level status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

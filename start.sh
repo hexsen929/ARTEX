@@ -14,6 +14,16 @@ set -u
 
 cd "$(dirname "$0")" || exit 1
 
+# Expose the installation's verified native and Python tool directory to agent
+# shells without shadowing system commands. The local manifest is advisory and
+# never executes entries at startup.
+if [ -d "$PWD/data/tools" ]; then
+	export PATH="${PATH:+$PATH:}$PWD/data/tools"
+fi
+if [ -d /opt/homebrew/bin ]; then
+	export PATH="${PATH:+$PATH:}/opt/homebrew/bin"
+fi
+
 BIN=./openai
 [ -x "$BIN" ] || { echo "[openai] executable $BIN not found" >&2; exit 1; }
 

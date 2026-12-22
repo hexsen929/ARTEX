@@ -8,20 +8,29 @@ export function resolveThemeMode(mode: ThemeMode): ResolvedThemeMode {
   return mode === "dark" ? "dark" : "light";
 }
 
+let transitionTimer: ReturnType<typeof setTimeout> | undefined;
+function beginThemeTransition() {
+ if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+ const doc=document.documentElement;
+ if (transitionTimer) clearTimeout(transitionTimer);
+ doc.classList.add("theme-transition");
+ transitionTimer=setTimeout(()=>doc.classList.remove("theme-transition"),300);
+}
+
 export function applyThemeMode(mode: ThemeMode): ResolvedThemeMode {
   const resolved = resolveThemeMode(mode);
   const doc = document.documentElement;
   doc.setAttribute("data-theme-mode", mode);
-  doc.classList.add("disable-transitions");
+  if(doc.getAttribute("data-theme-ready")) beginThemeTransition();
+  doc.setAttribute("data-theme-ready","true");
   doc.classList.toggle("dark", resolved === "dark");
   doc.style.colorScheme = resolved;
-  requestAnimationFrame(() => {
-    doc.classList.remove("disable-transitions");
-  });
+
   return resolved;
 }
 
 export function applyThemePreset(value: string) {
+  beginThemeTransition();
   document.documentElement.setAttribute("data-theme-preset", value);
 }
 

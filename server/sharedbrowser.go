@@ -492,12 +492,24 @@ func drainBrowserLog(r interface{ Read([]byte) (int, error) }) {
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	n := 0
 	for sc.Scan() {
+		line := sc.Text()
+		if isHarmlessHeadlessDisplayLinkWarning(line) {
+			continue
+		}
 		// Chromium is chatty on stderr; keep the first lines for diagnosis only.
 		if n < 20 {
-			log.Printf("[browser] %s", sc.Text())
+			log.Printf("[browser] %s", line)
 			n++
 		}
 	}
+}
+
+// Headless Chromium on macOS can ask CoreVideo for a display link even though
+// there is no display attached. CoreVideo reports kCVReturnInvalidDisplay
+// (-6670), but Chromium still renders and Page.captureScreenshot works. Drop
+// only this known non-fatal line so it does not crowd out useful startup errors.
+func isHarmlessHeadlessDisplayLinkWarning(line string) bool {
+	return strings.Contains(line, "CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670")
 }
 
 // waitDevToolsPort waits for Chromium to write DevToolsActivePort: the port on the

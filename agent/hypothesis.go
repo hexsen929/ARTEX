@@ -15,6 +15,7 @@ type hypothesisPayload struct {
 	Status       string `json:"status"`
 	Hypothesis   string `json:"hypothesis"`
 	Direction    string `json:"direction,omitempty"`
+	RouteKey     string `json:"route_key,omitempty"`
 	CloseReason  string `json:"close_reason,omitempty"`
 	ReopenReason string `json:"reopen_reason,omitempty"`
 	NewEvidence  string `json:"new_evidence,omitempty"`
@@ -45,6 +46,7 @@ func (t *ToolSet) upsertHypothesis() actool.CoreTool {
 			"id":            idp("optional: existing hypothesis node ID to update/close/reopen"),
 			"hypothesis":    str("concise statement of the hypothesis (required when creating)"),
 			"direction":     str("optional: normalized attack direction/endpoint pattern used to match duplicate variants"),
+			"route_key":     str("stable task-local route key used by the independent recheck_arbiter review"),
 			"status":        map[string]any{"type": "string", "enum": []string{"open", "closed"}, "description": "hypothesis status (default open)"},
 			"close_reason":  str("required when status=closed: why this hypothesis is closed (e.g. negative_sweep, 403_cloudflare, state_churned)"),
 			"new_evidence":  str("required when reopening a closed hypothesis: new fact/finding summary"),
@@ -55,6 +57,7 @@ func (t *ToolSet) upsertHypothesis() actool.CoreTool {
 				ID           json.RawMessage `json:"id"`
 				Hypothesis   string          `json:"hypothesis"`
 				Direction    string          `json:"direction"`
+				RouteKey     string          `json:"route_key"`
 				Status       string          `json:"status"`
 				CloseReason  string          `json:"close_reason"`
 				NewEvidence  string          `json:"new_evidence"`
@@ -85,6 +88,16 @@ func (t *ToolSet) upsertHypothesis() actool.CoreTool {
 					if gerr := missingDiscoveryCoverageErrorForClaim(t.ts, claimContext+" "+p.Hypothesis+" "+p.Direction); gerr != nil {
 						return actool.Errorf(gerr.Error()), nil
 					}
+					if strings.TrimSpace(a.RouteKey) != "" {
+						p.RouteKey = strings.TrimSpace(a.RouteKey)
+					}
+					if p.RouteKey == "" {
+						return actool.Errorf("route-exhaustion hypothesis requires a stable route_key and a confirmed independent recheck_arbiter review"), nil
+					}
+					confirmed, reviewErr := t.ts.HasConfirmedRouteReview(n.ID, p.RouteKey)
+					if reviewErr != nil || !confirmed {
+						return actool.Errorf("route exhaustion cannot be confirmed before recheck_arbiter approves the same route_key"), nil
+					}
 				}
 				if p.Status == "closed" && status == "open" {
 					if strings.TrimSpace(a.NewEvidence) == "" || strings.TrimSpace(a.ReopenReason) == "" {
@@ -99,6 +112,9 @@ func (t *ToolSet) upsertHypothesis() actool.CoreTool {
 				if d := strings.TrimSpace(a.Direction); d != "" {
 					p.Direction = d
 				}
+				if rk := strings.TrimSpace(a.RouteKey); rk != "" {
+					p.RouteKey = rk
+				}
 				if status == "closed" {
 					p.CloseReason = strings.TrimSpace(a.CloseReason)
 				}
@@ -112,6 +128,7 @@ func (t *ToolSet) upsertHypothesis() actool.CoreTool {
 				if gerr := missingDiscoveryCoverageErrorForClaim(t.ts, claimContext); gerr != nil {
 					return actool.Errorf(gerr.Error()), nil
 				}
+				return actool.Errorf("route-exhaustion hypotheses must first remain open with a route_key, then receive independent recheck_arbiter review"), nil
 			}
 			hypText := strings.TrimSpace(a.Hypothesis)
 			if hypText == "" {
@@ -124,6 +141,9 @@ func (t *ToolSet) upsertHypothesis() actool.CoreTool {
 			}
 			if d := strings.TrimSpace(a.Direction); d != "" {
 				p["direction"] = d
+			}
+			if rk := strings.TrimSpace(a.RouteKey); rk != "" {
+				p["route_key"] = rk
 			}
 			if status == "closed" {
 				p["close_reason"] = strings.TrimSpace(a.CloseReason)

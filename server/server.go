@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/norma/llm"
+	"github.com/Autumn-27/norma/skill"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
 	"github.com/hexsen929/openai/agent"
@@ -189,6 +190,9 @@ type Server struct {
 	// channel coalesces enqueue bursts; the database remains the source of truth.
 	skillIndexDirty atomic.Bool
 	skillIndexMu    sync.Mutex
+	v05SkillOnce    sync.Once
+	v05Skills       *skill.Registry
+	v05SkillErr     error
 	cveManagement   *cveManagement
 
 	archiveWake     chan struct{}
@@ -329,7 +333,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.initReferenceLibrary()
 		s.wireMemoryRecall()
 		s.startMemoryWorker()
-		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.execPriv, s.browser, s.pocReferences) // wire visible skills/MCP + traffic/orchestration host tools into the agent toolset
+		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.v05SkillRegistry, s.execPriv, s.browser, s.pocReferences) // wire assigned filesystem/V0.5 skills, MCP and host tools into agents
 		domainReg := s.buildDomainReg()
 		wireTools(m.pg, domainReg)   // built-in tools table: filter per agent + override description/schema + inject defaults
 		seedPrompts(m.pg)            // seed built-in agent default prompt bodies into agent_prompts (only when empty)
@@ -337,6 +341,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.refreshOperatorSkillIndex(ctx)
 		s.seedOrchestrationTools() // seed P2 cross-task orchestration tools into the tools table (bindable per agent)
 		s.seedOfflineTools()
+		s.seedOfflineSkillVisibility()
 		s.seedProxyPoolTools()
 		s.seedStageShareTool()
 		s.seedSessionTools()
@@ -939,6 +944,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/tasks/{id}/intercept-rules/{rid}", s.taskInterceptDeleteRule)
 	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules/{rid}/toggle", s.taskInterceptToggleRule)
 	mux.HandleFunc("GET /api/tasks/{id}/target-pins", s.taskListTargetPins)
+	mux.HandleFunc("GET /api/tasks/{id}/execution-policy", s.taskExecutionPolicyGet)
+	mux.HandleFunc("PUT /api/tasks/{id}/execution-policy", s.taskExecutionPolicySet)
+	mux.HandleFunc("GET /api/tasks/{id}/target-risk", s.taskTargetRiskList)
+	mux.HandleFunc("PATCH /api/tasks/{id}/target-risk/{host}", s.taskTargetRiskUpdate)
+	mux.HandleFunc("GET /api/tasks/{id}/related-domains", s.taskRelatedDomainList)
+	mux.HandleFunc("POST /api/tasks/{id}/related-domains/{suggestionID}/decide", s.taskRelatedDomainDecide)
 	mux.HandleFunc("POST /api/tasks/{id}/target-pins/{pid}/revoke", s.taskRevokeTargetPin)
 	mux.HandleFunc("POST /api/tasks/control/batch", s.controlTasksBatch)
 	mux.HandleFunc("GET /api/task-archives", s.listTaskArchives)
@@ -1094,6 +1105,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/notify/channels/{id}/test", s.notifyTestChannel)
 	mux.HandleFunc("GET /api/notify/deliveries", s.notifyListDeliveries)
 	mux.HandleFunc("POST /api/notify/deliveries/{id}/retry", s.notifyRetryDelivery)
+	mux.HandleFunc("GET /api/eval/samples", s.evalSamplesList)
+	mux.HandleFunc("POST /api/eval/samples", s.evalSampleCreate)
+	mux.HandleFunc("GET /api/eval/samples/{id}/clues", s.evalCluesList)
+	mux.HandleFunc("POST /api/eval/samples/{id}/clues", s.evalClueCreate)
+	mux.HandleFunc("PATCH /api/eval/clues/{id}/review", s.evalClueReview)
+	mux.HandleFunc("PATCH /api/eval/samples/{id}/trust", s.evalSampleTrust)
+	mux.HandleFunc("GET /api/eval/rules", s.evalRulesList)
 	// Inbound chat bridges, one per transport kind (telegram).
 	mux.HandleFunc("GET /api/chat-bridges", s.chatBridgeList)
 	mux.HandleFunc("PUT /api/chat-bridges/{kind}", s.chatBridgeSave)
@@ -1945,6 +1963,7 @@ type createTaskReq struct {
 	PlanHeartbeatSeconds int                      `json:"plan_heartbeat_seconds"`      // planner heartbeat interval (seconds); 0/omitted = default 600 (10min); floor = default = 600, lower values are raised to 600
 	PlanQuietMode        *bool                    `json:"plan_quiet_mode,omitempty"`   // planner quiet-mode switch (#86); omitted = default on; false = edge rounds always plan
 	TargetGate           *bool                    `json:"target_gate,omitempty"`       // approval gate for asset targets, opt-in; omitted/null = off
+	ExtNoiseLevel        int                      `json:"ext_noise_level,omitempty"`   // 0 follows global; 1..3 select task-level pacing
 	SeedFirstIntent      *bool                    `json:"seed_first_intent,omitempty"` // issue one seed intent at creation (content = description + goal) so a worker can start right away without waiting for the first planner round; omitted/null = default off, the standard plan-then-execute flow. Pass true explicitly to enable (for CTF tasks often solved in one work, this skips the pre-start planner round).
 	CoverageEnabled      *bool                    `json:"coverage_enabled,omitempty"`  // asset coverage feature; omitted/null = default on (true). false = disables coverage calculation/display/auto-accumulated scope + hides add_task_scope/list_untested_assets. company links are unaffected.
 	// InterceptRules: task-level asset interception/allow rules (entered at creation, stored in task_intercept_rules, never the global table).
@@ -1998,6 +2017,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	if req.TimeoutSeconds < 0 {
 		req.TimeoutSeconds = 0
 	}
+	if req.ExtNoiseLevel < 0 || req.ExtNoiseLevel > 3 {
+		writeErr(w, 400, "ext_noise_level must be between 0 and 3")
+		return
+	}
 	if len(req.SourceTaskIDs) > db.MaxTaskSourceCount {
 		writeErr(w, 400, fmt.Sprintf("at most %d source tasks may be selected", db.MaxTaskSourceCount))
 		return
@@ -2041,6 +2064,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		InterceptRules:  interceptRules,
 		LLMRotate:       req.LLMRotate,
 		TargetGate:      req.TargetGate,
+		ExtNoiseLevel:   req.ExtNoiseLevel,
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrTaskCategoryInvalid) || errors.Is(err, db.ErrTaskCategoryNotFound) {
@@ -4907,6 +4931,7 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	findings, _ := t.Store.ListByKind(db.KindFinding, 1000) // pure vulnerabilities (facts are a separate KindFact and never enter the report)
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	counts, _ := s.m.Assets().CountsByTypeForTask(taskID)
+	observedCounts, _ := s.m.Assets().CountsObservedByTask(taskID)
 	var ledger *db.CoverageLedger
 	if t.CoverageEnabled {
 		ledger, _ = s.m.Assets().CoverageLedger(taskID)
@@ -4933,7 +4958,7 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	}
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
-		AssetCounts: counts, Findings: findings, Coverage: ledger,
+		AssetCounts: counts, ObservedAssetCounts: observedCounts, Findings: findings, Coverage: ledger,
 		Quality: quality,
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")

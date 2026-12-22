@@ -590,6 +590,12 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		}
 	}
 	out["running_intents"] = compactIntents(running, parentsOf, yieldsOf)
+	if ladder, err := t.ts.StrategyLadder(); err == nil {
+		out["strategy_ladder"] = ladder
+	}
+	if risk, err := t.ts.TaskTargetRiskContext(); err == nil {
+		out["target_risk"] = risk
+	}
 	// done_intents_total: the total number of finished intents (done/blocked/exhausted),
 	// named in parallel with recent_done_intents — the latter is just its newest windowed
 	// view. Side by side the two keys are self-describing: "you're seeing N of total", so
@@ -1362,6 +1368,8 @@ type intentItem struct {
 	Gains        []json.RawMessage `json:"gains"`
 	Consumes     []json.RawMessage `json:"consumes"`
 	WaitForLease bool              `json:"wait_for_lease,omitempty"`
+	StrategyAxis string            `json:"strategy_axis,omitempty"`
+	TestKind     string            `json:"test_kind,omitempty"`
 }
 
 // addOneIntent creates one intent node, links its upstream lineage, and returns the id.
@@ -1403,9 +1411,22 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 			return 0, fmt.Errorf("parent_id %d is a %q node and cannot anchor an intent: intents can only anchor on confirmed [fact/finding] nodes, not on intents/goals/hints; leave parent_ids empty for a top-level brand-new direction", pidv, n.Kind)
 		}
 	}
+	if it.TestKind != "" && it.TestKind != "observation" && it.TestKind != "parameter_probe" {
+		return 0, errors.New("test_kind must be observation or parameter_probe")
+	}
+	if it.StrategyAxis != "" && it.StrategyAxis != "breadth" && it.StrategyAxis != "depth" && it.StrategyAxis != "change_axis" {
+		return 0, fmt.Errorf("strategy_axis must be breadth, depth, or change_axis")
+	}
+	ladder, err := t.ts.StrategyLadder()
+	if err != nil {
+		return 0, err
+	}
 	priority := it.Priority
 	if priority == 0 {
 		priority = 5
+	}
+	if ladder.BreadthRequired && it.StrategyAxis != "breadth" && it.StrategyAxis != "change_axis" && priority > ladder.DepthPriorityCap {
+		priority = ladder.DepthPriorityCap
 	}
 	anchors := pidList(it.AssetIDs)
 	// Asset interception: if the assets bound to an intent hit the system's asset
@@ -1425,6 +1446,18 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 		}
 	}
 	payload := map[string]any{"summary": it.Summary}
+	if it.TestKind != "" {
+		payload["test_kind"] = it.TestKind
+	}
+	if it.StrategyAxis != "" {
+		payload["strategy_axis"] = it.StrategyAxis
+	}
+	if hypothesis := pid(it.HypothesisID); hypothesis > 0 {
+		payload["hypothesis_id"] = hypothesis
+	}
+	if ladder.BreadthRequired {
+		payload["strategy_negative_streak"] = ladder.NegativeStreak
+	}
 	if len(it.ChainTags) > 0 {
 		payload["chain_tags"] = it.ChainTags
 	}
@@ -1476,6 +1509,8 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			"asset_ids":      map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "the [target asset ids] this direction tests/attacks (**pass whenever possible**, 0/1/many; these are asset ids from list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts etc.) this direction targets. Whenever the direction revolves around concrete assets, be sure to pass them — it is the structured marker of 'which targets this exploration hits', used for coverage dedup and linking the intent into the asset lineage. Leave empty only for pure global recon with truly no concrete target assets."},
 			"parent_ids":     map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "upstream anchor ids (optional, 0/1/many): which [confirmed fact/finding] nodes this direction is synthesized from. **Only existing fact/finding node ids may be passed — not intents/goals/hints** — an intent must anchor on confirmed knowledge, finding-driven rather than planned out of thin air. Pass several when multiple facts jointly produce one new intent; leave empty for a top-level brand-new recon direction (it is automatically attached to the task's origin fact)."},
 			"priority":       intp("priority 0-10, default 5"),
+			"test_kind":      map[string]any{"type": "string", "enum": []string{"observation", "parameter_probe"}, "description": "Use parameter_probe for input-name/value testing, hidden parameter discovery, or parser behavior comparisons. Its facts must provide positive and negative baselines."},
+			"strategy_axis":  map[string]any{"type": "string", "enum": []string{"breadth", "depth", "change_axis"}, "description": "breadth explores another in-scope surface, change_axis tests another capability class, depth continues the same route. After three evidenced negative intents depth is deprioritized and a breadth intent is ensured."},
 			"hypothesis_id":  idp("optional: hypothesis node id this intent tests"),
 			"new_evidence":   str("required when reopening a closed hypothesis"),
 			"reopen_reason":  str("required when reopening a closed hypothesis"),
@@ -1506,6 +1541,14 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 				}
 				ids[i] = id
 				createdAny = true
+			}
+
+			if createdAny {
+				if ladder, err := t.ts.StrategyLadder(); err == nil && ladder.BreadthRequired && !ladder.BreadthActive {
+					if _, err := t.addOneIntent(intentItem{Summary: "Review existing evidence and identify one alternative authorized surface or capability axis using passive or read-only observations. Stay within existing task scope and risk controls. Record observed assets and facts, then propose a distinct direction.", Priority: 8, StrategyAxis: "breadth"}); err != nil {
+						errs["breadth"] = err.Error()
+					}
+				}
 			}
 
 			// A human drops an intent directly via the main agent → if the task is done
@@ -1592,6 +1635,12 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if evidenceNode.Kind == db.KindFact && !isCap {
 				var fp map[string]any
 				_ = json.Unmarshal(evidenceNode.Payload, &fp)
+				if routeStatus, _ := fp["route_exhaustion_status"].(string); routeStatus != "" {
+					confirmed, reviewErr := t.ts.HasConfirmedRouteReviewForFact(evidenceNode.ID)
+					if reviewErr != nil || !confirmed {
+						return actool.Errorf(fmt.Sprintf("prove_goal refused: route-exhaustion fact %d has no confirmed independent recheck_arbiter review. Goal %d stays open.", evidenceNode.ID, goal)), nil
+					}
+				}
 				provRaw, _ := fp["provenance"].(string)
 				prov := strings.ToLower(strings.TrimSpace(provRaw))
 				switch prov {
@@ -1698,15 +1747,25 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 
 func (t *ToolSet) goalMet() actool.CoreTool {
 	return t.writeExpTool("goal_met", "[End the entire task immediately] — call only when you are sure [all of the task's goals are truly met and it is complete overall] (note: the task as a [whole]; having met just one goal / one flag / one finding [does not count] — in that case mark that goal with prove_goal). ⚠️ It is NOT for \"ending this planning round\": if there is no new intent to dispatch this round, or you're waiting on worker output, [just end the round — do NOT call this tool] (0 intents is a perfectly normal outcome). Prefer prove_goal to prove goals one by one; goal_met is only a means to skip per-goal proofs and complete the task globally.",
-		obj(map[string]any{"reason": str("grounds for completion (must be evidence that the goals are truly met, not a round-ending reason like 'no new directions this round')")}, "reason"),
+		obj(map[string]any{
+			"reason":           str("grounds for completion (must be evidence that the goals are truly met, not a round-ending reason like 'no new directions this round')"),
+			"route_review_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1}, "description": "Required when claiming that a route is exhausted. Include confirmed recheck_arbiter review ids for the same task."},
+		}, "reason"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			var a struct{ Reason string }
+			var a struct {
+				Reason         string  `json:"reason"`
+				RouteReviewIDs []int64 `json:"route_review_ids"`
+			}
 			_ = json.Unmarshal(in, &a)
 			// goal_met ends the task only when no goal node is open (#124, F5). A task
 			// without goal nodes keeps the old behavior.
 			if isRouteExhaustionClaim(a.Reason) {
 				if gerr := missingDiscoveryCoverageErrorForClaim(t.ts, a.Reason); gerr != nil {
 					return actool.Errorf(gerr.Error()), nil
+				}
+				confirmed, reviewErr := t.ts.ConfirmedRouteReviews(a.RouteReviewIDs)
+				if reviewErr != nil || !confirmed {
+					return actool.Errorf("route-exhaustion completion needs route_review_ids containing confirmed recheck_arbiter reviews for this task"), nil
 				}
 			}
 			goals, err := t.ts.ListByKind(db.KindGoal, 1000)
@@ -1731,7 +1790,7 @@ func (t *ToolSet) goalMet() actool.CoreTool {
 // --- worker write tools ---
 
 func (t *ToolSet) addFinding() actool.CoreTool {
-	return writeTool("report_finding", "Record a confirmed finding, with evidence providing verifiable proof such as command output and logs. In a task context, pass the current intent_id. The returned finding_id is the standalone finding record ID; finding_node_id is the exploration node ID (the first line keeps that node number). A finding without bound traffic stays recorded and visible, but cannot close a goal via prove_goal until verified traffic matching its asset host is bound (for non-HTTP goals, prove with a fact backed by a recorded operator message).", obj(map[string]any{
+	return writeTool("report_finding", "Record a confirmed finding, with evidence providing verifiable proof such as command output and logs. For important findings, include the shortest reproducible chain of at most five necessary steps and explain why the observed chain is longer when it exceeds twice that length. In a task context, pass the current intent_id. The returned finding_id is the standalone record ID; finding_node_id is the exploration node ID (the first line keeps that node number). A finding without bound traffic stays recorded and visible, but cannot close a goal via prove_goal until verified traffic matching its asset host is bound (for non-HTTP goals, prove with a fact backed by a recorded operator message).", obj(map[string]any{
 		"vulnclass": str("vulnerability class"), "name": str("vulnerability name"), "severity": str("critical|high|medium|low"), "summary": str("finding summary"),
 		"intent_id": idp("the current task's intent id"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "affected asset ids"},
 		"evidence":         str("evidence/PoC text"),
@@ -1752,6 +1811,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			AssetIDs                                     []json.RawMessage `json:"asset_ids"`
 			TrafficRefs                                  []db.TrafficRef   `json:"traffic_refs"`
 			EvidenceHintID                               json.RawMessage   `json:"evidence_hint_id"`
+			ReopensFindingIDs                            []json.RawMessage `json:"reopens_finding_ids"`
 			Reproduction                                 json.RawMessage   `json:"reproduction"`
 		}
 		if err := json.Unmarshal(in, &a); err != nil {
@@ -1844,6 +1904,23 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		if err != nil {
 			return actool.Errorf(err.Error()), nil
 		}
+		autoReopens := t.falsePositiveFingerprintMatches(input)
+		seenReopens := map[int64]bool{}
+		for _, findingID := range autoReopens {
+			seenReopens[findingID] = true
+		}
+		for _, rawID := range a.ReopensFindingIDs {
+			findingID := pid(rawID)
+			if findingID <= 0 {
+				return actool.Errorf("reopens_finding_ids must contain independent finding IDs"), nil
+			}
+			seenReopens[findingID] = true
+		}
+		for findingID := range seenReopens {
+			if _, err := t.ts.ReopenFindingFromEvidenceNode(ctx, recorded.NodeID, findingID); err != nil {
+				return actool.Errorf(fmt.Sprintf("new finding node %d saved; reopening prior finding %d refused: %v", recorded.NodeID, findingID, err)), nil
+			}
+		}
 		if t.notifyFinding != nil {
 			iid := input.IntentID
 			if iid <= 0 {
@@ -1894,14 +1971,20 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 // must NOT be stuffed into the asset graph via upsert_asset.
 // factItem is one fact of a record_fact batch/single call.
 type factItem struct {
-	Summary        string            `json:"summary"`
-	Detail         string            `json:"detail"`
-	Evidence       string            `json:"evidence"`   // one line of key evidence (command + key output lines) supporting the conclusion, for later verification
-	Confidence     string            `json:"confidence"` // observed (seen directly) | inferred (inferred from phenomena)
-	Source         string            `json:"source"`     // where the content came from, one of factSources; empty = inference
-	IntentID       json.RawMessage   `json:"intent_id"`
-	AssetIDs       []json.RawMessage `json:"asset_ids"`
-	TestedAssetIDs []json.RawMessage `json:"tested_asset_ids"`
+	Summary           string                  `json:"summary"`
+	Detail            string                  `json:"detail"`
+	Evidence          string                  `json:"evidence"`   // one line of key evidence (command + key output lines) supporting the conclusion, for later verification
+	Confidence        string                  `json:"confidence"` // observed (seen directly) | inferred (inferred from phenomena)
+	Source            string                  `json:"source"`     // where the content came from, one of factSources; empty = inference
+	IntentID          json.RawMessage         `json:"intent_id"`
+	AssetIDs          []json.RawMessage       `json:"asset_ids"`
+	TestedAssetIDs    []json.RawMessage       `json:"tested_asset_ids"`
+	ResolvedHintID    int64                   `json:"resolved_hint_id"`
+	Outcome           string                  `json:"outcome,omitempty"`
+	ReopensFindingIDs []int64                 `json:"reopens_finding_ids"`
+	ParameterProbe    *ParameterProbeEvidence `json:"parameter_probe"`
+	TestKind          string                  `json:"test_kind,omitempty"`
+	RouteMatrix       *RouteMatrixEvidence    `json:"route_matrix"`
 }
 
 // Fact sources (#124, F4): where a fact's content came from, as declared by the
@@ -2018,7 +2101,7 @@ func normalizeFactSource(s string) (string, error) {
 // recordOneFact writes one fact node and links it to the intent (intent→yields→fact).
 // defaultIntent is the default intent for batch mode (used when this item gives no
 // intent_id).
-func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error) {
+func (t *ToolSet) recordOneFact(ctx context.Context, it factItem, defaultIntent int64) (int64, error) {
 	if strings.TrimSpace(it.Summary) == "" {
 		return 0, fmt.Errorf("summary must not be empty: every fact, including each batch item, requires its own one-sentence summary")
 	}
@@ -2034,6 +2117,7 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if intent <= 0 {
 		intent = defaultIntent
 	}
+	intentTestKind := ""
 	if intent > 0 {
 		node, err := t.ts.GetNode(intent)
 		if err != nil {
@@ -2046,6 +2130,21 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 			}
 			return 0, fmt.Errorf("intent_id must be an intent of this task: %s%s", detail, t.factIntentCorrection())
 		}
+		var p map[string]any
+		if json.Unmarshal(node.Payload, &p) == nil {
+			intentTestKind, _ = p["test_kind"].(string)
+		}
+	}
+	hintState := ""
+	if it.ResolvedHintID > 0 {
+		hint, err := t.ts.GetNode(it.ResolvedHintID)
+		if err != nil {
+			return 0, fmt.Errorf("could not validate resolved_hint_id=%d: %w", it.ResolvedHintID, err)
+		}
+		if hint == nil || hint.Kind != db.KindHint {
+			return 0, fmt.Errorf("resolved_hint_id=%d must be a hint in this task", it.ResolvedHintID)
+		}
+		hintState = hint.State
 	}
 	// Tie the claim to recorded work before storing it (#124 row 1). A fact the
 	// server cannot corroborate loses the authority its declared source and
@@ -2061,7 +2160,42 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 			confidence = "inferred"
 		}
 	}
+	if it.TestKind != "" && it.TestKind != "observation" && it.TestKind != "parameter_probe" {
+		return 0, errors.New("test_kind must be observation or parameter_probe")
+	}
+	// Parent intent prose can mention a parameter test in a prohibition, a prior
+	// result, or unrelated context. Only its explicit test_kind is authoritative.
+	// The text heuristic is limited to this fact's own claim and evidence.
+	if it.ParameterProbe != nil || it.TestKind == "parameter_probe" || intentTestKind == "parameter_probe" || isParameterProbeText(it.Summary+" "+it.Detail+" "+it.Evidence) {
+		if it.ParameterProbe == nil {
+			return 0, errors.New("parameter_probe is required for parameter testing and must include both a real-value baseline and a non-existent-value control")
+		}
+		if err := it.ParameterProbe.Validate(); err != nil {
+			return 0, fmt.Errorf("parameter_probe: %w", err)
+		}
+	}
+	isExhaustionClaim := isRouteExhaustionClaim(it.Summary + " " + it.Detail)
+	if isExhaustionClaim {
+		if it.RouteMatrix == nil {
+			return 0, errors.New("route_matrix is required before recording a route-exhaustion claim")
+		}
+		if err := it.RouteMatrix.Validate(); err != nil {
+			return 0, fmt.Errorf("route_matrix: %w", err)
+		}
+		if routeMatrixDisposition(*it.RouteMatrix) == "unverified" {
+			confidence = "inferred"
+		}
+	}
+	if it.Outcome != "" && it.Outcome != "positive" && it.Outcome != "negative" && it.Outcome != "inconclusive" {
+		return 0, errors.New("outcome must be positive, negative, or inconclusive")
+	}
 	payload := map[string]any{"summary": it.Summary, "source": source, "provenance": prov}
+	if it.TestKind != "" {
+		payload["test_kind"] = it.TestKind
+	}
+	if it.Outcome != "" {
+		payload["outcome"] = it.Outcome
+	}
 	if it.Detail != "" {
 		payload["detail"] = it.Detail
 	}
@@ -2071,6 +2205,28 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if confidence != "" {
 		payload["confidence"] = confidence
 	}
+	resolveHint := it.ResolvedHintID > 0 && hintState != "resolved" && prov != factProvenanceUnverified && strings.EqualFold(confidence, "observed")
+	if it.ResolvedHintID > 0 {
+		payload["resolved_hint_id"] = it.ResolvedHintID
+		switch {
+		case hintState == "resolved":
+			payload["hint_resolution"] = "already_resolved"
+		case resolveHint:
+			payload["hint_resolution"] = "resolved"
+		default:
+			payload["hint_resolution"] = "pending_verified_evidence"
+		}
+	}
+	if it.ParameterProbe != nil {
+		payload["parameter_probe"] = it.ParameterProbe
+	}
+	if it.RouteMatrix != nil {
+		payload["route_matrix"] = it.RouteMatrix
+		if isExhaustionClaim {
+			payload["route_exhaustion_status"] = routeMatrixDisposition(*it.RouteMatrix)
+			payload["route_review_note"] = "Only the independent recheck_arbiter role can mark a route exhausted."
+		}
+	}
 	if provActivity > 0 {
 		payload["provenance_activity_id"] = provActivity
 	}
@@ -2078,11 +2234,46 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 		payload["provenance_note"] = provNote
 	}
 	// a fact is its OWN node kind (distinct from a vuln finding).
-	id, err := t.ts.AddNode(db.KindFact, payload, 5, "confirmed", t.worker, anchors)
+	var id int64
+	if resolveHint {
+		id, err = t.ts.AddFactResolvingHint(payload, t.worker, anchors, intent, it.ResolvedHintID)
+	} else {
+		id, err = t.ts.AddNode(db.KindFact, payload, 5, "confirmed", t.worker, anchors)
+	}
 	if err != nil {
 		return 0, err
 	}
-	if intent > 0 {
+	if isExhaustionClaim && it.RouteMatrix != nil {
+		matrix, marshalErr := json.Marshal(it.RouteMatrix)
+		if marshalErr != nil {
+			return id, marshalErr
+		}
+		candidate, reviewErr := t.ts.CreateRouteReviewCandidate(ctx, id, it.RouteMatrix.HypothesisID, it.RouteMatrix.RouteKey, matrix)
+		if reviewErr != nil {
+			slog.Error("route exhaustion candidate could not be queued for independent review", "fact_id", id, "err", reviewErr)
+		} else if candidate != nil {
+			payload["route_review_id"] = candidate.ID
+			if updated, err := json.Marshal(payload); err == nil {
+				if err := t.ts.UpdateNodePayload(id, updated); err != nil {
+					slog.Error("route review candidate linked but fact payload could not be refreshed", "fact_id", id, "review_id", candidate.ID, "err", err)
+				}
+			}
+		}
+	}
+	if prov != factProvenanceUnverified && strings.EqualFold(confidence, "observed") && t.as != nil && t.taskID > 0 {
+		clueText := strings.Join([]string{it.Summary, it.Detail, it.Evidence}, "\n")
+		for _, clue := range extractRelatedDomainClues(clueText) {
+			if _, err := t.as.RecordRelatedDomainSignal(ctx, t.taskID, id, clue.domain, clue.signal); err != nil {
+				slog.Warn("related-domain correlation signal was not stored", "task_id", t.taskID, "fact_id", id, "signal", clue.signal, "err", err)
+			}
+		}
+	}
+	for _, findingID := range it.ReopensFindingIDs {
+		if _, err := t.ts.ReopenFindingFromEvidenceNode(ctx, id, findingID); err != nil {
+			return id, fmt.Errorf("evidence node %d saved, reopening finding %d refused: %w", id, findingID, err)
+		}
+	}
+	if intent > 0 && !resolveHint {
 		_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> fact
 	}
 	t.writes.Facts++
@@ -2115,6 +2306,10 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 		"⚠️Multiple observations from one exploration must be [consolidated into ONE fact], not split into many; whenever they can be merged into one fact, use one: summary = a one-sentence summary of this conclusion, detail = the related details (may contain multiple concrete items). Example: a fingerprinting intent → one fact {summary:'identified the tech stack and response characteristics of site X', detail:'nginx 1.25 / Vue3 / 200 / title=.. / body_len=..'}, rather than one fact each for status code, fingerprint, and title. One intent usually produces exactly one fact; splitting too finely bloats the graph endlessly.\n"+
 		"★facts is the only parameter: facts:[{...}] with one item per [mutually distinct] conclusion, usually exactly one item. Returns an ids array, same length and order as facts. An item without intent_id is linked to the intent you are running.\n"+
 		"⚠️Write only conclusions you [actually saw] in tool output — don't extrapolate. evidence and confidence keep inaccurate conclusions from polluting the graph:\n"+
+		"  · resolved_hint_id is optional: name the local review hint this directly supported fact resolves. The server closes it only when evidence is tied to a recorded activity or operator message.\n"+
+		"  · when new verified evidence contradicts an earlier false-positive finding, name its findings-table ID in reopens_finding_ids. The server requires task ownership, newer observed evidence, and overlapping assets, then queues independent verification.\n"+
+		"  · parameter tests must include parameter_probe with a real-value positive baseline and a distinct non-existent negative control; the server refuses an incomplete pair.\n"+
+		"  · a route-exhaustion claim must include route_matrix rows for each sub-route and sub-step. Give it a stable route_key and include hypothesis_id when it closes a hypothesis. The matrix is only a candidate; an independent reviewer decides whether the route is exhausted. Two 429/5xx/timeouts, fewer than 80% steps tested, or fewer than three changed variants leave it unverified.\n"+
 		"  · evidence = [one line] of key evidence supporting this conclusion (the command + the one or two most proving output lines), **keep it brief** — details belong in detail; don't paste large output blocks here.\n"+
 		"  · confidence = observed (seen directly in output) | inferred (inferred from phenomena).\n"+
 		"  · source = where the content came from: target_response (content the target itself returned: page bodies, headers, error messages, banners, even when a tool fetched it) | tool_output (a tool's own result about the target: port states, scanner verdicts, status codes, timings) | third_party_intel (OSINT, CVE databases, public reports) | operator_input (given by the human operator) |       inference (your own reasoning; the default when omitted). Any other value is refused.\n"+
@@ -2122,7 +2317,7 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 		"  · **Negative conclusions** (not injectable / port closed / no entry found, etc.) state only \"observation + tentative reading\" — state what you actually saw; whether to abandon the direction is for the planner to decide globally; always provide evidence, mark inferred when the means weren't exhausted or the evidence is weak (including probed only once, looks-like), and mark observed only when truly exhausted and directly seen."+
 		recordFactContractNote,
 		recordFactSchema(),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			a, batch, err := decodeRecordFactInput(in)
 			if err != nil {
 				return actool.Errorf("invalid record_fact input: " + err.Error() + "; no facts were written" + t.factIntentCorrection()), nil
@@ -2148,7 +2343,7 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 						continue
 					}
 				}
-				id, err := t.recordOneFact(it, defaultIntent)
+				id, err := t.recordOneFact(ctx, it, defaultIntent)
 				if err != nil {
 					errs[strconv.Itoa(i)] = err.Error()
 					continue

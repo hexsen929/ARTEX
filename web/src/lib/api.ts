@@ -360,7 +360,9 @@ export const api = {
       try {
         const body = await response.json();
         if (typeof body.error === "string") message = body.error;
-      } catch {}
+      } catch {
+        // Error responses from older servers may not contain JSON.
+      }
       throw new ApiError(message, response.status);
     }
     return response.json();
@@ -402,6 +404,9 @@ export const api = {
   kbSync: (url: string, token: string, dry_run: boolean) => post<KBImportReport>("/kb/sync", { url, token, dry_run }),
   offlineStatus: () => get<KBOfflineStatus>("/offline/status"),
   offlineSearch: (q: string) => get<{ items: KBDocument[] }>(`/offline/search?q=${encodeURIComponent(q)}`).then((r) => arr(r.items)),
+  offlineTrickestSearch:(q:string)=>get<{items:Array<Record<string,unknown>>}>(`/offline/trickest?q=${encodeURIComponent(q)}`).then((r)=>arr(r.items)),
+  offlineDomainSkills:(q:string)=>get<{items:KBDocument[]}>(`/offline/skills?q=${encodeURIComponent(q)}`).then((r)=>arr(r.items)),
+  offlineDomainSkill:(id:number)=>get<KBDocument>(`/offline/skills/${id}`),
   offlineDocument: (id: number) => get<KBDocument>(`/offline/document?id=${id}`),
   offlineCVE: (q: string) => get<{ items: Record<string, unknown>[] }>(`/cve/search?q=${encodeURIComponent(q)}`).then((r) => arr(r.items)),
   pocConfig: () => get<POCConfig>("/kb/config"),
@@ -490,7 +495,7 @@ export const api = {
       credentials: input.credentials ?? [], // test accounts declared at creation; an empty password = the agent generates and records it (#3)
     }),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
-  updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
+  updateTask: (id: string, input: { name?: string; pinned?: boolean; ext_noise_level?: 0 | 1 | 2 | 3 }) => patch<Task>(`/tasks/${id}`, input),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),
   pinTask: (id: string, pinned: boolean) => patch<Task>(`/tasks/${id}`, { pinned }),
   createTaskCategory: (name: string) => post<TaskCategory>("/task-categories", { name }),
@@ -615,6 +620,22 @@ export const api = {
       gaps?: { kind: string; surface?: string; risk_area: string }[];
       completeness?: { complete: boolean; state: string; caveat: string };
     }>(`/tasks/${id}/coverage`),
+  taskExecutionPolicy: (id: string) => get<{ policy: { exposure_mode: string }; effective_noise_level: number; route: { mode: string; address?: string; error?: string } }>(`/tasks/${id}/execution-policy`),
+  updateTaskExecutionPolicy: (id: string, exposure_mode: "inherit" | "direct" | "prefer_proxy" | "require_proxy") => put<{ policy: { exposure_mode: string } }>(`/tasks/${id}/execution-policy`, { exposure_mode }),
+  taskTargetRisks: (id: string) => get<{ risks: import("@/lib/types").TargetRisk[] }>(`/tasks/${id}/target-risk`),
+  setTaskTargetBusinessImpact:(id:string,host:string,business_impact:number)=>patch<{risk:import("@/lib/types").TargetRisk}>(`/tasks/${id}/target-risk/${encodeURIComponent(host)}`,{business_impact}),
+  taskRelatedDomains: (id: string) => get<{ items: import("@/lib/types").RelatedDomainSuggestion[]; target_pins_unchanged: true }>(`/tasks/${id}/related-domains?all=1`),
+  decideTaskRelatedDomain: (id: string, suggestionID: number, action: "approve" | "dismiss") =>
+    post<{ item: import("@/lib/types").RelatedDomainSuggestion; target_pins_unchanged: true }>(`/tasks/${id}/related-domains/${suggestionID}/decide`, { action }),
+  evalSamples: () => get<{ samples: import("@/lib/types").EvalSample[] }>("/eval/samples").then((r) => arr(r.samples)),
+  createEvalSample: (input: Pick<import("@/lib/types").EvalSample, "sha256"|"kind"|"size"|"source_kind"|"source_ref"|"note">) =>
+    post<{sample:import("@/lib/types").EvalSample}>("/eval/samples",input),
+  evalClues: (sampleID:number) => get<{clues:import("@/lib/types").EvalClue[]}>(`/eval/samples/${sampleID}/clues`).then((r)=>arr(r.clues)),
+  createEvalClue: (sampleID:number,input:Pick<import("@/lib/types").EvalClue,"clue_type"|"pattern"|"masked_value"|"evidence"|"confidence">) =>
+    post<{clue:import("@/lib/types").EvalClue}>(`/eval/samples/${sampleID}/clues`,input),
+  reviewEvalClue: (id:number,verdict:"verified"|"rejected") => patch<{clue:import("@/lib/types").EvalClue;rule:import("@/lib/types").EvalRule}>(`/eval/clues/${id}/review`,{verdict}),
+  setEvalSampleTrust: (id:number,trust:"t0"|"t1"|"t2"|"quarantine") => patch<{sample:import("@/lib/types").EvalSample}>(`/eval/samples/${id}/trust`,{trust}),
+  evalRules: () => get<{rules:import("@/lib/types").EvalRule[]}>("/eval/rules").then((r)=>arr(r.rules)),
   // Asset coverage graph: every in-scope asset + root-domain/company nodes used for connection, with tested/in_scope.
   taskCoverageGraph: (id: string) => get<CoverageGraphData>(`/tasks/${id}/coverage-graph`),
   // Global llm_usage aggregate (the dashboard's new token view): totals per profile + daily buckets.

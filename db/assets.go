@@ -1231,6 +1231,22 @@ func (s *AssetStore) CountsByTypeForTask(taskID int64) (map[string]int, error) {
 	return scanTypeCounts(rows)
 }
 
+// CountsObservedByTask counts unique asset rows anchored by this task's facts
+// or findings, including assets that are shared globally and were not newly
+// inserted. It is kept separate from task_ids-based database attribution.
+func (s *AssetStore) CountsObservedByTask(taskID int64) (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT a.type,COUNT(DISTINCT a.id) FROM assets a
+JOIN exploration_anchors ea ON ea.asset_id=a.id
+JOIN exploration_nodes n ON n.id=ea.node_id AND n.kind IN ('fact','finding')
+JOIN tasks t ON t.exploration_id=n.exploration_id AND t.id=$1 AND t.deleted_at IS NULL
+GROUP BY a.type`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanTypeCounts(rows)
+}
+
 // DeleteByTaskID removes assets owned only by taskID and detaches taskID from
 // assets shared with other tasks. Full task deletion uses the coordinated
 // transaction in DeleteTaskCascadePrepared; this method remains for callers

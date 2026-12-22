@@ -50,6 +50,22 @@ func TestClassifyHumanCheck(t *testing.T) {
 	}
 }
 
+func TestIsHarmlessHeadlessDisplayLinkWarning(t *testing.T) {
+	warning := "[90214:17628606:1222/083802.060962:ERROR:ui/display/mac/cv_display_link_mac.mm:191] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670"
+	if !isHarmlessHeadlessDisplayLinkWarning(warning) {
+		t.Fatal("known headless invalid-display warning was not recognized")
+	}
+	for _, line := range []string{
+		"ERROR: browser renderer crashed",
+		"CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6671",
+		"sandbox_extension_issue_file_to_process failed: Operation not permitted",
+	} {
+		if isHarmlessHeadlessDisplayLinkWarning(line) {
+			t.Errorf("unrelated browser error was hidden: %q", line)
+		}
+	}
+}
+
 func TestSharedBrowserMCPArgs(t *testing.T) {
 	in := []string{"--headless", "--browser", "chromium", "--proxy-server", "http://127.0.0.1:8788",
 		"--isolated", "--user-data-dir=/tmp/x", "--caps", "vision", "--cdp-endpoint", "http://old", "--storage-state", "s.json"}

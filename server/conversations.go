@@ -673,7 +673,21 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	// The conversation's opt-in flag is the one read when the turn started: a
 	// switch through the API applies from the next turn.
 	gate := c.TargetGate
-	gctx := intercept.WithTargetScope(ctx, intercept.TargetScope{ConversationID: c.ID, Enabled: func() bool { return gate },
+	noiseLevel := 0
+	var recordTargetSignal func(context.Context, string, int)
+	var recordObservation func(context.Context, string, int, string)
+	var actionPolicy func(context.Context, string, []byte, string, string) error
+	var noiseNow func() int
+	if taskID := agent.RunInfoFrom(ctx).TaskID; taskID > 0 {
+		if task, ok := s.m.Task(strconv.FormatInt(taskID, 10)); ok {
+			noiseLevel = task.NoiseLevel()
+			recordTargetSignal = task.targetRiskSignal
+			recordObservation = task.targetRiskObservation
+			actionPolicy = task.actionPolicy
+			noiseNow = task.NoiseLevel
+		}
+	}
+	gctx := intercept.WithTargetScope(ctx, intercept.TargetScope{ConversationID: c.ID, NoiseLevel: noiseLevel, NoiseLevelNow: noiseNow, ActionPolicy: actionPolicy, RecordTargetObservation: recordObservation, RecordTargetSignal: recordTargetSignal, Enabled: func() bool { return gate },
 		WaitBound: intercept.DefaultTargetWaitBound, Interceptor: s.m.interceptor})
 	// On a manual stop ctx is cancelled; Chat already emits a clean "stopped by the user"
 	// step, so skip the raw-error entry — only surface genuine failures.

@@ -499,17 +499,19 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 		objSchema(map[string]any{
 			"finding_id":       map[string]any{"type": "integer", "description": "target vulnerability id (the id returned by report_finding)"},
 			"report":           strParam("full report text, Markdown format"),
+			"reproduction":     agent.ReproductionSchema(),
 			"evidence_version": map[string]any{"type": "integer", "description": "evidence version returned by get_finding_traffic; prevents the report from overwriting newer evidence changes"},
 			"poe_level":        map[string]any{"type": "integer", "description": "proof-of-exploitation level 0-4: 1 error/timing/response variation, 2 structural manipulation, 3 actual data extracted, 4 critical impact. L3 is the minimum for verified. Omit or 0 when not proven."},
 			"evidence_quotes":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "exact lines copied from a bound proof/verification response body (get_finding_traffic). Never from memory; the server checks each one verbatim after whitespace normalization."},
 		}, "finding_id", "report"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
-				EvidenceVersion *int64          `json:"evidence_version"`
-				FindingID       json.RawMessage `json:"finding_id"`
-				Report          string          `json:"report"`
-				PoELevel        *int            `json:"poe_level"`
-				EvidenceQuotes  []string        `json:"evidence_quotes"`
+				EvidenceVersion *int64           `json:"evidence_version"`
+				FindingID       json.RawMessage  `json:"finding_id"`
+				Report          string           `json:"report"`
+				PoELevel        *int             `json:"poe_level"`
+				EvidenceQuotes  []string         `json:"evidence_quotes"`
+				Reproduction    *db.Reproduction `json:"reproduction"`
 			}
 			_ = json.Unmarshal(in, &a)
 			nodeID := parseProfileID(a.FindingID) // reuses the "number or numeric string" parser
@@ -531,7 +533,11 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			n, err := s.m.pg.SetFindingReportVersionByNodeID(ctx, nodeID, a.Report, a.EvidenceVersion)
+			var reproductions []*db.Reproduction
+			if a.Reproduction != nil {
+				reproductions = append(reproductions, a.Reproduction)
+			}
+			n, err := s.m.pg.SetFindingReportVersionByNodeID(ctx, nodeID, a.Report, a.EvidenceVersion, reproductions...)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}

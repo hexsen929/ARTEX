@@ -54,6 +54,10 @@ func TestDiscoveryCoverageCrossHostAndMinimumWordlist(t *testing.T) {
 		"discovery_artifact": {
 			"wordlist_run": {"wordlist": "skills/api-recon/wordlists/api.txt", "entries_tested": 126, "discovered": ["/api/v1/users"]},
 			"nested_paths": ["/api/v1/users/profile"],
+			"parameter_probes": [
+				{"baseline":{"value":"valid-user-id","real":true,"status":200,"bytes":128,"param_hits":["id"],"snippet":"profile record"},"control":{"value":"does-not-exist","status":404,"bytes":32,"param_hits":[]},"same_ua":true,"interval_ms":250,"diff":"valid user id returns a profile"},
+				{"baseline":{"value":"member","real":true,"status":200,"bytes":96,"param_hits":["role"],"snippet":"role member"},"control":{"value":"imaginary-role","status":403,"bytes":24,"param_hits":[]},"same_ua":true,"interval_ms":300,"diff":"valid role receives an accepted response"}
+			],
 			"parameters_tested": ["id", "role"],
 			"method_matrix": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
 			"static_docs_js_reviewed": ["/docs", "/static/app.js"]
@@ -83,8 +87,12 @@ func TestDiscoveryCoverageCrossHostAndMinimumWordlist(t *testing.T) {
 	}
 
 	// Same-host exhaustion claim on main.lab.local succeeds.
-	mainHyp := json.RawMessage(`{"hypothesis":"Discover routes on https://main.lab.local/","status":"closed","close_reason":"route space exhausted on main.lab.local"}`)
+	mainHyp := json.RawMessage(`{"hypothesis":"Discover routes on https://main.lab.local/","route_key":"main.lab.local:route-discovery","status":"open"}`)
 	if res, err := plannerTS.upsertHypothesis().Call(t.Context(), mainHyp, nil); err != nil || res.IsError {
-		t.Fatalf("expected same-host main.lab.local exhaustion accepted, got err=%v res=%s", err, res.Flatten())
+		t.Fatalf("expected same-host route hypothesis to remain open awaiting independent review, got err=%v res=%s", err, res.Flatten())
+	}
+	closeHyp := json.RawMessage(`{"hypothesis":"Discover routes on https://main.lab.local/","route_key":"main.lab.local:route-discovery","status":"closed","close_reason":"route space exhausted on main.lab.local"}`)
+	if res, err := plannerTS.upsertHypothesis().Call(t.Context(), closeHyp, nil); err == nil && !res.IsError {
+		t.Fatalf("executor closed the route without independent recheck: %s", res.Flatten())
 	}
 }

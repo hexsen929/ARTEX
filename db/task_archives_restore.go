@@ -440,7 +440,8 @@ func insertArchiveRows(tx *sql.Tx, table string, raw json.RawMessage) error {
 		"side_question_sessions": true, "side_question_requests": true,
 		"reference_docs":          true,
 		"recon_scope_suggestions": true, "credential_inventory": true, "finding_checks": true, "finding_retests": true,
-		"finding_cases": true, "finding_case_members": true, "finding_case_events": true,
+		"task_execution_policy": true,
+		"finding_cases":         true, "finding_case_members": true, "finding_case_events": true,
 		"finding_case_suggestions": true, "finding_case_suggestion_members": true, "finding_case_blocks": true,
 	}
 	if !allowed[table] {

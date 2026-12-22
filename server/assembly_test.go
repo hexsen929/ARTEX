@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Autumn-27/norma/skill"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/hexsen929/openai/agent"
 	"github.com/hexsen929/openai/db"
@@ -49,7 +50,8 @@ func TestAssembleVisibleSkill(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wireAgentAugment(pg, skillDir, nil, ExecPrivilege{}, nil)
+	v05Registry := skill.NewRegistry(skill.Skill{Name: "v05-fixture", Description: "assembly-needle offline reference fixture", Instructions: "reference body"})
+	wireAgentAugment(pg, skillDir, nil, func() (*skill.Registry, error) { return v05Registry, nil }, ExecPrivilege{}, nil)
 	t.Cleanup(func() { agent.SetToolAugment(nil) })
 
 	ag, _ := pg.GetAgentByKey("planner")
@@ -81,6 +83,10 @@ func TestAssembleVisibleSkill(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pg.ToggleSkillVisibility(ag.ID, skillName, false) })
+	if err := pg.ToggleSkillVisibility(ag.ID, "v05-fixture", true); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pg.ToggleSkillVisibility(ag.ID, "v05-fixture", false) })
 
 	// after: the Skill meta-tool is packed in
 	extra, def, cleanup = agent.ToolAugment()(queryCtx, "planner")
@@ -88,7 +94,7 @@ func TestAssembleVisibleSkill(t *testing.T) {
 	if !hasSkillTool(extra) {
 		t.Fatalf("expected the Skill meta-tool after making the skill visible")
 	}
-	if !strings.Contains(def.SkillPreflight, skillName) || strings.Contains(def.SkillPreflight, "PRIVATE_SKILL_BODY") || strings.Contains(def.SkillPreflight, "assembly-needle workflow") {
+	if !strings.Contains(def.SkillPreflight, skillName) || !strings.Contains(def.SkillPreflight, "v05-fixture") || strings.Contains(def.SkillPreflight, "PRIVATE_SKILL_BODY") || strings.Contains(def.SkillPreflight, "assembly-needle workflow") {
 		t.Fatalf("preflight should name the assigned skill without copying its content: %q", def.SkillPreflight)
 	}
 

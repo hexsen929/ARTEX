@@ -89,7 +89,7 @@ func (s *Server) measureTaskEgress(ctx context.Context, taskID int64, echoURL st
 		return report
 	}
 	proxyAddr, caPath, err := s.m.TaskProxyForTaskChecked(ctx, taskID)
-	if err != nil || proxyAddr == "" {
+	if err != nil || proxyAddr == "" && report.Route.Mode != "direct" {
 		report.Task = &taskEgressIPResult{Error: "任务代理不可用，未回落直连", ErrorCode: "route_unavailable"}
 		return report
 	}

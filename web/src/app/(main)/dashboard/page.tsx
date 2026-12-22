@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { TaskNoiseControl } from "@/components/task-noise-control";
+import { OperationsPanel } from "@/components/operations-panel";
 
 import Link from "next/link";
 
@@ -271,12 +273,17 @@ export default function DashboardPage() {
     return m;
   }, [findings]);
 
+  const currentTasks = React.useMemo(
+    () => tasks.filter((task) => !task.paused && ["created", "queued", "running"].includes(task.status)),
+    [tasks],
+  );
+
   const sortedTasks = React.useMemo(
     () =>
-      [...tasks]
+      [...currentTasks]
         .sort((a, b) => (b.last_activity_unix ?? b.created_unix ?? 0) - (a.last_activity_unix ?? a.created_unix ?? 0))
         .slice(0, 5),
-    [tasks],
+    [currentTasks],
   );
 
   const recentFindings = React.useMemo(
@@ -494,6 +501,7 @@ export default function DashboardPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 pb-6">
+      <OperationsPanel />
       {/* ── Header ── */}
       <div>
         <div>
@@ -511,16 +519,13 @@ export default function DashboardPage() {
               <TargetIcon className="size-3" /> {t("Active tasks")}
             </div>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-semibold tabular-nums">{tasksByStatus.running ?? 0}</span>
-              <span className="text-xs text-muted-foreground">/ {tasks.length}</span>
+              <span className="text-2xl font-semibold tabular-nums">{currentTasks.filter((task) => task.status === "running").length}</span>
+              <span className="text-xs text-muted-foreground">/ {currentTasks.length}</span>
             </div>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px]">
             {(tasksByStatus.running ?? 0) > 0 && (
               <span className="text-blue-400">{t("Exploring {count}", { count: tasksByStatus.running })}</span>
-            )}
-            {(tasksByStatus.paused ?? 0) > 0 && (
-              <span className="text-amber-400">{t("Paused {count}", { count: tasksByStatus.paused })}</span>
             )}
             {(tasksByStatus.done ?? 0) > 0 && (
               <span className="text-emerald-400">{t("Completed {count}", { count: tasksByStatus.done })}</span>
@@ -1020,7 +1025,7 @@ export default function DashboardPage() {
                       </Link>
                     </td>
                     <td className="px-4 py-3">
-                      <StatusBadge domain="task" value={t.status} dot className="px-1.5 py-0 text-[10px]" />
+                      <div className="flex flex-wrap items-center gap-2"><StatusBadge domain="task" value={t.status} dot className="px-1.5 py-0 text-[10px]" /><TaskNoiseControl task={t} /></div>
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge

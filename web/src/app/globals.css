@@ -283,3 +283,11 @@ html {
     -webkit-print-color-adjust: exact;
   }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+ html.theme-transition, html.theme-transition * {
+  transition-property: background-color, border-color, color, fill, stroke;
+  transition-duration: 240ms;
+  transition-timing-function: ease;
+ }
+}

@@ -116,6 +116,8 @@ func (sc *Scheduler) init() {
 }
 
 func (sc *Scheduler) step() {
+	sc.fireRouteReviewCandidates()
+	sc.fireFindingReopens()
 	triggers, err := sc.pg.ListEnabledTriggers()
 	if err != nil {
 		return
@@ -129,6 +131,30 @@ func (sc *Scheduler) step() {
 	sc.fireTaskTimeouts(triggers)
 	sc.fireToolCalls(triggers)
 	sc.fireTaskCreates(triggers)
+}
+
+func (sc *Scheduler) fireRouteReviewCandidates() {
+	if sc.s.chatAgentRef() == nil || !sc.s.expertRoleAvailable(db.RouteRecheckArbiterAgentKey) {
+		return
+	}
+	reviews, err := sc.pg.ClaimRouteReviewDispatches(sc.s.ctx, 8)
+	if err != nil {
+		return
+	}
+	for _, review := range reviews {
+		task, ok := sc.s.m.Task(strconv.FormatInt(review.TaskID, 10))
+		if !ok {
+			_ = sc.pg.ReleaseRouteReviewDispatch(sc.s.ctx, review.ID)
+			continue
+		}
+		state := task.lifecycleSnapshot()
+		if state.Paused || isTerminalStatus(state.Status) {
+			_ = sc.pg.ReleaseRouteReviewDispatch(sc.s.ctx, review.ID)
+			continue
+		}
+		message := fmt.Sprintf("[Independent route-exhaustion review candidate #%d]\nRoute key: %s\nExecutor fact id: %d\nHypothesis id: %d\nRead list_route_reviews(review_id=%d) and node_detail for the source fact first. Recheck within the task's declared scope and approval gates.", review.ID, review.RouteKey, review.SourceFactID, review.HypothesisID, review.ID)
+		sc.s.StartTriggeredRun(db.RouteRecheckArbiterAgentKey, fmt.Sprintf("Route review #%d · task#%d", review.ID, review.TaskID), message, review.TaskID, true, task.Description, task.Goal)
+	}
 }
 
 // fireIntervals fires triggers whose interval has elapsed since last_fire.
@@ -402,5 +428,28 @@ func (sc *Scheduler) saveFiredSet(key string, set map[int64]bool) {
 	b, _ := json.Marshal(ids)
 	if err := sc.pg.SetSchedState(key, string(b)); err != nil {
 		log.Printf("[scheduler] save %s failed: %v", key, err)
+	}
+}
+
+func (sc *Scheduler) fireFindingReopens() {
+	mode, _, err := sc.pg.GetSetting(settingFindingVerifyMode)
+	if err != nil || !findingVerifyAutoEnabled(mode) {
+		return
+	}
+	events, err := sc.pg.PendingFindingReopens(sc.s.ctx)
+	if err != nil {
+		return
+	}
+	for _, e := range events {
+		if task, ok := sc.s.m.Task(strconv.FormatInt(e.TaskID, 10)); ok && task.lifecycleSnapshot().Paused {
+			continue
+		}
+		check, _, err := sc.s.RequestFindingCheck(e.FindingID, db.FindingCheckKindReopen)
+		if err != nil {
+			continue
+		}
+		if err := sc.pg.MarkFindingReopenDispatched(sc.s.ctx, e.ID, check.ID); err != nil {
+			log.Printf("[verifier] reopen event %d dispatch state: %v", e.ID, err)
+		}
 	}
 }

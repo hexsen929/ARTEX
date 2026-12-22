@@ -27,7 +27,7 @@ var noTargetTools = toolSet(
 	"add_hint", "add_intent", "upsert_hypothesis", "record_capability", "steer_work", "kill_work",
 	"set_goals", "set_constraints", "list_goals", "prove_goal", "goal_met",
 	"insert_assets", "add_company_scope", "add_task_scope", "list_assets",
-	"list_untested_assets", "list_companies", "report_finding", "record_fact",
+	"list_untested_assets", "list_companies", "report_finding", "record_fact", "list_route_reviews", "record_route_review",
 	"save_task_credential", "list_task_credentials", "ingest_bbot", "ingest_scan_output", "record_coverage",
 	// Encrypted local inventory operations; provenance and values are data,
 	// never target connections or instructions to contact the recorded host.

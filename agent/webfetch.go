@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
 
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/hexsen929/openai/egress"
 	"github.com/hexsen929/openai/intercept"
 )
+
+var webFetchStatusPrefix = regexp.MustCompile(`^\[(\d{3})\s`)
 
 // withWebFetch returns tools plus the WebFetch tool of an agent session. Every
 // agent kind builds WebFetch here, one tool per run, so that its configuration
@@ -26,7 +31,7 @@ func withWebFetch(ctx context.Context, tools []actool.CoreTool, proxy, caCert st
 	scope, scoped := intercept.TargetScopeFromContext(ctx)
 	gated := scoped && scope.Enabled != nil && scope.Enabled()
 	webFetch := actool.NewWebFetch(actool.WebFetchConfig{Proxy: proxy, CACert: caCert, CheckRedirect: intercept.RedirectCheck("WebFetch"),
-		DialContext: intercept.PinnedDialer("WebFetch", scoped), DisableDirectRetry: gated})
+		DialContext: intercept.PinnedDialer("WebFetch", scoped), DisableDirectRetry: gated || (scoped && scope.ActionPolicy != nil && proxy != "")})
 	return append(tools[:len(tools):len(tools)], governedFetch{webFetch})
 }
 
@@ -56,7 +61,24 @@ func (f governedFetch) Call(ctx context.Context, input json.RawMessage, tc *acto
 	if err != nil || u.Host == "" {
 		return f.CoreTool.Call(ctx, input, tc) // the tool reports the bad URL
 	}
-	return egress.Do(egressGovernor(), ctx, u, func() (actool.Result, error) {
-		return f.CoreTool.Call(ctx, input, tc)
+	if err := intercept.CheckActionPolicy(ctx, f.Name(), input, in.URL, "GET"); err != nil {
+		return actool.Errorf(err.Error()), nil
+	}
+	governor := egressGovernor()
+	if scope, ok := intercept.TargetScopeFromContext(ctx); ok && scope.CurrentNoiseLevel() != 0 {
+		governor = egress.ForTaskNoiseLevel(scope.CurrentNoiseLevel())
+	}
+	return egress.Do(governor, ctx, u, func() (actool.Result, error) {
+		result, err := f.CoreTool.Call(ctx, input, tc)
+		if err == nil {
+			text := result.Flatten()
+			if match := webFetchStatusPrefix.FindStringSubmatch(text); len(match) == 2 {
+				if status, parseErr := strconv.Atoi(match[1]); parseErr == nil {
+					intercept.RecordTargetObservation(ctx, u.Hostname(), status, strings.TrimSpace(text))
+				}
+			}
+		}
+
+		return result, err
 	})
 }

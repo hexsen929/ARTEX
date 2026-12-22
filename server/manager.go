@@ -66,18 +66,23 @@ type Task struct {
 	CompanyIDs        []int64 `json:"company_ids,omitempty"`
 	Status            string  `json:"status"` // persisted lifecycle status (done/failed/timeout are terminal; empty/other is derived from runtime state)
 	// Task-level timeout (see docs/task-timeout-and-settle-design.md). DeadlineAt/FirstRunAt are unix seconds, 0 = unset/not yet run.
-	TimeoutSeconds       int                    `json:"timeout_seconds"`
-	PlanHeartbeatSeconds int                    `json:"plan_heartbeat_seconds"` // planner heartbeat trigger interval (seconds)
-	PlanQuietMode        bool                   `json:"plan_quiet_mode"`        // planner quiet-mode switch (#86), editable mid-run
-	CoverageEnabled      bool                   `json:"coverage_enabled"`       // asset coverage feature switch (fixed at creation, on by default)
-	FirstRunAt           int64                  `json:"first_run_at,omitempty"`
-	DeadlineAt           int64                  `json:"deadline_at,omitempty"`
-	Store                *pgdb.ExplorationStore `json:"-"`
-	Guard                *guard.Guard           `json:"-"`
-	TargetGuard          *guard.Guard           `json:"-"` // planner and main-agent hooks: target gate only
-	notify               chan struct{}
-	lifecycleMu          sync.RWMutex
-	llmMu                sync.RWMutex
+	TimeoutSeconds          int  `json:"timeout_seconds"`
+	PlanHeartbeatSeconds    int  `json:"plan_heartbeat_seconds"` // planner heartbeat trigger interval (seconds)
+	PlanQuietMode           bool `json:"plan_quiet_mode"`        // planner quiet-mode switch (#86), editable mid-run
+	CoverageEnabled         bool `json:"coverage_enabled"`       // asset coverage feature switch (fixed at creation, on by default)
+	noiseLevel              atomic.Int32
+	targetRiskSignal        func(context.Context, string, int)
+	targetRiskObservation   func(context.Context, string, int, string)
+	actionPolicy            func(context.Context, string, []byte, string, string) error
+	targetRiskSuccessCounts sync.Map               // normalized host -> *atomic.Uint64
+	FirstRunAt              int64                  `json:"first_run_at,omitempty"`
+	DeadlineAt              int64                  `json:"deadline_at,omitempty"`
+	Store                   *pgdb.ExplorationStore `json:"-"`
+	Guard                   *guard.Guard           `json:"-"`
+	TargetGuard             *guard.Guard           `json:"-"` // planner and main-agent hooks: target gate only
+	notify                  chan struct{}
+	lifecycleMu             sync.RWMutex
+	llmMu                   sync.RWMutex
 	// targetGate is the task's opt-in to the approval gate for asset targets.
 	// Atomic: it is switched through the API while tool calls read it.
 	targetGate  atomic.Bool
@@ -1127,14 +1132,33 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		interceptor: ic,
 	}
 	t.targetGate.Store(pt.TargetGate)
+	t.noiseLevel.Store(int32(pt.ExtNoiseLevel))
 	return t
 }
 
 func (m *Manager) taskFromPG(pt *pgdb.Task) *Task {
 	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
 	t.assessmentIdentity = m.taskUserAgents[t.ID]
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	t.targetRiskSignal = func(ctx context.Context, host string, status int) {
+		_, _ = m.pg.RecordTargetRiskResponse(ctx, taskID, host, status)
+	}
+	t.targetRiskObservation = func(ctx context.Context, host string, status int, body string) {
+		if _, err := m.pg.RecordTargetRiskObservation(ctx, taskID, host, status, body); err != nil {
+			log.Printf("[risk] response observation could not be saved: task=%d status=%d", taskID, status)
+		}
+	}
+	t.actionPolicy = m.taskActionPolicy(t)
+
 	m.configureTaskProtection(t)
 	return t
+}
+
+func (t *Task) NoiseLevel() int {
+	if t == nil {
+		return 0
+	}
+	return int(t.noiseLevel.Load())
 }
 
 // targetScope is the approval scope of this task's tool calls for the target
@@ -1143,7 +1167,7 @@ func (m *Manager) taskFromPG(pt *pgdb.Task) *Task {
 // API takes effect on the next tool call.
 func (t *Task) targetScope(wait time.Duration) intercept.TargetScope {
 	return intercept.TargetScope{
-		TaskID: t.ID, Enabled: t.targetGate.Load, WaitBound: wait, Interceptor: t.interceptor,
+		TaskID: t.ID, NoiseLevel: t.NoiseLevel(), NoiseLevelNow: t.NoiseLevel, ActionPolicy: t.actionPolicy, RecordTargetObservation: t.targetRiskObservation, RecordTargetSignal: t.targetRiskSignal, Enabled: t.targetGate.Load, WaitBound: wait, Interceptor: t.interceptor,
 		AssessmentIdentity: t.assessmentIdentity,
 	}
 }
@@ -1202,6 +1226,7 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 	// planning round (edge or heartbeat) already respects the new value.
 	task.PlanQuietMode = updated.PlanQuietMode
 	task.targetGate.Store(updated.TargetGate)
+	task.noiseLevel.Store(int32(updated.ExtNoiseLevel))
 	return task, nil
 }
 
