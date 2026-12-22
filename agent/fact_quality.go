@@ -60,8 +60,28 @@ func (p ParameterProbeEvidence) Validate() error {
 }
 
 func isParameterProbeText(text string) bool {
-	text = strings.ToLower(text)
-	return strings.Contains(text, "parameter") || strings.Contains(text, "query param") || strings.Contains(text, "参数")
+	text = strings.ToLower(strings.NewReplacer("_", " ", "-", " ").Replace(text))
+	// A plain mention of a parameter is common in route inventories and URLs
+	// (for example, "observed /api/profile?only=usage"). Requiring probe evidence
+	// should be triggered by language that describes actually testing parameters,
+	// while the explicit test_kind and parameter_probe fields remain authoritative.
+	for _, marker := range []string{
+		"parameter test", "test parameter", "test a parameter", "test the parameter",
+		"test a query parameter", "test the query parameter", "testing query parameter",
+		"testing parameter", "testing a parameter", "parameter probe", "probe parameter",
+		"parameter fuzz", "parameter tamper", "parameter injection", "parameter pollution",
+		"parameter enumeration", "parameter discovery", "hidden parameter", "parameter scan",
+		"query param test", "test query param", "query param probe", "query param discovery",
+		"参数测试", "测试参数", "参数探测", "探测参数", "参数发现", "发现参数",
+		"参数枚举", "枚举参数", "参数扫描", "扫描参数", "参数篡改", "篡改参数",
+		"参数注入", "参数污染", "隐藏参数", "参数模糊测试", "参数模糊探测",
+		"参数对比测试", "对比参数值", "比较参数值", "测试参数值",
+	} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 type RouteMatrixRow struct {

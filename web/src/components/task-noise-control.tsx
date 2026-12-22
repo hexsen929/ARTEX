@@ -1,9 +1,11 @@
 "use client";
 import * as React from "react";
+
 import { toast } from "sonner";
+
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { Task } from "@/lib/types";
-import { t } from "@/i18n";
 
 const taskNoiseOptions = [
   { value: 0, label: t("Global profile") },
@@ -14,8 +16,8 @@ const taskNoiseOptions = [
 
 export function TaskNoiseControl({ task, onUpdated }: { task: Task; onUpdated?: () => void }) {
   const [saving, setSaving] = React.useState(false);
-  const [value,setValue] = React.useState(task.ext_noise_level ?? 0);
- React.useEffect(()=>setValue(task.ext_noise_level??0),[task.ext_noise_level]);
+  const [value, setValue] = React.useState(task.ext_noise_level ?? 0);
+  React.useEffect(() => setValue(task.ext_noise_level ?? 0), [task.ext_noise_level]);
 
   const save = async (raw: string) => {
     const next = Number(raw);
@@ -42,13 +44,16 @@ export function TaskNoiseControl({ task, onUpdated }: { task: Task; onUpdated?: 
         value={value}
         disabled={saving}
         onChange={(event) => void save(event.target.value)}
-        title={t("Sets pacing for platform-owned WebFetch and HTTP custom tools. Higher levels permit more requests. Raw scanners and commands that bypass the proxy are not paced.")}
+        title={t(
+          "Task risk help: Global follows System Settings → Target noise (Off maps to L1, Quiet L1, Balanced L2, Aggressive L3). This sets HTTP pacing and the action threshold. L1 permits read-only-looking HTTP calls, L2 permits state-changing HTTP methods and automated discovery, and L3 permits high-intensity operations. Calls above the selected level need approval. The threshold applies to platform HTTP and rendered custom tools. Target-scope approvals and proxy requirements still apply. Direct Bash and scanner actions are not governed by this threshold.",
+        )}
       >
         {taskNoiseOptions.map((option) => (
-          <option key={option.value} value={option.value}>{option.label}</option>
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
         ))}
       </select>
     </label>
   );
 }
-

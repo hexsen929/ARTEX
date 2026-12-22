@@ -2255,6 +2255,7 @@
   "Discovery risk": "暴露风险",
   "{count} response signals": "{count} 条响应信号",
   "Task risk level": "任务风险等级",
+  "Task risk help: Global follows System Settings → Target noise (Off maps to L1, Quiet L1, Balanced L2, Aggressive L3). This sets HTTP pacing and the action threshold. L1 permits read-only-looking HTTP calls, L2 permits state-changing HTTP methods and automated discovery, and L3 permits high-intensity operations. Calls above the selected level need approval. The threshold applies to platform HTTP and rendered custom tools. Target-scope approvals and proxy requirements still apply. Direct Bash and scanner actions are not governed by this threshold.": "风险等级说明：全局跟随“系统配置 → 目标请求强度”（关闭按 L1、安静 L1、均衡 L2、激进 L3）。此项同时决定 HTTP 请求节奏和操作等级门槛。L1 放行看起来只读的 HTTP 请求，L2 放行会改变状态的 HTTP 方法和自动化发现，L3 放行高强度操作。超过所选等级的调用需要审批。该门槛适用于平台 HTTP 和经过渲染的自定义工具。目标范围审批和代理要求仍分别生效。直接 Bash 和扫描器操作不受此门槛管控。",
   "Task risk level set to {level}": "任务风险等级已设为 {level}",
   "Could not update task risk level: {error}": "无法更新任务风险等级：{error}",
   "L1 · Low": "L1 · 低",

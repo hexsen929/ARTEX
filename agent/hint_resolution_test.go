@@ -88,3 +88,18 @@ func TestParameterProbeFactRequiresBothControls(t *testing.T) {
 		t.Fatalf("valid parameter fact rejected: %s", valid.Flatten())
 	}
 }
+
+func TestRecordFactRouteObservationWithQueryParameterDoesNotRequireProbe(t *testing.T) {
+	store := guardTaskStore(t)
+	intentID, err := store.AddIntent(map[string]any{
+		"summary": "Review app routes and report endpoint shapes, including URLs with query parameters",
+	}, 5, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := NewToolSet(store, "worker").recordFact()
+	result := callGuardTool(t, tool, fmt.Sprintf(`{"facts":[{"summary":"Observed a usage query-string route","detail":"Frontend references /api/profile?only=usage while reviewing routes","intent_id":%d,"confidence":"inferred"}]}`, intentID))
+	if result.IsError || !strings.Contains(result.Flatten(), "\"ids\":[") {
+		t.Fatalf("ordinary route observation was rejected as a parameter probe: %s", result.Flatten())
+	}
+}

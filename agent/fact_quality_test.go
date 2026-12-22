@@ -45,6 +45,29 @@ func TestParameterProbeRequiresComparablePositiveAndNegativeEvidence(t *testing.
 	}
 }
 
+func TestIsParameterProbeTextRequiresActualParameterTesting(t *testing.T) {
+	for _, text := range []string{
+		"test a query parameter with real and missing values",
+		"hidden parameter discovery",
+		"parameter_probe",
+		"测试参数是否被服务端读取",
+		"对比参数值的正常与不存在取值",
+	} {
+		if !isParameterProbeText(text) {
+			t.Errorf("actual parameter test %q was not recognized", text)
+		}
+	}
+	for _, text := range []string{
+		"route inventory includes URLs with query parameters",
+		"observed /api/profile?only=usage while reviewing frontend routes",
+		"页面里有带参数 URL，如 /api/profile?only=usage",
+	} {
+		if isParameterProbeText(text) {
+			t.Errorf("ordinary route observation %q was classified as a parameter test", text)
+		}
+	}
+}
+
 func TestRouteMatrixSeparatesExecutorCandidateFromIndependentRecheck(t *testing.T) {
 	matrix := RouteMatrixEvidence{RouteKey: "api:users", TotalSteps: 5, TestedSteps: 5, ChangedIdentity: true, ChangedMethod: true, Variants: 1, AbnormalCount: 0, Rows: []RouteMatrixRow{
 		{Route: "users", Step: "GET list", Variant: "executor-1", Identity: "anonymous", Method: "GET", Status: 404, Observed: "HTTP 404: route not found", Tested: true},

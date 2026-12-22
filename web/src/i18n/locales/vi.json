@@ -2255,6 +2255,7 @@
   "Discovery risk": "Rủi ro bị phát hiện",
   "{count} response signals": "{count} tín hiệu phản hồi",
   "Task risk level": "Mức rủi ro của tác vụ",
+  "Task risk help: Global follows System Settings → Target noise (Off maps to L1, Quiet L1, Balanced L2, Aggressive L3). This sets HTTP pacing and the action threshold. L1 permits read-only-looking HTTP calls, L2 permits state-changing HTTP methods and automated discovery, and L3 permits high-intensity operations. Calls above the selected level need approval. The threshold applies to platform HTTP and rendered custom tools. Target-scope approvals and proxy requirements still apply. Direct Bash and scanner actions are not governed by this threshold.": "Mức rủi ro: Global theo System Settings → Target noise (Off ánh xạ L1, Quiet L1, Balanced L2, Aggressive L3). Thiết lập này đặt tốc độ HTTP và ngưỡng hành động. L1 cho phép yêu cầu HTTP có vẻ chỉ đọc, L2 cho phép phương thức HTTP thay đổi trạng thái và dò tìm tự động, L3 cho phép thao tác cường độ cao. Vượt mức đã chọn cần phê duyệt. Ngưỡng áp dụng cho HTTP của nền tảng và công cụ tùy chỉnh đã kết xuất. Phê duyệt phạm vi mục tiêu và yêu cầu proxy vẫn áp dụng riêng. Bash trực tiếp và thao tác máy quét không chịu ngưỡng này.",
   "Task risk level set to {level}": "Đã đặt mức rủi ro của tác vụ thành {level}",
   "Could not update task risk level: {error}": "Không thể cập nhật mức rủi ro của tác vụ: {error}",
   "L1 · Low": "L1 · Thấp",

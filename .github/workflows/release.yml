@@ -9,6 +9,11 @@ on:
 permissions:
   contents: write # required to create the Release
 
+# Tag releases keep their tag version. A manual dispatch from a branch uses a
+# slash-free, unique build label so package files remain at dist/*.zip.
+env:
+  OPENAI_BUILD_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.sha) }}
+
 jobs:
   # ① Frontend static export (once), reused by the cross-compiled platform builds
   frontend:
@@ -55,7 +60,7 @@ jobs:
         env:
           OPENAI_TARGET_OS: ${{ matrix.goos }}
           OPENAI_TARGET_ARCH: ${{ matrix.goarch }}
-          OPENAI_BUILD_VERSION: ${{ github.ref_name }}
+          OPENAI_BUILD_VERSION: ${{ env.OPENAI_BUILD_VERSION }}
           OPENAI_SKIP_FRONTEND: "1"
           OPENAI_SKIP_NPM_CI: "1"
           # UPX self-extracting ELF binaries crash on some Linux kernels, virtualization
@@ -112,7 +117,7 @@ jobs:
         env:
           SYFT: ${{ steps.syft.outputs.cmd }}
           SRC: ${{ runner.temp }}/sbom-src
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ env.OPENAI_BUILD_VERSION }}
         run: |
           mkdir -p "$SRC/web"
           cp go.mod go.sum "$SRC/"
@@ -133,7 +138,7 @@ jobs:
             ${{ env.SBOM_PATH }}
       - name: Release body from CHANGELOG.md
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ env.OPENAI_BUILD_VERSION }}
         run: |
           version="${TAG#v}"
           if bash scripts/extract-changelog-section.sh "$version" CHANGELOG.md > "$RUNNER_TEMP/release-body.md"; then
@@ -197,7 +202,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            OPENAI_VERSION=${{ github.ref_name }}
+            OPENAI_VERSION=${{ env.OPENAI_BUILD_VERSION }}
             OPENAI_REVISION=${{ github.sha }}
           provenance: true
           sbom: true
