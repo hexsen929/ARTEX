@@ -127,8 +127,18 @@ func TestRecordFactAcceptsJSONEncodedFactsArrayFromProvider(t *testing.T) {
 	}
 	tools := NewToolSet(store, "worker")
 	tool := tools.recordFact()
-	encodedFacts := fmt.Sprintf(`[{"summary":"Page assets were inventoried","detail":"The response exposes a new set of page assets","intent_id":%d,"confidence":"inferred"}]`, intentID)
-	result := callGuardTool(t, tool, fmt.Sprintf(`{"facts":%q}`, encodedFacts))
+	items, err := json.Marshal([]map[string]any{{
+		"summary": "Page assets were inventoried", "detail": "The response exposes a new set of page assets",
+		"intent_id": intentID, "confidence": "inferred",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := json.Marshal(map[string]any{"facts": string(items)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := callGuardTool(t, tool, string(input))
 	if result.IsError || !strings.Contains(result.Flatten(), `"ids":[`) {
 		t.Fatalf("valid JSON-encoded facts array was not normalized and recorded: %s", result.Flatten())
 	}

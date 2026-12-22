@@ -52,6 +52,27 @@ func TestRecordFactSummaryContract(t *testing.T) {
 	}
 }
 
+func TestDecodeRecordFactInputAcceptsJSONEncodedFactsArray(t *testing.T) {
+	items, err := json.Marshal([]map[string]any{{"summary": "Page assets were inventoried", "confidence": "inferred"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := json.Marshal(map[string]any{"facts": string(items)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, batch, err := decodeRecordFactInput(input)
+	if err != nil || !batch || len(decoded.Facts) != 1 || decoded.Facts[0].Summary != "Page assets were inventoried" {
+		t.Fatalf("valid JSON-encoded facts array was not normalized: batch=%v facts=%+v err=%v", batch, decoded.Facts, err)
+	}
+
+	for _, malformed := range []string{`{"facts":"not an array"}`, `{"facts":"{}"}`, `{"facts":"[invalid]"}`} {
+		if _, _, err := decodeRecordFactInput(json.RawMessage(malformed)); err == nil {
+			t.Errorf("malformed encoded facts accepted: %s", malformed)
+		}
+	}
+}
+
 // A stored schema of the earlier contract (fact fields at the top level beside
 // facts[], operator annotations, a stray property) is republished as the
 // facts-only contract; annotations of facts and of its items survive, the top
