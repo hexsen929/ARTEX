@@ -1166,6 +1166,56 @@ func (d *DB) SeedV05SkillVisibility(agentID int64, skillNames []string) error {
 	return tx.Commit()
 }
 
+// SeedV05SkillVisibilityByAgent applies the first role-specific bindings for
+// imported V0.5 reference skills. The marker is independent from the original
+// pentest-only seed so existing installations can add these defaults once.
+// Insert-only writes preserve any explicit per-agent opt-out already stored.
+func (d *DB) SeedV05SkillVisibilityByAgent(bindings map[int64][]string) error {
+	if len(bindings) == 0 {
+		return nil
+	}
+	clean := make(map[int64][]string, len(bindings))
+	for agentID, names := range bindings {
+		if agentID <= 0 {
+			return errors.New("invalid V0.5 skill agent id")
+		}
+		seen := map[string]bool{}
+		for _, name := range names {
+			name = strings.TrimSpace(name)
+			if !strings.HasPrefix(name, "v05-") || seen[name] {
+				continue
+			}
+			seen[name] = true
+			clean[agentID] = append(clean[agentID], name)
+		}
+	}
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	const marker = "v05_domain_skill_visibility_roles_v1"
+	var seeded string
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key=$1 FOR UPDATE`, marker).Scan(&seeded)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	for agentID, names := range clean {
+		for _, name := range names {
+			if _, err := tx.Exec(`INSERT INTO agent_skill_visibility(agent_id,skill_name,enabled) VALUES($1,$2,true) ON CONFLICT(agent_id,skill_name) DO NOTHING`, agentID, name); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES($1,'done')`, marker); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // DeleteSkillVisibility removes all visibility rows for a skill (called on skill delete).
 func (d *DB) DeleteSkillVisibility(skillName string) error {
 	_, err := d.Exec(`DELETE FROM agent_skill_visibility WHERE skill_name=$1`, skillName)
