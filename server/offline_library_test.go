@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -57,6 +58,57 @@ INSERT INTO cve_poc_fts(rowid,cve_id,product,versions,description,poc_refs,poc_g
 		}
 	}
 	return s
+}
+
+func TestV05SkillAgentRolesFollowReferenceDomains(t *testing.T) {
+	tests := []struct {
+		name, title string
+		want        []string
+	}{
+		{"php-audit-pipeline", "PHP source and authentication audit", []string{"code_auditor"}},
+		{"source-review", "Review the data source and headers", nil},
+		{"arbitrary-write-to-rce", "Arbitrary write to RCE", []string{"exploit", "worker"}},
+		{"apk-reverse", "Android APK reverse engineering", []string{"reverser"}},
+		{"cloud-security", "Cloud Security", []string{"cloud"}},
+		{"anti-debugging-techniques", "Anti-Debugging Techniques", []string{"avevasion"}},
+		{"ctf-web-methodology", "CTF Web challenge methodology", []string{"exploit", "planner", "worker"}},
+		{"c2-supershell", "C2 supershell", []string{"exploit", "worker", "worker.intranet"}},
+		{"ctf-writeup", "CTF write-up generator", []string{"reporter"}},
+		{"case-review", "Evidence graph review", []string{"recheck_arbiter", "verifier"}},
+		{"payout-flow-analysis", "Payout flow analysis", []string{"payout_analyst"}},
+		{"misc-reference", "Generic V0.5 reference", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := v05SkillAgentKeys(tt.name, tt.title)
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("V0.5 roles = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestV05SkillSourceTitleDoesNotClassifyFromPathSegments(t *testing.T) {
+	description := "V0.5 offline reference for CTF 源码审计方法论 (skills/_domains/ctf-source-audit/SKILL.md). Read it only when relevant to the current task."
+	if got := v05SkillSourceTitle(description); got != "CTF 源码审计方法论" {
+		t.Fatalf("source title = %q", got)
+	}
+	if got := v05SkillAgentKeys("ctf-source-audit", v05SkillSourceTitle(description)); !slices.Equal(got, []string{"code_auditor"}) {
+		t.Fatalf("source-only audit unexpectedly routed to extra agents: %v", got)
+	}
+}
+
+func TestContainsV05TokenRequiresWordBoundaries(t *testing.T) {
+	for _, text := range []string{"source review", "resource inventory", "disclosure"} {
+		if containsV05Token(text, "rce") {
+			t.Errorf("short token matched inside ordinary word %q", text)
+		}
+	}
+	for _, text := range []string{"RCE exploitation", "arbitrary-write-to-rce", "CVE for RCE"} {
+		if !containsV05Token(strings.ToLower(text), "rce") {
+			t.Errorf("standalone token not recognized in %q", text)
+		}
+	}
 }
 
 func TestOfflineCorpusAndCVEQueriesUseStagedReadOnlyIndexes(t *testing.T) {

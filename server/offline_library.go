@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,168 @@ func (s *Server) seedOfflineSkillVisibility() {
 	if err := s.m.pg.SeedV05SkillVisibility(pentest.ID, names); err != nil {
 		log.Printf("[offline] seed V0.5 skill visibility: %v", err)
 	}
+	// Imported V0.5 references retain their full-flow pentest binding above.
+	// Also expose each reference to the existing specialist roles whose job
+	// clearly matches its source folder/title. This separate one-time seed lets
+	// existing installs receive the role defaults without changing the original
+	// pentest grant, and DB conflict handling preserves explicit opt-outs.
+	byAgentKey := map[string][]string{}
+	for _, item := range registry.List() {
+		for _, key := range v05SkillAgentKeys(filepath.Base(item.Dir), v05SkillSourceTitle(item.Description)) {
+			if key != "pentest" {
+				byAgentKey[key] = append(byAgentKey[key], item.Name)
+			}
+		}
+	}
+	byAgentID := map[int64][]string{}
+	for key, skillNames := range byAgentKey {
+		agent, err := s.m.pg.GetAgentByKey(key)
+		if err != nil {
+			log.Printf("[offline] V0.5 visibility agent %s: %v", key, err)
+			continue
+		}
+		if agent != nil {
+			byAgentID[agent.ID] = skillNames
+		}
+	}
+	if err := s.m.pg.SeedV05SkillVisibilityByAgent(byAgentID); err != nil {
+		log.Printf("[offline] seed V0.5 specialist skill visibility: %v", err)
+	}
+}
+
+func v05SkillSourceTitle(description string) string {
+	const prefix = "V0.5 offline reference for "
+	if !strings.HasPrefix(description, prefix) {
+		return description
+	}
+	titleAndPath := strings.TrimPrefix(description, prefix)
+	if pathStart := strings.LastIndex(titleAndPath, " (skills/"); pathStart >= 0 {
+		return titleAndPath[:pathStart]
+	}
+	return titleAndPath
+}
+
+// v05SkillAgentKeys returns the least-privilege agent roles for one imported
+// reference skill. The original source archive has no agent-binding manifest,
+// so this uses only the source directory and indexed title. The full-flow
+// pentest agent is granted separately to every imported reference.
+func v05SkillAgentKeys(name, description string) []string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	x := strings.ToLower(n + " " + description)
+	roles := map[string]bool{}
+	has := func(parts ...string) bool {
+		for _, part := range parts {
+			if strings.Contains(x, part) {
+				return true
+			}
+		}
+		return false
+	}
+	hasToken := func(token string) bool { return containsV05Token(x, token) }
+	add := func(key string) { roles[key] = true }
+
+	if strings.HasPrefix(n, "code-") || strings.HasPrefix(n, "codeaudit") ||
+		strings.HasPrefix(n, "java-") || strings.HasPrefix(n, "php-") ||
+		oneOf(n, "audit-skills", "ctf-source-audit", "sinian-insecure-source-code-management", "sinian-secure-code-review") ||
+		has("code audit", "code security", "source code", "源码审计", "代码审计", "secure code review", "static code") {
+		add("code_auditor")
+	}
+	if strings.HasPrefix(n, "re-") || strings.HasPrefix(n, "rev-") || strings.HasPrefix(n, "reverse-") ||
+		oneOf(n, "android-app-pentesting", "android-pentesting-tricks", "apk-redteam-pipeline", "apk-reverse", "browser-extension-reverse", "mobile-reverse", "mobile-app-security-testing", "ctf-reverse", "ctf-forensics", "ctf-malware", "ctf-crypto", "ctf-pwn", "binary-diff", "reverse-expert") ||
+		has("reverse engineering", "reverse engineer", "disassembler", "frida", "ghidra", "ida pro", "binary analysis", "数字取证", "逆向工程", "脱壳", "二进制逆向") {
+		add("reverser")
+	}
+	if n == "cloud-security" || strings.HasPrefix(n, "aws-") || strings.HasPrefix(n, "azure-") ||
+		strings.HasPrefix(n, "gcp-") || strings.HasPrefix(n, "k8s-") ||
+		has("cloud security", "cloud attack", "aws security", "azure security", "gcp security", "kubernetes security", "云安全") {
+		add("cloud")
+	}
+	if oneOf(n, "anti-debugging-techniques", "re-anti-cheat", "re-evasion", "edr-bypass-re") ||
+		has("edr evasion", "anti-debugging", "anti-cheat", "免杀", "edr bypass", "antivirus evasion") {
+		add("avevasion")
+	}
+	activeExploit := oneOf(n, "credential-attack", "unauth-exploit", "arbitrary-write-to-rce", "php2shell", "webshell-deploy", "webshell-management", "c2-supershell", "lateral-movement", "privilege-escalation-web", "dir-bruteforce-redteam", "business-logic-attack", "cross-domain-attack-chain", "mobile-ssl-pinning-bypass", "ios-exploiting", "upstream-ctf-web", "ctf-web-methodology", "ctf-web-recon", "ctf-pwn", "ctf-ai-ml", "cot-injection", "prompt-injection", "expression-language-injection", "http-host-header-attacks", "ldap-injection", "nosql-injection", "websocket-attack", "xslt-injection", "sinian-dangling-markup-injection") ||
+		has("exploit", "exploitation", "attack playbook", "injection", "remote code execution", "deserialization", "webshell", "shell deployment", "lateral movement", "privilege escalation", "credential attack", "file upload testing", "path traversal", "prototype pollution", "waf bypass", "漏洞利用", "命令注入", "反序列化", "跨站脚本", "文件上传", "横向移动", "提权") || hasToken("rce") || hasToken("xss") || hasToken("ssrf") || hasToken("sqli") || hasToken("ssti") || hasToken("xxe") ||
+		strings.HasPrefix(n, "hunt-") || strings.HasPrefix(n, "sinian-injection") || strings.HasPrefix(n, "sinian-file-agent")
+	if activeExploit {
+		add("exploit")
+	}
+	if activeExploit || oneOf(n, "active-scan", "passive-recon", "asset-correlation", "web-fingerprint", "api-recon", "api-fuzz", "recon-pipeline", "nuclei-scan", "dir-bruteforce", "dir-bruteforce-redteam", "gogo-scan-redteam", "fscan-intranet", "ctf-misc", "ctf-osint", "ctf-ai-ml") ||
+		strings.Contains(n, "-testing") || strings.Contains(n, "-scan") || strings.Contains(n, "-fuzz") || strings.Contains(n, "-recon") || strings.Contains(n, "-pentesting") {
+		add("worker")
+	}
+	if strings.HasPrefix(n, "chains-ad") || strings.HasPrefix(n, "chains-pivot") || strings.HasPrefix(n, "chains-priv") ||
+		oneOf(n, "c2-supershell", "chisel-tunnel", "frp-tunnel", "fscan-intranet", "gogo-scan-redteam", "lateral-movement", "infra-pivot", "vps-reverse-shell", "tunnel-selection") ||
+		has("internal pivot", "intranet", "lateral movement", "active directory", "domain enumeration", "内网扫描", "内网穿透", "横向移动", "域渗透") {
+		add("worker.intranet")
+	}
+	if oneOf(n, "cve-2026-28363", "cve-2026-32013", "sinian-poc-agent", "nday", "case-review", "ctf-flag-verification", "ios-kernel-cve") ||
+		has("proof of concept", "verification", "verify finding", "cve scanner", "漏洞验证", "证据复核") {
+		add("verifier")
+	}
+	if oneOf(n, "cve-report-writer", "ctf-writeup", "walkthrough") || has("report writer", "writeup generator", "report writing", "报告撰写") {
+		add("reporter")
+	}
+	if oneOf(n, "credential-analysis", "credential-triage", "credential-processor") || has("credential processing", "credential triage", "credential parsing", "凭据整理", "凭据分类") {
+		add("credential_processor")
+	}
+	if n == "payout-flow-analysis" || has("payout flow", "payment flow", "withdrawal", "wallet transaction", "出款链路", "充值提现") {
+		add("payout_analyst")
+	}
+	if oneOf(n, "ctf-sandbox", "ctf-solve", "ctf-category", "ctf-workflow") {
+		add("mainagent")
+	}
+	if n == "asset-correlation" {
+		add("asset_mapper")
+	}
+	if oneOf(n, "ctf-sandbox", "ctf-solve", "ctf-category", "ctf-workflow", "ctf-flag-hunting", "ctf-web-recon", "active-scan", "passive-recon", "asset-correlation", "web-fingerprint", "api-recon", "api-fuzz", "recon-pipeline", "methodology", "audit-skills") ||
+		strings.Contains(n, "-methodology") || strings.Contains(n, "-recon") || strings.Contains(n, "-router") || strings.Contains(n, "-workflow") || strings.Contains(n, "-triage") {
+		add("planner")
+	}
+	if strings.Contains(n, "retest") || strings.Contains(strings.ToLower(description), "retest") || strings.Contains(description, "复测") {
+		add("retester")
+	}
+	if n == "case-review" {
+		add("recheck_arbiter")
+	}
+
+	out := make([]string, 0, len(roles))
+	for key := range roles {
+		out = append(out, key)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func containsV05Token(text, token string) bool {
+	for offset := 0; offset <= len(text)-len(token); {
+		i := strings.Index(text[offset:], token)
+		if i < 0 {
+			return false
+		}
+		i += offset
+		beforeOK := i == 0 || !isASCIIWordByte(text[i-1])
+		after := i + len(token)
+		afterOK := after == len(text) || !isASCIIWordByte(text[after])
+		if beforeOK && afterOK {
+			return true
+		}
+		offset = i + 1
+	}
+	return false
+}
+
+func isASCIIWordByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_'
+}
+
+func oneOf(value string, choices ...string) bool {
+	for _, choice := range choices {
+		if value == choice {
+			return true
+		}
+	}
+	return false
 }
 
 const v05OfflineArchiveSHA256 = "e6a97e5ca0ec30e8b8fa8eb3c516ca0f286b812c7da5d46d21c292ad8e74bcba"
