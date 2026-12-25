@@ -3,8 +3,10 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 )
 
 // skillRowState reports whether an (agent, skill) row exists and whether it is
@@ -309,10 +311,11 @@ func TestSeedV05SkillVisibilityByAgentIsOneTimeAndPreservesOptOuts(t *testing.T)
 	if err != nil || worker == nil {
 		t.Fatalf("worker agent: %+v %v", worker, err)
 	}
-	codeAuditor, err := d.GetAgentByKey("code_auditor")
+	codeAuditor, err := d.CreateAgent(fmt.Sprintf("v05role%d", time.Now().UnixNano()), "V0.5 code auditor fixture", "")
 	if err != nil || codeAuditor == nil {
-		t.Fatalf("code_auditor agent: %+v %v", codeAuditor, err)
+		t.Fatalf("create code auditor fixture: %+v %v", codeAuditor, err)
 	}
+	t.Cleanup(func() { _ = d.DeleteAgent(codeAuditor.Key) })
 	const marker = "v05_domain_skill_visibility_roles_v1"
 	const workerSkill = "v05-fixture-worker-role-1234abcd"
 	const auditorSkill = "v05-fixture-auditor-role-2345bcde"
