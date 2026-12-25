@@ -3,8 +3,10 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 )
 
 // skillRowState reports whether an (agent, skill) row exists and whether it is
@@ -296,5 +298,73 @@ func TestSeedV05SkillVisibilityDoesNotResurrectOperatorRevocation(t *testing.T) 
 	}
 	if names, err := d.AgentSkillNames(agent.ID); err != nil || slices.Contains(names, name) {
 		t.Fatalf("operator-revoked V0.5 skill was restored: %v err=%v", names, err)
+	}
+}
+
+func TestSeedV05SkillVisibilityByAgentIsOneTimeAndPreservesOptOuts(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		SkipPGUnavailable(t, err)
+	}
+	defer d.Close()
+	worker, err := d.GetAgentByKey("worker")
+	if err != nil || worker == nil {
+		t.Fatalf("worker agent: %+v %v", worker, err)
+	}
+	codeAuditor, err := d.CreateAgent(fmt.Sprintf("v05role%d", time.Now().UnixNano()), "V0.5 code auditor fixture", "")
+	if err != nil || codeAuditor == nil {
+		t.Fatalf("create code auditor fixture: %+v %v", codeAuditor, err)
+	}
+	t.Cleanup(func() { _ = d.DeleteAgent(codeAuditor.Key) })
+	const marker = "v05_domain_skill_visibility_roles_v1"
+	const workerSkill = "v05-fixture-worker-role-1234abcd"
+	const auditorSkill = "v05-fixture-auditor-role-2345bcde"
+	const lateSkill = "v05-fixture-late-role-3456cdef"
+	previous, hadMarker, err := d.GetSetting(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range []struct {
+		id   int64
+		name string
+	}{{worker.ID, workerSkill}, {codeAuditor.ID, auditorSkill}, {worker.ID, lateSkill}} {
+		_, _ = d.Exec(`DELETE FROM agent_skill_visibility WHERE agent_id=$1 AND skill_name=$2`, pair.id, pair.name)
+	}
+	_, _ = d.Exec(`DELETE FROM settings WHERE key=$1`, marker)
+	t.Cleanup(func() {
+		for _, pair := range []struct {
+			id   int64
+			name string
+		}{{worker.ID, workerSkill}, {codeAuditor.ID, auditorSkill}, {worker.ID, lateSkill}} {
+			_, _ = d.Exec(`DELETE FROM agent_skill_visibility WHERE agent_id=$1 AND skill_name=$2`, pair.id, pair.name)
+		}
+		if hadMarker {
+			_ = d.SetSetting(marker, previous)
+		} else {
+			_, _ = d.Exec(`DELETE FROM settings WHERE key=$1`, marker)
+		}
+	})
+	if err := d.SeedV05SkillVisibilityByAgent(map[int64][]string{
+		worker.ID:      {workerSkill, workerSkill, "not-v05"},
+		codeAuditor.ID: {auditorSkill},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := d.AgentSkillNames(worker.ID); err != nil || !slices.Contains(names, workerSkill) {
+		t.Fatalf("worker default binding missing: %v err=%v", names, err)
+	}
+	if names, err := d.AgentSkillNames(codeAuditor.ID); err != nil || !slices.Contains(names, auditorSkill) {
+		t.Fatalf("code auditor default binding missing: %v err=%v", names, err)
+	}
+	if err := d.ToggleSkillVisibility(worker.ID, workerSkill, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SeedV05SkillVisibilityByAgent(map[int64][]string{
+		worker.ID: {workerSkill, lateSkill},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := d.AgentSkillNames(worker.ID); err != nil || slices.Contains(names, workerSkill) || slices.Contains(names, lateSkill) {
+		t.Fatalf("role seed resurrected an opt-out or ran a second time: %v err=%v", names, err)
 	}
 }
